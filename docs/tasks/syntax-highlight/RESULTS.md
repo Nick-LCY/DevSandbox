@@ -5,7 +5,7 @@
 
 ## 一、收口结论
 
-**任务 01~04 全部完成。** 文件窗格文本预览与 Obsidian 渲染态 fenced code block 均接入 Shiki 高亮；高亮在 Web Worker 中执行，grammar / 主题按需动态加载，未知语言与失败安全回退为纯文本。自动化门禁最终通过；用户真机验收记录见第十节。用户已自行提交本轮代码（5 个代码提交，已核实的哈希包括 `b2d9add`、`c00e8b3`、`ba98c4f`、`ec7ce04`）及 2 个文档提交（`1464087`、`b33fcca`），均已在 `origin/main`；本轮随 `v0.3.0` 发布（进行中），当前待发布。
+**任务 01~04 全部完成。** 文件窗格文本预览与 Obsidian 渲染态 fenced code block 均接入 Shiki 高亮；高亮在 Web Worker 中执行，grammar / 主题按需动态加载，未知语言与失败安全回退为纯文本。自动化门禁最终通过；用户真机验收记录见第十节。本轮已随 `v0.3.0` 发布，发布实证见第十一节。用户已自行提交本轮代码（5 个代码提交，已核实的哈希包括 `b2d9add`、`c00e8b3`、`ba98c4f`、`ec7ce04`）及 2 个文档提交（`1464087`、`b33fcca`），均已在 `origin/main`。
 
 ## 二、最终口径
 
@@ -50,8 +50,8 @@
 ## 六、验收状态
 
 - [[prds/syntax-highlight.md|PRD]] 的 20 条验收标准均已依据单测、定向 e2e、构建与产物核查自动化核销：**20 / 20 通过**。
-- 用户于 **2026-11-28** 口头确认「测试没有什么问题」，syntax-highlight 轮真机验收通过。该确认不改写自动化门禁结果，也不等同于已发布。
-- 用户已自行提交本轮 5 个代码提交（已核实的哈希包括 `b2d9add`、`c00e8b3`、`ba98c4f`、`ec7ce04`）及 2 个文档提交（`1464087`、`b33fcca`），均已在 `origin/main`。本轮随 `v0.3.0` 发布（进行中），当前待发布。
+- 用户于 **2026-11-28** 口头确认「测试没有什么问题」，syntax-highlight 轮真机验收通过。该确认不改写自动化门禁结果。
+- 用户已自行提交本轮 5 个代码提交（已核实的哈希包括 `b2d9add`、`c00e8b3`、`ba98c4f`、`ec7ce04`）及 2 个文档提交（`1464087`、`b33fcca`），均已在 `origin/main`。本轮已随 `v0.3.0` 发布；Actions run `46151835072` 已 completed / `success`（<https://github.com/Nick-LCY/DevSandbox/actions/runs/46151835072>），GitHub 正式 Release 已创建（<https://github.com/Nick-LCY/DevSandbox/releases/tag/v0.3.0>），资产 `DevSandbox-0.3.0-windows-x64-setup.exe` 为 4,764,958 字节（约 4.54 MB），未签名；Cloudflare 前端 Worker 部署成功。本轮为纯前端改动，宿主侧后端无更新。
 
 ## 七、未决与后续
 
@@ -76,4 +76,11 @@
 
 - **日期**：2026-11-28。
 - **确认**：用户口头确认「测试没有什么问题」。
-- **结论**：syntax-highlight 轮用户真机验收通过，代码与文档提交已在 `origin/main`；两轮合发 `v0.3.0` 的发布进行中，当前待发布，尚未部署。
+- **结论**：syntax-highlight 轮用户真机验收通过，代码与文档提交已在 `origin/main`；已随 `v0.3.0` 发布。
+
+## 十一、v0.3.0 发布实证
+
+- **版本与校验**：annotated tag `v0.3.0` 已推送；`scripts/verify-release-version.mjs v0.3.0` 通过（matches 5 version files，另含 Cargo.lock 本包条目）。
+- **CI**：Actions run `46151835072` 已 completed / `success`（<https://github.com/Nick-LCY/DevSandbox/actions/runs/46151835072>），`build-windows`、`deploy-worker`、`create-release` 三个 job 全部 `success`。
+- **Release**：GitHub 正式 Release 已创建（<https://github.com/Nick-LCY/DevSandbox/releases/tag/v0.3.0>）；资产 `DevSandbox-0.3.0-windows-x64-setup.exe` 为 4,764,958 字节（约 4.54 MB），未签名。
+- **部署口径**：Cloudflare 前端 Worker 部署成功；本轮为纯前端改动，宿主侧后端无更新。

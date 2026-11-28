@@ -40,6 +40,7 @@
 ## 版本发布记录
 
 - `v0.2.0`（2026-11-26）：annotated tag 已推送；推送前 `scripts/verify-release-version.mjs v0.2.0` 校验通过（matches 5 version files）。Actions run `45832306595` 已 completed / `success`（<https://github.com/Nick-LCY/DevSandbox/actions/runs/45832306595>），`build-windows`、`deploy-worker`、`create-release` 三个 job 全部 `success`；GitHub 正式 Release 已创建（<https://github.com/Nick-LCY/DevSandbox/releases/tag/v0.2.0>），资产 `DevSandbox-0.2.0-windows-x64-setup.exe` 为 4,457,358 字节（约 4.25 MB）；Cloudflare 前端 Worker 部署成功。本轮仅前端改动，宿主侧后端服务未重启或更新。
+- `v0.3.0`（2026-11-28）：本轮交付提交包括 `833b2d2`（feat(web): 文件行单击预览、hover 按钮下载）、`a6fb3b0`（docs(release): 两轮验收状态与 v0.3.0 发布准备）与 `04e3e71`（chore(release): 版本号 0.3.0）；annotated tag `v0.3.0` 已指向 `04e3e71` 并推送。`scripts/verify-release-version.mjs v0.3.0` 校验通过（matches 5 version files，另含 Cargo.lock 本包条目）。Actions run `46151835072` 已 completed / `success`（<https://github.com/Nick-LCY/DevSandbox/actions/runs/46151835072>），`build-windows`、`deploy-worker`、`create-release` 三个 job 全部 `success`；GitHub 正式 Release 已创建（<https://github.com/Nick-LCY/DevSandbox/releases/tag/v0.3.0>），资产 `DevSandbox-0.3.0-windows-x64-setup.exe` 为 4,764,958 字节（约 4.54 MB），未签名；Cloudflare 前端 Worker 部署成功。本轮为纯前端改动，宿主侧后端无变更。
 
 ## 状态口径（不得越界声明）
 

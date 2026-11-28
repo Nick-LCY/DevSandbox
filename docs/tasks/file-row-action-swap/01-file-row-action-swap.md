@@ -1,12 +1,12 @@
 ---
 prd: prds/file-row-action-swap.md
-status: doing
+status: done
 ---
 # 任务：文件行交互语义反转与验收留档
 
 > 用户拍板日期：2026-11-28。旧语义「单击下载、hover 眼睛预览」由本轮反转，历史 PRD 与历史任务正文保留不改写。
 > 需求来源：文件行交互反转精简 PRD；历史背景见 [[prds/file-pane-obsidian.md|文件窗格与 Obsidian 阅读器 PRD]]。
-> **状态：doing（2026-11-28 用户验收通过）。** 自动化验收已通过，用户真机验收已于 2026-11-28 通过；当前代码待提交，随 `v0.3.0` 发布（进行中），尚未发布或部署。
+> **状态：done（2026-11-28，已随 `v0.3.0` 发布）。** 自动化验收已通过，用户真机验收已于 2026-11-28 通过；交付提交为 `833b2d2`（feat(web): 文件行单击预览、hover 按钮下载）。Actions run `46151835072` 已 completed / `success`（<https://github.com/Nick-LCY/DevSandbox/actions/runs/46151835072>），`build-windows`、`deploy-worker`、`create-release` 三个 job 全部 `success`；GitHub 正式 Release 已创建（<https://github.com/Nick-LCY/DevSandbox/releases/tag/v0.3.0>），资产 `DevSandbox-0.3.0-windows-x64-setup.exe` 为 4,764,958 字节（约 4.54 MB），未签名；Cloudflare 前端 Worker 部署成功。本轮为纯前端改动，宿主侧后端无更新。
 
 ## 目标
 
@@ -36,7 +36,14 @@ status: doing
 - [x] 审查无 Critical。
 - [x] 代码完成。
 - [x] 用户于 **2026-11-28** 真机验收通过。
-- [ ] 代码提交并随 `v0.3.0` 发布（进行中；当前待提交、待发布）。
+- [x] 代码提交 `833b2d2` 并随 `v0.3.0` 发布；Actions run `46151835072` 三 job 全部成功，GitHub Release 已创建，资产 `DevSandbox-0.3.0-windows-x64-setup.exe` 为 4,764,958 字节（约 4.54 MB，未签名），Cloudflare 前端 Worker 部署成功；本轮为纯前端改动，宿主侧后端无更新。
+
+## 发布实证
+
+- `833b2d2` 已进入 `v0.3.0` 发布链；版本校验 `scripts/verify-release-version.mjs v0.3.0` 通过（matches 5 version files，另含 Cargo.lock 本包条目）。
+- Actions run `46151835072` 已 completed / `success`（<https://github.com/Nick-LCY/DevSandbox/actions/runs/46151835072>），`build-windows`、`deploy-worker`、`create-release` 三个 job 全部 `success`。
+- GitHub 正式 Release 已创建（<https://github.com/Nick-LCY/DevSandbox/releases/tag/v0.3.0>）；资产 `DevSandbox-0.3.0-windows-x64-setup.exe` 为 4,764,958 字节（约 4.54 MB），未签名。
+- Cloudflare 前端 Worker 部署成功；本轮为纯前端改动，宿主侧后端无更新。
 
 ## 审查与遗留
 

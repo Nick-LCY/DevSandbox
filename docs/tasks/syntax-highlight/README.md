@@ -4,7 +4,7 @@
 
 ## 状态
 
-**01~04 全部 done（2026-11-28 收口）。** 自动化验收通过：单测 **64 个测试文件、1139 / 1139**，定向真沙箱 e2e **16 / 16**，最终全量真沙箱 e2e **90 / 90**，typecheck / `typecheck:tests` / build 通过；用户已自行提交本轮 5 个代码提交（已核实的哈希包括 `b2d9add`、`c00e8b3`、`ba98c4f`、`ec7ce04`）及 2 个文档提交（`1464087`、`b33fcca`），均已在 `origin/main`；用户于 2026-11-28 口头确认「测试没有什么问题」，真机验收通过。本轮随 `v0.3.0` 发布（进行中），当前待发布。提交清单见 [[tasks/syntax-highlight/RESULTS.md#九、提交记录|全轮提交清单]]。
+**01~04 全部 done（2026-11-28 收口）。** 自动化验收通过：单测 **64 个测试文件、1139 / 1139**，定向真沙箱 e2e **16 / 16**，最终全量真沙箱 e2e **90 / 90**，typecheck / `typecheck:tests` / build 通过；用户已自行提交本轮 5 个代码提交（已核实的哈希包括 `b2d9add`、`c00e8b3`、`ba98c4f`、`ec7ce04`）及 2 个文档提交（`1464087`、`b33fcca`），均已在 `origin/main`；用户于 2026-11-28 口头确认「测试没有什么问题」，真机验收通过。本轮已随 `v0.3.0` 发布：Actions run `46151835072` 已成功，GitHub 正式 Release 已创建（<https://github.com/Nick-LCY/DevSandbox/releases/tag/v0.3.0>），资产 `DevSandbox-0.3.0-windows-x64-setup.exe` 为 4,764,958 字节（约 4.54 MB），Cloudflare 前端 Worker 部署成功；本轮为纯前端改动，宿主侧后端无更新。提交清单见 [[tasks/syntax-highlight/RESULTS.md#九、提交记录|全轮提交清单]]。
 
 ## 关键口径
 

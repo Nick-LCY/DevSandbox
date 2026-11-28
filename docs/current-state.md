@@ -4,9 +4,7 @@
 
 ## 活跃需求
 
-- **syntax-highlight**：5 个代码提交与 2 个文档提交已由用户自行提交并在 `origin/main`（已核实代码提交哈希包括 `b2d9add`、`c00e8b3`、`ba98c4f`、`ec7ce04`；文档提交为 `1464087`、`b33fcca`），用户真机验收通过（2026-11-28）；随 `v0.3.0` 发布（进行中），当前待发布、未部署。详见 [[tasks/syntax-highlight/RESULTS.md|全轮收口留档]]。
-- **file-row-action-swap**：用户真机验收通过（2026-11-28）；代码待提交，随 `v0.3.0` 发布（进行中），当前待发布、未部署。详见 [[tasks/file-row-action-swap/README.md|任务集]]。
-- **v0.3.0 发布**：syntax-highlight 与 file-row-action-swap 两轮合发，目标包含 Cloudflare 前端与 Windows 安装包；发布进行中，尚未发布或部署。
+- 无。最近两轮 **syntax-highlight** 与 **file-row-action-swap** 已随 `v0.3.0` 发布；Actions run `46151835072` 已 completed / `success`，Cloudflare 前端 Worker 与 GitHub Release 均已成功。详见 [[tasks/syntax-highlight/RESULTS.md|语法高亮收口留档]] 与 [[tasks/file-row-action-swap/README.md|文件行交互反转任务集]]。
 
 ## 历史交付
 
@@ -24,6 +22,8 @@
 | 控制台终端模拟器 | 2026-11-19 | 终端 ①② 已由服务端模拟器与前端实例常驻根治；17 个提交已在 `origin/main`，前端随 2026-11-25 `v0.1.0` 发布部署到 Cloudflare Worker；e2e 75 条均至少通过一次，单次全量受宿主内存 OOM 未取得 75/75；宿主后端状态已确认正常（用户确认，2026-11-28）。 | [[tasks/console-terminal-emulator/RESULTS.md]] |
 | 文件注入副本刷新 | 2026-11-23 | 01~05 全部 done，10 个提交已在 `origin/main`；单次全量 77 = 76 通过 / 1 失败，唯一失败为 spec16 首行脆化断言，已由独立 test-only 提交修复但未跑第二次全量；自动化验收与留档完成。 | [[tasks/file-injection-refresh/RESULTS.md]] |
 | 终端交互增强 | 2026-11-26 | 用户手工验收通过（网页 + 桌面）、桌面右键菜单与剪贴板确认无问题；收口后修正 Shift+Enter 为 kitty CSI-u（`f3d7f14`），用户 pi 实测通过；已随 `v0.2.0` 发布（run `45832306595` 成功，Release 与前端线上产物已更新）。 | [[tasks/terminal-ux/RESULTS.md]] |
+| 语法高亮 | 2026-11-28 | 文件窗格与 Obsidian 代码块接入 Shiki 高亮，用户验收通过，已随 `v0.3.0` 发布。 | [[tasks/syntax-highlight/RESULTS.md]] |
+| 文件行交互反转 | 2026-11-28 | 文件行单击预览、hover 下载，用户验收通过，已随 `v0.3.0` 发布。 | [[tasks/file-row-action-swap/README.md]] |
 
 ## 规划
 
@@ -40,6 +40,7 @@
 
 ## TODO / 阻塞
 
+- [ ] **v0.3.0 安装包手工安装验证**：Release 资产可下载但未签名，尚无安装 / 启动 / 连接验证记录；SmartScreen 告警是已知限制。
 - [ ] **12-file-transfer 面包屑根 crumb 瞬时断言脆化（不阻断）**：本轮两次全量各出现一次，独立重跑均通过；建议后续加固目录响应稳定等待或改用更稳健断言。
 - [ ] **文件行嵌套交互控件 ARIA 重构（不阻断）**：文件行现有 `div role="button"` 内嵌原生 `button`，屏幕阅读器语义存在风险；旧眼睛按钮路径同样如此，本轮仅登记，不做结构重构。
 - [ ] **文件行键盘路径 e2e 最小用例（视需要）**：单测已覆盖文件行 Enter / Space 与 hover 下载按钮的冒泡隔离；后续按覆盖需要补真机 e2e。
