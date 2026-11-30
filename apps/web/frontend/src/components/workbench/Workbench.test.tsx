@@ -22,8 +22,11 @@
  * - **打开抽屉那一拍失败立即弹 toast，且不消耗连续失败计数**。
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import * as connectionModule from '../../lib/connection';
 
 import { ApiError, ConnectionNotConfiguredError } from '../../api/client';
 import {
@@ -96,9 +99,20 @@ function renderWorkbench(): void {
   );
 }
 
+function renderStrictWorkbench(): void {
+  render(
+    <StrictMode>
+      <ToastProvider>
+        <Workbench />
+      </ToastProvider>
+    </StrictMode>,
+  );
+}
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   mocks.listSandboxes.mockReset();
   mocks.health.mockReset();
@@ -741,6 +755,59 @@ describe('运行期配置失效', () => {
 });
 
 describe('桌面形态的动态 CSP 同步', () => {
+  it('StrictMode 双挂载只发一次同步并只执行一次有效 reload', async () => {
+    const reload = vi.spyOn(connectionModule, 'reloadDesktopDocument').mockImplementation(() => {});
+    const invoke = vi.fn((cmd: string) =>
+      cmd === 'csp_needs_reload' ? Promise.resolve(true) : Promise.resolve(undefined),
+    );
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: { invoke },
+      configurable: true,
+      writable: true,
+    });
+
+    renderStrictWorkbench();
+
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(invoke.mock.calls.map((call) => call[0])).toEqual([
+      'set_backend_base_url',
+      'csp_needs_reload',
+    ]);
+  });
+
+  it('IPC 超过 3 秒才返回时，迟到的 needs-reload 不执行 reload', async () => {
+    const reload = vi.spyOn(connectionModule, 'reloadDesktopDocument').mockImplementation(() => {});
+    let releaseCsp!: (value: boolean) => void;
+    const cspPending = new Promise<boolean>((resolve) => {
+      releaseCsp = resolve;
+    });
+    const invoke = vi.fn((cmd: string) =>
+      cmd === 'csp_needs_reload' ? cspPending : Promise.resolve(undefined),
+    );
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: { invoke },
+      configurable: true,
+      writable: true,
+    });
+    mocks.listSandboxes.mockResolvedValue([]);
+    mocks.health.mockResolvedValue({ version: '0.2.0' });
+
+    renderWorkbench();
+    expect(screen.getByTestId('page-loading-screen')).toBeTruthy();
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 3100));
+    });
+    await screen.findByTestId('page-sandbox-list-title');
+
+    releaseCsp(true);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+
   it('同步未结束时只显示加载层，结束后才挂载工作台并卸载加载层', async () => {
     let releaseSync!: (value: boolean) => void;
     const syncPending = new Promise<boolean>((resolve) => {
@@ -763,6 +830,7 @@ describe('桌面形态的动态 CSP 同步', () => {
     renderWorkbench();
 
     expect(await screen.findByTestId('page-loading-screen')).toBeTruthy();
+    expect(screen.getByTestId('page-content').hasAttribute('inert')).toBe(true);
     expect(screen.queryByTestId('page-connection-setup')).toBeNull();
     expect(screen.queryByTestId('page-sandbox-list-title')).toBeNull();
     expect(mocks.listSandboxes).not.toHaveBeenCalled();
@@ -770,6 +838,7 @@ describe('桌面形态的动态 CSP 同步', () => {
     releaseSync(false);
     await waitFor(() => expect(screen.getByTestId('page-sandbox-list-title')).toBeTruthy());
     await waitFor(() => expect(screen.queryByTestId('page-loading-screen')).toBeNull());
+    expect(screen.getByTestId('page-content').hasAttribute('inert')).toBe(false);
   });
 
 

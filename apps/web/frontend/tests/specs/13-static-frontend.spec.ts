@@ -35,6 +35,11 @@ test.describe('静态源与后端的分工', () => {
     expect(staticHtml).toContain('page-layout-loading');
     expect(staticHtml).toContain('page-loading-screen');
     expect(staticHtml).toContain('console-loading-mark');
+    expect(staticHtml).toContain('role="status"');
+    expect(staticHtml).toContain('aria-live="polite"');
+    expect(staticHtml).toContain('aria-busy="true"');
+    expect(staticHtml).toContain('--app-background: #f4f8f3');
+    expect(staticHtml).toContain('--app-background: #071009');
 
     // 浏览器里真的能打开：等 **React 渲染后才有**的标识出现（工作台挂载的证据）。
     await page.goto('/');

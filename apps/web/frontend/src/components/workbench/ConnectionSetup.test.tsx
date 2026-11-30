@@ -38,6 +38,14 @@ vi.mock('../../api/client', async (importOriginal) => {
 /** 「保存并连接」的替身：工作台挂载后由它接手配置。 */
 const onSave = vi.fn();
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 /** 渲染带 Provider 的引导面板（网页形态：不注入 `__TAURI_INTERNALS__`）。 */
 function renderSetup(options?: { desktop?: boolean; config?: ConnectionConfig }): void {
   render(
@@ -134,6 +142,31 @@ describe('引导面板的连接配置', () => {
 
     await waitFor(() => expect(mocks.health).toHaveBeenCalledTimes(1));
     expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it('请求 pending 时连续提交只产生一次健康检查与保存副作用', async () => {
+    const pending = deferred<{ version: string }>();
+    mocks.health.mockReturnValue(pending.promise);
+    renderSetup();
+
+    const token = await screen.findByTestId('page-connection-token-input');
+    fireEvent.change(token, { target: { value: 'sbx_test' } });
+    const form = token.closest('form') as HTMLFormElement;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    expect(mocks.health).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('page-connection-submit-button').hasAttribute('disabled')).toBe(true);
+    pending.resolve({ version: '0.2.0' });
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  });
+
+  it('IME 组合态 Enter 不通过自定义键盘处理器误触发保存', async () => {
+    renderSetup();
+    const token = await screen.findByTestId('page-connection-token-input');
+    fireEvent.keyDown(token, { key: 'Enter', code: 'Enter', isComposing: true });
+    expect(mocks.health).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it('保存按钮是 submit，下载入口固定指向桌面端 releases', async () => {

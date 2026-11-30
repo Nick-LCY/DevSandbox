@@ -8,6 +8,7 @@ import {
   describeHealthFailure,
   normalizeBaseUrl,
   readPendingConnection,
+  reloadDesktopDocument,
   syncDesktopBackend,
   validateBaseUrl,
   writePendingConnection,
@@ -59,6 +60,7 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
   /** 本地表单校验红字（就地展示，不走 toast）。 */
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const savingRef = useRef(false);
   /** 重载回来后的体检进行中。 */
   const [verifying, setVerifying] = useState(false);
   /** 体检只跑一次（挂载时那一轮）：避免依赖 effect 的依赖数组。 */
@@ -111,37 +113,45 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
       setError('请填写访问令牌');
       return;
     }
+    if (savingRef.current) {
+      return;
+    }
     setError('');
     setBusy(true);
+    savingRef.current = true;
     const next: ConnectionConfig = {
       backendBaseUrl: baseUrl.trim(),
       token: token.trim(),
     };
-    if (desktop) {
-      // 桌面形态：先把后端主机告诉桌面壳（动态 CSP 跟着连接配置走）。
-      // 草稿先落盘：主文档重载会清掉内存状态，重载回来时靠它体检。
-      writePendingConnection(next);
-      // 同步的基址恒为「非空且已归一」：用户可能填了漏 scheme 的 `10.0.0.5:8000`，
-      // 原串送进 Rust 侧的 `Url::parse` 会解析失败 → CSP 静默拦死那台主机。
-      const outcome = await syncDesktopBackend(normalizeBaseUrl(next.backendBaseUrl));
-      if (outcome === 'reloading') {
-        // 主文档正在重载：这一轮到此为止（重载后体检，通过才保存）。
+    try {
+      if (desktop) {
+        // 桌面形态：先把后端主机告诉桌面壳（动态 CSP 跟着连接配置走）。
+        // 草稿先落盘：主文档重载会清掉内存状态，重载回来时靠它体检。
+        writePendingConnection(next);
+        // 同步的基址恒为「非空且已归一」：用户可能填了漏 scheme 的 `10.0.0.5:8000`，
+        // 原串送进 Rust 侧的 `Url::parse` 会解析失败 → CSP 静默拦死那台主机。
+        const outcome = await syncDesktopBackend(normalizeBaseUrl(next.backendBaseUrl));
+        if (outcome === 'needs-reload') {
+          // 主文档重载由当前保存动作显式执行；同步查询本身不产生副作用。
+          reloadDesktopDocument();
+          return;
+        }
+      }
+      // 体检：通过才保存（后端不可达 / 令牌无效 → 就地红字，不保存、不挂载工作台）。
+      try {
+        await api.health(next);
+      } catch (exc) {
+        clearPendingConnection();
+        setError(describeHealthFailure(exc));
         return;
       }
-    }
-    // 体检：通过才保存（后端不可达 / 令牌无效 → 就地红字，不保存、不挂载工作台）。
-    try {
-      await api.health(next);
-    } catch (exc) {
       clearPendingConnection();
-      setError(describeHealthFailure(exc));
+      onSave(next);
+      show('success', '连接成功', { source: 'connection' });
+    } finally {
+      savingRef.current = false;
       setBusy(false);
-      return;
     }
-    clearPendingConnection();
-    onSave(next);
-    show('success', '连接成功', { source: 'connection' });
-    setBusy(false);
   }, [baseUrl, desktop, onSave, show, token]);
 
   return (

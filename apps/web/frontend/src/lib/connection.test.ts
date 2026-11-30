@@ -324,6 +324,27 @@ describe('桌面侧的动态 CSP 同步', () => {
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
+  it('同一个基址的并发同步共享 in-flight 请求，不重复发送 IPC', async () => {
+    let resolveCsp: ((value: boolean) => void) | undefined;
+    const csp = new Promise<boolean>((resolve) => {
+      resolveCsp = resolve;
+    });
+    const invoke = vi.fn((cmd: string) =>
+      cmd === 'csp_needs_reload' ? csp : Promise.resolve(undefined),
+    );
+    vi.stubGlobal('window', {
+      location: { protocol: 'http:', host: 'h:1', reload: vi.fn() },
+      __TAURI_INTERNALS__: { invoke },
+    });
+
+    const first = syncDesktopBackend('http://10.0.0.5:8000');
+    const second = syncDesktopBackend('http://10.0.0.5:8000');
+    resolveCsp?.(true);
+
+    await expect(first).resolves.toBe('needs-reload');
+    await expect(second).resolves.toBe('needs-reload');
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
   it('送出去的基址恒为「非空且已归一」：存量空基址归一为默认地址', async () => {
     // 决策 D 之前允许基址为空（同源）：那些存量数据归一为默认地址再送出去。
     // Rust 侧拿它 `Url::parse`——送空串会解析不出主机，CSP 静默拦死那台主机。
@@ -384,12 +405,12 @@ describe('桌面侧的动态 CSP 同步', () => {
       __TAURI_INTERNALS__: { invoke },
     });
 
-    await expect(syncDesktopBackend('http://10.0.0.5:8000')).resolves.toBe('reloading');
+    await expect(syncDesktopBackend('http://10.0.0.5:8000')).resolves.toBe('needs-reload');
     expect(invoke.mock.calls.map((call) => call[0])).toEqual([
       'set_backend_base_url',
       'csp_needs_reload',
     ]);
-    expect(reload).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
   });
 });
 

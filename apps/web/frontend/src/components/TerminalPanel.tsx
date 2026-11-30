@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 
 import { api } from '../api/client';
@@ -37,19 +37,18 @@ import {
 } from '../lib/terminal-focus';
 import { clearSessionPwd } from '../lib/terminal-pwd';
 import { TerminalStack } from './TerminalStack';
+import { RetryableLazy } from './LazyLoadBoundary';
 import type { TerminalState, TerminalStatus } from './TerminalView';
 import { useToast } from './Toast';
 import { CloseSessionDialog } from './workbench/CloseSessionDialog';
-const LazyObsidianWorkspace = lazy(() =>
+const LazyObsidianWorkspace = () =>
   import('./workbench/ObsidianWorkspace').then(({ ObsidianWorkspace }) => ({
     default: ObsidianWorkspace,
-  })),
-);
-const LazyFileBrowserPanel = lazy(() =>
+  }));
+const LazyFileBrowserPanel = () =>
   import('./workbench/FileBrowserPanel').then(({ FileBrowserPanel }) => ({
     default: FileBrowserPanel,
-  })),
-);
+  }));
 import { SplitHandle } from './workbench/SplitHandle';
 import { TerminalTabs, type TerminalTabItem } from './workbench/TerminalTabs';
 
@@ -83,7 +82,7 @@ function ObsidianLoadingFallback() {
   return (
     <div
       className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-border bg-card"
-      data-testid="page-sandbox-detail-obsidian"
+      data-testid="page-sandbox-detail-obsidian-loading"
     >
       <LoadingRing className="size-6" />
     </div>
@@ -94,7 +93,7 @@ function FileBrowserLoadingFallback() {
   return (
     <div
       className="flex h-full min-h-0 w-full items-center justify-center overflow-hidden rounded-r-xl border border-border bg-card"
-      data-testid="page-file-pane-content"
+      data-testid="page-file-pane-content-loading"
     >
       <LoadingRing className="size-5" />
     </div>
@@ -768,13 +767,15 @@ export function TerminalPanel({
       */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
         {activeTabKind === 'obsidian' ? (
-          <Suspense fallback={<ObsidianLoadingFallback />}>
-            <LazyObsidianWorkspace
-              key={sandboxName}
-              sandbox={sandboxName}
-              workdir={sandboxWorkdir ?? ''}
-            />
-          </Suspense>
+          <RetryableLazy
+            key={sandboxName}
+            load={LazyObsidianWorkspace}
+            fallback={<ObsidianLoadingFallback />}
+            props={{
+              sandbox: sandboxName,
+              workdir: sandboxWorkdir ?? '',
+            }}
+          />
         ) : (
           <>
             {activeId && activeStatus === 'failed' && (
@@ -913,17 +914,19 @@ export function TerminalPanel({
                     旧沙箱的行会一直挂到新查询返回，期间点行还会把旧路径发给新
                     沙箱。折叠态与窗格宽度在父组件持有，不受重挂载影响。
                   */}
-                  <Suspense fallback={<FileBrowserLoadingFallback />}>
-                    <LazyFileBrowserPanel
-                      key={`${sandboxName}:${activeId ?? 'none'}`}
-                      sandbox={sandboxName}
-                      sessionId={activeId}
-                      workdir={sandboxWorkdir ?? ''}
-                      collapsed={paneCollapsed}
-                      onToggleCollapsed={togglePaneCollapsed}
-                      desktop={desktop}
-                    />
-                  </Suspense>
+                  <RetryableLazy
+                    key={`${sandboxName}:${activeId ?? 'none'}`}
+                    load={LazyFileBrowserPanel}
+                    fallback={<FileBrowserLoadingFallback />}
+                    props={{
+                      sandbox: sandboxName,
+                      sessionId: activeId,
+                      workdir: sandboxWorkdir ?? '',
+                      collapsed: paneCollapsed,
+                      onToggleCollapsed: togglePaneCollapsed,
+                      desktop,
+                    }}
+                  />
                 </div>
               )}
             </div>

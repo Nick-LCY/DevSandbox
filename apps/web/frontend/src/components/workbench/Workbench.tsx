@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ConnectionNotConfiguredError, api } from '../../api/client';
 import type { ForwardModel, SandboxDetail, SandboxSummary } from '../../api/types';
@@ -7,10 +7,10 @@ import {
   describeHealthFailure,
   effectiveBackendBaseUrl,
   readPendingConnection,
+  reloadDesktopDocument,
   syncDesktopBackend,
   useConnection,
   type ConnectionConfig,
-  type DesktopSyncOutcome,
 } from '../../lib/connection';
 import { useDrawerWidth } from '../../lib/drawer-width';
 import { useTerminalPreferences } from '../../lib/terminal-preferences';
@@ -27,25 +27,38 @@ import { useNavigate, useRoute } from '../../lib/router';
 import { AppShell, type HealthView } from './AppShell';
 import { ConnectionSetup } from './ConnectionSetup';
 import { EmptyState } from './EmptyState';
+import { RetryableLazy } from '../LazyLoadBoundary';
 import { DeleteSandboxDialog } from './DeleteSandboxDialog';
 import { StopSandboxDialog } from './StopSandboxDialog';
 import { WorkspaceHeader } from './WorkspaceHeader';
 
-const LazyCreateSandboxDialog = lazy(() =>
+const LazyCreateSandboxDialog = () =>
   import('./CreateSandboxDialog').then(({ CreateSandboxDialog }) => ({
     default: CreateSandboxDialog,
-  })),
-);
-const LazySandboxDetailDialog = lazy(() =>
+  }));
+const LazySandboxDetailDialog = () =>
   import('./SandboxDetailDialog').then(({ SandboxDetailDialog }) => ({
     default: SandboxDetailDialog,
-  })),
-);
-const LazySettingsDialog = lazy(() =>
+  }));
+const LazySettingsDialog = () =>
   import('./SettingsDialog').then(({ SettingsDialog }) => ({
     default: SettingsDialog,
-  })),
-);
+  }));
+
+/** 首次打开抽屉时的稳定加载态，不让空白区域误导用户。 */
+function DrawerLoadingFallback({ testId }: { testId: string }) {
+  return (
+    <div
+      className="fixed inset-y-0 right-0 z-40 flex w-[min(40vw,640px)] items-center justify-center border-l border-border bg-card text-muted-foreground shadow-lg"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      data-testid={testId}
+    >
+      正在加载…
+    </div>
+  );
+}
 
 /** 沙箱列表轮询间隔（毫秒）。 */
 const POLL_INTERVAL = 5000;
@@ -99,6 +112,7 @@ export function Workbench() {
       return undefined;
     }
     let cancelled = false;
+    let timedOut = false;
     let timer: number | null = null;
     void (async () => {
       // 待验证配置只是「首次配置还没体检过」的草稿：已经配置好的应用不看它。
@@ -108,12 +122,24 @@ export function Workbench() {
       }
       const base = effectiveBackendBaseUrl(initialConfigRef.current, pending);
       // IPC 兜底：桌面壳没响应时不能把界面挂死（空白页）。
-      const timeout = new Promise<DesktopSyncOutcome>((resolve) => {
-        timer = window.setTimeout(() => resolve('unavailable'), DESKTOP_SYNC_TIMEOUT);
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = window.setTimeout(() => {
+          timedOut = true;
+          resolve('timeout');
+        }, DESKTOP_SYNC_TIMEOUT);
       });
       const outcome = await Promise.race([syncDesktopBackend(base), timeout]);
-      if (cancelled || outcome === 'reloading') {
-        // 重载中：页面即将卸载，不用管后续（这一轮不挂载工作台）。
+      if (cancelled) {
+        return;
+      }
+      if (timedOut || outcome === 'timeout') {
+        // 超时后放行工作台；in-flight IPC 的迟到结果没有资格改变当前页面。
+        setBootReady(true);
+        return;
+      }
+      if (outcome === 'needs-reload') {
+        // 查询与副作用分离：只有当前、未超时的启动 effect 才能重载主文档。
+        reloadDesktopDocument();
         return;
       }
       setBootReady(true);
@@ -149,7 +175,12 @@ export function Workbench() {
 
   return (
     <>
-      {page}
+      <div
+        data-testid="page-content"
+        inert={loadingState === 'visible' ? true : undefined}
+      >
+        {page}
+      </div>
       {loadingState !== 'hidden' && (
         <AppLoadingScreen exiting={loadingState === 'exiting'} onExited={finishLoading} />
       )}
@@ -687,52 +718,58 @@ function WorkbenchView({
       )}
 
       {createLoaded && (
-        <Suspense fallback={null}>
-          <LazyCreateSandboxDialog
-            open={createOpen}
-            onOpenChange={setCreateOpen}
-            onCreated={(name) => {
+        <RetryableLazy
+          load={LazyCreateSandboxDialog}
+          fallback={<DrawerLoadingFallback testId="page-sandbox-create-drawer-loading" />}
+          props={{
+            open: createOpen,
+            onOpenChange: setCreateOpen,
+            onCreated: (name: string) => {
               // 创建成功：关抽屉 → 成功 toast → 刷新列表（不自动选中新建的沙箱）。
               setCreateOpen(false);
               show('success', `沙箱 ${name} 创建成功`, { source: 'sandbox-create' });
               void loadList(true);
-            }}
-            widthVw={widthVw}
-            onWidthChange={setWidthVw}
-          />
-        </Suspense>
+            },
+            widthVw,
+            onWidthChange: setWidthVw,
+          }}
+        />
       )}
 
       {detailLoaded && (
-        <Suspense fallback={null}>
-          <LazySandboxDetailDialog
-            open={detailOpen}
-            onOpenChange={setDetailOpen}
-            detail={detail}
-            loading={detailLoading}
-            widthVw={widthVw}
-            onWidthChange={setWidthVw}
-            desktop={desktop}
-            connection={connection}
-            forwards={forwards}
-            onForwardsChanged={reloadForwards}
-          />
-        </Suspense>
+        <RetryableLazy
+          load={LazySandboxDetailDialog}
+          fallback={<DrawerLoadingFallback testId="page-sandbox-detail-drawer-loading" />}
+          props={{
+            open: detailOpen,
+            onOpenChange: setDetailOpen,
+            detail,
+            loading: detailLoading,
+            widthVw,
+            onWidthChange: setWidthVw,
+            desktop,
+            connection,
+            forwards,
+            onForwardsChanged: reloadForwards,
+          }}
+        />
       )}
 
       {settingsLoaded && (
-        <Suspense fallback={null}>
-          <LazySettingsDialog
-            open={settingsOpen}
-            onOpenChange={setSettingsOpen}
-            widthVw={widthVw}
-            onWidthChange={setWidthVw}
-            connection={connection}
-            onConnectionChange={onConnectionChange}
-            terminalPreferences={terminalPreferences}
-            onTerminalPreferencesChange={handleTerminalPreferencesChange}
-          />
-        </Suspense>
+        <RetryableLazy
+          load={LazySettingsDialog}
+          fallback={<DrawerLoadingFallback testId="page-settings-drawer-loading" />}
+          props={{
+            open: settingsOpen,
+            onOpenChange: setSettingsOpen,
+            widthVw,
+            onWidthChange: setWidthVw,
+            connection,
+            onConnectionChange,
+            terminalPreferences,
+            onTerminalPreferencesChange: handleTerminalPreferencesChange,
+          }}
+        />
       )}
 
       <DeleteSandboxDialog

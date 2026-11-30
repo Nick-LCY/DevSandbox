@@ -328,8 +328,8 @@ export function setConnectionConfig(config: ConnectionConfig): void {
 export type DesktopSyncOutcome =
   /** 已同步（桌面壳的状态已经是这个后端主机），不用重载主文档。 */
   | 'synced'
-  /** 桌面壳的主文档 CSP 还没跟上：**主文档正在重载**（页面即将卸载）。 */
-  | 'reloading'
+  /** 桌面壳的主文档 CSP 还没跟上，由调用方决定是否重载主文档。 */
+  | 'needs-reload'
   /** 不是桌面形态 / 桌面壳没有这条命令：什么也没做。 */
   | 'unavailable';
 
@@ -344,6 +344,12 @@ export type DesktopSyncOutcome =
  */
 let lastSyncedBaseUrl: string | null = null;
 
+/** 同一基址的同步请求只允许有一个在途，StrictMode 双挂载共享这份 Promise。 */
+const inFlightDesktopSyncs = new Map<string, Promise<DesktopSyncOutcome>>();
+
+/** 每次开始新的目标同步就递增，旧目标的迟到响应不能覆盖新目标的缓存。 */
+let desktopSyncGeneration = 0;
+
 /**
  * 测试用：清掉「本次页面会话已同步的后端基址」缓存。
  *
@@ -352,6 +358,15 @@ let lastSyncedBaseUrl: string | null = null;
  */
 export function resetDesktopSyncState(): void {
   lastSyncedBaseUrl = null;
+  inFlightDesktopSyncs.clear();
+  desktopSyncGeneration = 0;
+}
+
+/** 执行桌面主文档重载；查询同步状态的函数本身不持有这个副作用。 */
+export function reloadDesktopDocument(): void {
+  if (typeof window !== 'undefined') {
+    window.location.reload();
+  }
 }
 
 /**
@@ -362,8 +377,9 @@ export function resetDesktopSyncState(): void {
  * **时序契约**（与 `apps/desktop/src-tauri/src/csp.rs` 一一对应）：
  * 1. `set_backend_base_url` 更新桌面壳里的状态（幂等）；
  * 2. `csp_needs_reload` 问「当前主文档的 CSP 跟我要的后端主机一致吗」；
- * 3. 不一致 → 主文档重载（`location.reload()`）：重载后主文档重新被请求，
- *    这一版 CSP 才带上后端主机。**顺序不能反**：先更新状态，再重载。
+ * 3. 不一致 → 返回 `needs-reload`，由仍然拥有当前页面生命周期的调用方执行
+ *    主文档重载（`location.reload()`）：重载后主文档重新被请求，这一版 CSP 才带上
+ *    后端主机。**顺序不能反**：先更新状态，再查询，再由调用方重载。
  *
  * **送出去的基址恒为「非空且已归一」**：用户可能填 `10.0.0.5:8000`（漏 scheme），
  * 原串送进 Rust 侧的 `Url::parse` 会解析失败 → `connect-src` 静默少掉那台主机
@@ -394,21 +410,29 @@ export async function syncDesktopBackend(baseUrl: string): Promise<DesktopSyncOu
     // 同一个后端主机已经送过了：桌面壳的状态已经是它，不用再送一次。
     return 'synced';
   }
-  try {
-    await invoke('set_backend_base_url', { backendBaseUrl: target });
-    const needsReload = await invoke('csp_needs_reload');
-    // 两步都成了才算「已同步」：第二步失败时不算，下次还能重试。
-    lastSyncedBaseUrl = target;
-    if (needsReload === true) {
-      // 主文档的 CSP 还没带上后端主机：重载（页面即将卸载，调用方不要再往下走）。
-      window.location.reload();
-      return 'reloading';
-    }
-    return 'synced';
-  } catch {
-    // 忽略：桌面壳没有这些命令（或 IPC 失败），不影响配置本身的保存。
-    return 'unavailable';
+  const existing = inFlightDesktopSyncs.get(target);
+  if (existing) {
+    return existing;
   }
+  const generation = ++desktopSyncGeneration;
+  const sync = (async (): Promise<DesktopSyncOutcome> => {
+    try {
+      await invoke('set_backend_base_url', { backendBaseUrl: target });
+      const needsReload = await invoke('csp_needs_reload');
+      // 只有 CSP 已经跟上才写入去重缓存；需要重载的结果必须可被超时后的后续重试再次查询。
+      if (generation === desktopSyncGeneration && needsReload !== true) {
+        lastSyncedBaseUrl = target;
+      }
+      return needsReload === true ? 'needs-reload' : 'synced';
+    } catch {
+      // 忽略：桌面壳没有这些命令（或 IPC 失败），不影响配置本身的保存。
+      return 'unavailable';
+    } finally {
+      inFlightDesktopSyncs.delete(target);
+    }
+  })();
+  inFlightDesktopSyncs.set(target, sync);
+  return sync;
 }
 
 /**

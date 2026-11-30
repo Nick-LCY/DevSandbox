@@ -42,6 +42,14 @@ export function AppLoadingScreen({
       }
     };
 
+    const reducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      finish();
+      return undefined;
+    }
+
     screen.addEventListener('transitionend', handleTransitionEnd);
     const fallback = window.setTimeout(finish, 220);
     return () => {
@@ -55,6 +63,9 @@ export function AppLoadingScreen({
       ref={screenRef}
       className="console-loading-screen"
       data-testid="page-loading-screen"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
       data-loading-state={exiting ? 'exiting' : 'visible'}
     >
       <div className="console-loading-content">

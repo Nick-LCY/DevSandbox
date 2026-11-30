@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '../../api/client';
 import type { ProxyRestartResult, ProxyStatus } from '../../api/types';
@@ -8,6 +8,7 @@ import {
   DEFAULT_BACKEND_BASE_URL,
   isDesktopRuntime,
   normalizeBaseUrl,
+  reloadDesktopDocument,
   syncDesktopBackend,
   validateBaseUrl,
   type ConnectionConfig,
@@ -128,6 +129,8 @@ export function SettingsDialog({
   const [connectionError, setConnectionError] = useState('');
   /** 「测试连接」进行中。 */
   const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   /** 桌面形态（只有桌面壳里才需要走 CSP 同步那一步）。 */
   const desktop = useMemo(() => isDesktopRuntime(), []);
 
@@ -196,6 +199,9 @@ export function SettingsDialog({
    * 形态一个口径），不进保存流程。
    */
   const saveConnection = useCallback(async () => {
+    if (savingRef.current) {
+      return;
+    }
     const error = validateDraft();
     if (error) {
       setConnectionError(error);
@@ -203,7 +209,10 @@ export function SettingsDialog({
     }
     setConnectionError('');
     const next = draftConfig();
-    onConnectionChange(next);
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      onConnectionChange(next);
     // 桌面形态：**先把已开启的本机监听用新凭据重启一遍**（令牌与后端基址是
     // 开启监听那一刻的快照——不重启的话，旧监听仍拿着旧凭据，隧道会以
     // 1008（策略违规）收场）。逐条独立：一条失败不影响其它条。
@@ -212,8 +221,9 @@ export function SettingsDialog({
       // 同步的基址恒为「非空且已归一」：用户可能填了漏 scheme 的 `10.0.0.5:8000`，
       // 原串送进 Rust 侧的 `Url::parse` 会解析失败 → CSP 静默拦死那台主机。
       const outcome = await syncDesktopBackend(normalizeBaseUrl(next.backendBaseUrl));
-      if (outcome === 'reloading') {
-        // 主文档重载中：提示会随页面一起消失，不再补一条。
+      if (outcome === 'needs-reload') {
+        // 主文档重载由保存动作显式执行；同步查询不自行触发副作用。
+        reloadDesktopDocument();
         return;
       }
     }
@@ -221,6 +231,10 @@ export function SettingsDialog({
     // 失败提示**放在成功之后弹**：toast 同时只留最新一条，失败那条更该被看见。
     for (const message of failures) {
       show('error', message, { source: 'port-forward' });
+    }
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   }, [desktop, draftConfig, onConnectionChange, show, validateDraft]);
 
@@ -546,7 +560,7 @@ export function SettingsDialog({
                 <button
                   type="button"
                   onClick={() => void testConnection()}
-                  disabled={testing}
+                  disabled={testing || saving}
                   data-testid="page-settings-connection-test-button"
                   className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
                 >
@@ -561,7 +575,7 @@ export function SettingsDialog({
                 </button>
                 <button
                   type="submit"
-                  disabled={testing}
+                  disabled={testing || saving}
                   data-testid="page-settings-connection-save-button"
                   className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
                 >

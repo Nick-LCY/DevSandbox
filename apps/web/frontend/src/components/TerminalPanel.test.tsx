@@ -1387,7 +1387,7 @@ describe('三段式分屏与文件窗格', () => {
 
     renderPanel();
 
-    await screen.findByTestId('page-file-pane');
+    await screen.findByTestId('page-file-pane-content');
     fireEvent.click(screen.getByTestId('page-file-pane-collapse-button'));
 
     const collapsed = await screen.findByTestId('page-file-pane-collapsed');
@@ -1674,7 +1674,7 @@ describe('Obsidian tab（06 轮：固定 tab + 文件窗格联动）', () => {
 
     expect(obsidianTab().getAttribute('aria-selected')).toBe('true');
     expect(obsidianTab().getAttribute('data-active')).toBe('true');
-    expect(screen.getByTestId('page-sandbox-detail-obsidian')).toBeTruthy();
+    expect(await screen.findByTestId('page-sandbox-detail-obsidian')).toBeTruthy();
     // 点 tab 不改选中会话（tab 与终端会话无关）。
     expect(onActiveSessionChange).not.toHaveBeenCalled();
     // 终端 tab 的「没有终端会话」空态只在终端 tab 激活时出现。
@@ -1687,7 +1687,7 @@ describe('Obsidian tab（06 轮：固定 tab + 文件窗格联动）', () => {
     renderPanel();
 
     // 先在终端 tab 里把窗格折叠起来（折叠态由 TerminalPanel 持有）。
-    await screen.findByTestId('page-file-pane');
+    await screen.findByTestId('page-file-pane-content');
     fireEvent.click(screen.getByTestId('page-file-pane-collapse-button'));
     await screen.findByTestId('page-file-pane-collapsed');
     expect(screen.getByTestId('page-file-pane').style.width).toBe('36px');
@@ -1699,7 +1699,7 @@ describe('Obsidian tab（06 轮：固定 tab + 文件窗格联动）', () => {
     expect(screen.queryByTestId('page-file-pane')).toBeNull();
     expect(screen.queryByTestId('page-terminal-split-handle')).toBeNull();
     expect(screen.queryByTestId('page-sandbox-detail-terminal-surface')).toBeNull();
-    expect(screen.getByTestId('page-sandbox-detail-obsidian')).toBeTruthy();
+    expect(await screen.findByTestId('page-sandbox-detail-obsidian')).toBeTruthy();
 
     // 点终端标签切回：窗格按**原折叠态**恢复（36px），折叠态没被重置。
     const tab = await screen.findByTestId('page-sandbox-detail-terminal-tab');
@@ -1707,7 +1707,7 @@ describe('Obsidian tab（06 轮：固定 tab + 文件窗格联动）', () => {
 
     const pane = await screen.findByTestId('page-file-pane');
     expect(pane.style.width).toBe('36px');
-    expect(screen.getByTestId('page-file-pane-collapsed')).toBeTruthy();
+    expect(await screen.findByTestId('page-file-pane-collapsed')).toBeTruthy();
     expect(screen.getByTestId('page-sandbox-detail-terminal-surface')).toBeTruthy();
     expect(screen.queryByTestId('page-sandbox-detail-obsidian')).toBeNull();
     expect(obsidianTab().getAttribute('aria-selected')).toBe('false');
@@ -1744,7 +1744,7 @@ describe('Obsidian tab（06 轮：固定 tab + 文件窗格联动）', () => {
 
     await screen.findByTestId('page-sandbox-detail-terminal-empty-title');
     fireEvent.click(screen.getByTestId('page-sandbox-detail-obsidian-tab-select'));
-    expect(screen.getByTestId('page-sandbox-detail-obsidian')).toBeTruthy();
+    expect(await screen.findByTestId('page-sandbox-detail-obsidian')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('page-sandbox-detail-terminal-new-button'));
 
@@ -1765,6 +1765,6 @@ describe('Obsidian tab（06 轮：固定 tab + 文件窗格联动）', () => {
     const panel = screen.getByTestId('page-sandbox-detail-terminal-panel');
     expect(panel.className).toContain('fixed');
     expect(screen.getByTestId('page-sandbox-detail-terminal-tabs')).toBeTruthy();
-    expect(screen.getByTestId('page-sandbox-detail-obsidian')).toBeTruthy();
+    expect(await screen.findByTestId('page-sandbox-detail-obsidian')).toBeTruthy();
   });
 });

@@ -26,18 +26,18 @@
     </script>
     <style>
       :root {
-        --app-background: #f4f8f4;
-        --app-foreground: #203127;
+        --app-background: #f4f8f3;
+        --app-foreground: #0d1910;
         --app-border: rgba(38, 83, 53, 0.14);
-        --app-primary: #347b4e;
-        --app-muted-foreground: #607468;
+        --app-primary: #116331;
+        --app-muted-foreground: #566158;
       }
       html.dark {
-        --app-background: #17231c;
-        --app-foreground: #e2ebe4;
+        --app-background: #071009;
+        --app-foreground: #e6ede6;
         --app-border: rgba(255, 255, 255, 0.12);
-        --app-primary: #8bc69a;
-        --app-muted-foreground: #9aae9f;
+        --app-primary: #66ca82;
+        --app-muted-foreground: #8f9c91;
       }
       html,
       body {
@@ -140,7 +140,13 @@
       React 挂载后会把这段占位内容替换成真正的页面。
     -->
     <div id="root">
-      <div class="console-loading-screen" data-testid="page-loading-screen" data-loading-state="visible">
+      <div
+        class="console-loading-screen"
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+        data-testid="page-loading-screen"
+        data-loading-state="visible">
         <div class="console-loading-content">
           <svg class="console-loading-mark" viewBox="0 0 48 48" aria-hidden="true">
             <circle class="console-loading-track" cx="24" cy="24" r="17" />

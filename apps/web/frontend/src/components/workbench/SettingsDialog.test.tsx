@@ -29,7 +29,11 @@ import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DEFAULT_BACKEND_BASE_URL, type ConnectionConfig } from '../../lib/connection';
+import {
+  DEFAULT_BACKEND_BASE_URL,
+  resetDesktopSyncState,
+  type ConnectionConfig,
+} from '../../lib/connection';
 import { DESKTOP_RELEASES_URL } from '../../lib/desktop-releases';
 import { DEFAULT_TERMINAL_PREFERENCES } from '../../lib/terminal-preferences';
 import { ToastProvider } from '../Toast';
@@ -91,6 +95,14 @@ function makeRestartResult() {
 
 /** 「保存配置」回调的替身。 */
 const onConnectionChange = vi.fn();
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 /**
  * 一份够用的缓存镜像清单载荷（字段与后端 `to_payload()` 逐字段对应）。
@@ -211,6 +223,7 @@ afterEach(() => {
   mocks.health.mockReset();
   // 桌面形态的探测标记（模块外注入，测试之间清掉）。
   delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  resetDesktopSyncState();
   delete (window as unknown as { PointerEvent?: unknown }).PointerEvent;
 });
 
@@ -283,6 +296,34 @@ describe('代理重启反馈', () => {
 });
 
 describe('设置抽屉的三个 tab', () => {
+  it('请求 pending 时连续 Enter 只保存一次并禁用保存按钮', async () => {
+    const pending = deferred<unknown[]>();
+    const { invoke } = injectDesktopRuntime();
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === 'forward_listeners') {
+        return pending.promise;
+      }
+      if (cmd === 'csp_needs_reload') {
+        return false;
+      }
+      return undefined;
+    });
+    renderDialog();
+
+    const token = await screen.findByTestId('page-settings-connection-token-input');
+    fireEvent.change(token, { target: { value: 'sbx_next' } });
+    const form = token.closest('form') as HTMLFormElement;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    expect(onConnectionChange).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('page-settings-connection-save-button').hasAttribute('disabled')).toBe(
+      true,
+    );
+    pending.resolve([]);
+    await waitFor(() => expect(screen.getByTestId('page-toast-item')).toBeTruthy());
+  });
+
   it('三个 tab 就位：通用设置默认激活', async () => {
     renderDialog();
 
