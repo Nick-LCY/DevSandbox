@@ -357,6 +357,7 @@ let desktopSyncGeneration = 0;
  * 用例的去重缓存影响）。
  */
 export function resetDesktopSyncState(): void {
+  desktopSyncGeneration += 1;
   lastSyncedBaseUrl = null;
   inFlightDesktopSyncs.clear();
 }

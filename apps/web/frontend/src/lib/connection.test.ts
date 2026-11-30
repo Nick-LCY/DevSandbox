@@ -345,6 +345,33 @@ describe('桌面侧的动态 CSP 同步', () => {
     await expect(second).resolves.toBe('needs-reload');
     expect(invoke).toHaveBeenCalledTimes(2);
   });
+
+  it('reset 后旧请求先返回且没有新请求：不写入缓存，后续同目标重新同步', async () => {
+    let resolveCsp: ((needsReload: boolean) => void) | undefined;
+    const csp = new Promise<boolean>((resolve) => {
+      resolveCsp = resolve;
+    });
+    const invoke = vi.fn((cmd: string) =>
+      cmd === 'csp_needs_reload' ? csp : Promise.resolve(undefined),
+    );
+    vi.stubGlobal('window', {
+      location: { protocol: 'http:', host: 'h:1' },
+      __TAURI_INTERNALS__: { invoke },
+    });
+
+    const first = syncDesktopBackend('http://10.0.0.5:8000');
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+
+    resetDesktopSyncState();
+    resolveCsp?.(false);
+    await expect(first).resolves.toBe('synced');
+    // reset 后到旧请求返回期间没有新请求，旧响应不应写入去重缓存。
+    expect(invoke).toHaveBeenCalledTimes(2);
+
+    await expect(syncDesktopBackend('http://10.0.0.5:8000')).resolves.toBe('synced');
+    expect(invoke).toHaveBeenCalledTimes(4);
+  });
+
   it('reset 后旧请求返回 false 也不会污染新目标缓存或 in-flight 去重', async () => {
     const cspResolvers: Array<(needsReload: boolean) => void> = [];
     const invoke = vi.fn((cmd: string) => {
