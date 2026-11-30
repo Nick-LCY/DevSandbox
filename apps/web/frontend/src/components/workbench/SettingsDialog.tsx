@@ -12,6 +12,7 @@ import {
   validateBaseUrl,
   type ConnectionConfig,
 } from '../../lib/connection';
+import { DESKTOP_RELEASES_URL } from '../../lib/desktop-releases';
 import { restartForwardListeners } from '../../lib/desktop-forward';
 import type { TerminalPreferences } from '../../lib/terminal-preferences';
 import {
@@ -486,7 +487,13 @@ export function SettingsDialog({
 
           <section aria-label="连接配置" className="mt-6">
             <h3 className="mb-2 text-[13px] font-semibold text-foreground">连接配置</h3>
-            <div className="space-y-3">
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveConnection();
+              }}
+            >
+              <div className="space-y-3">
               <div>
                 <label
                   htmlFor="settings-connection-base-url"
@@ -535,33 +542,42 @@ export function SettingsDialog({
               </p>
             )}
 
-            <div className="mt-3 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => void testConnection()}
-                disabled={testing}
-                data-testid="page-settings-connection-test-button"
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
-              >
-                {testing ? (
-                  <>
-                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                    正在测试
-                  </>
-                ) : (
-                  '测试连接'
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => void saveConnection()}
-                disabled={testing}
-                data-testid="page-settings-connection-save-button"
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
-              >
-                保存配置
-              </button>
-            </div>
+              <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => void testConnection()}
+                  disabled={testing}
+                  data-testid="page-settings-connection-test-button"
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                >
+                  {testing ? (
+                    <>
+                      <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                      正在测试
+                    </>
+                  ) : (
+                    '测试连接'
+                  )}
+                </button>
+                <button
+                  type="submit"
+                  disabled={testing}
+                  data-testid="page-settings-connection-save-button"
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                >
+                  保存配置
+                </button>
+                <a
+                  href={DESKTOP_RELEASES_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="page-settings-connection-download-link"
+                  className="inline-flex h-8 items-center justify-center rounded-lg px-3 text-[12.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                >
+                  安装桌面端
+                </a>
+              </div>
+            </form>
           </section>
         </TabsPanel>
       </Tabs>

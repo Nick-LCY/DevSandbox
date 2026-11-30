@@ -30,6 +30,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_BACKEND_BASE_URL, type ConnectionConfig } from '../../lib/connection';
+import { DESKTOP_RELEASES_URL } from '../../lib/desktop-releases';
 import { DEFAULT_TERMINAL_PREFERENCES } from '../../lib/terminal-preferences';
 import { ToastProvider } from '../Toast';
 import { SettingsDialog } from './SettingsDialog';
@@ -834,6 +835,41 @@ describe('设置抽屉的连接配置区', () => {
     expect(toast.getAttribute('data-toast-kind')).toBe('error');
     expect(toast.getAttribute('data-toast-source')).toBe('connection');
     expect(toast.textContent).toContain('访问令牌无效或缺失');
+  });
+
+  it('地址框和令牌框提交 form 都只保存，不触发健康检查测试', async () => {
+    renderDialog();
+
+    const base = await screen.findByTestId('page-settings-connection-base-url-input');
+    fireEvent.submit(base.closest('form') as HTMLFormElement);
+
+    await waitFor(() => expect(onConnectionChange).toHaveBeenCalledTimes(1));
+    expect(mocks.health).not.toHaveBeenCalled();
+
+    cleanup();
+    onConnectionChange.mockClear();
+    mocks.health.mockClear();
+    renderDialog();
+    const secondToken = await screen.findByTestId('page-settings-connection-token-input');
+    fireEvent.submit(secondToken.closest('form') as HTMLFormElement);
+
+    await waitFor(() => expect(onConnectionChange).toHaveBeenCalledTimes(1));
+    expect(mocks.health).not.toHaveBeenCalled();
+  });
+
+  it('保存与测试按钮类型明确，设置下载入口固定指向桌面端 releases', async () => {
+    renderDialog();
+
+    const save = await screen.findByTestId('page-settings-connection-save-button');
+    expect(save.getAttribute('type')).toBe('submit');
+    expect(screen.getByTestId('page-settings-connection-test-button').getAttribute('type')).toBe(
+      'button',
+    );
+    const link = screen.getByTestId('page-settings-connection-download-link');
+    expect(link.tagName).toBe('A');
+    expect(link.getAttribute('href')).toBe(DESKTOP_RELEASES_URL);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
   });
 
   it('「保存配置」：把草稿交出去并弹成功 toast', async () => {

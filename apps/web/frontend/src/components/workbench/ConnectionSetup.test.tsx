@@ -16,6 +16,7 @@ import {
   PENDING_CONNECTION_STORAGE_KEY,
   type ConnectionConfig,
 } from '../../lib/connection';
+import { DESKTOP_RELEASES_URL } from '../../lib/desktop-releases';
 import { ToastProvider } from '../Toast';
 import { ConnectionSetup } from './ConnectionSetup';
 
@@ -110,6 +111,41 @@ describe('引导面板的连接配置', () => {
       backendBaseUrl: 'http://10.0.0.5:8000',
       token: 'sbx_test',
     });
+  });
+
+  it('地址框和令牌框提交 form 都走同一个保存流程', async () => {
+    renderSetup();
+
+    const base = await screen.findByTestId('page-connection-base-url-input');
+    const token = screen.getByTestId('page-connection-token-input');
+    fireEvent.change(token, { target: { value: 'sbx_test' } });
+    fireEvent.submit(base.closest('form') as HTMLFormElement);
+
+    await waitFor(() => expect(mocks.health).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    onSave.mockClear();
+    mocks.health.mockClear();
+    renderSetup();
+    const secondToken = await screen.findByTestId('page-connection-token-input');
+    fireEvent.change(secondToken, { target: { value: 'sbx_test_2' } });
+    fireEvent.submit(secondToken.closest('form') as HTMLFormElement);
+
+    await waitFor(() => expect(mocks.health).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it('保存按钮是 submit，下载入口固定指向桌面端 releases', async () => {
+    renderSetup();
+
+    const submit = await screen.findByTestId('page-connection-submit-button');
+    expect(submit.getAttribute('type')).toBe('submit');
+    const link = screen.getByTestId('page-connection-download-link');
+    expect(link.tagName).toBe('A');
+    expect(link.getAttribute('href')).toBe(DESKTOP_RELEASES_URL);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
   });
 
   it('地址留空：就地红字（基址必填），不发请求也不保存', async () => {

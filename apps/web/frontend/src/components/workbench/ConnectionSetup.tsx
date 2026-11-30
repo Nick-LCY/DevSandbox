@@ -13,6 +13,7 @@ import {
   writePendingConnection,
   type ConnectionConfig,
 } from '../../lib/connection';
+import { DESKTOP_RELEASES_URL } from '../../lib/desktop-releases';
 import { useToast } from '../Toast';
 import { Input } from '../ui/input';
 
@@ -156,7 +157,13 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
           </div>
           <h1 className="text-[15px] font-semibold">连接后端服务</h1>
         </div>
-        <div className="mt-5 space-y-4">
+        <form
+          className="mt-5 space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
           <div>
             <label
               htmlFor="connection-base-url"
@@ -193,7 +200,6 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
               data-testid="page-connection-token-input"
             />
           </div>
-        </div>
 
         {error && (
           <p
@@ -205,22 +211,33 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
           </p>
         )}
 
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={busy || verifying}
-          data-testid="page-connection-submit-button"
-          className="mt-5 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-4 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
-        >
-          {busy || verifying ? (
-            <>
-              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-              正在连接
-            </>
-          ) : (
-            '保存并连接'
-          )}
-        </button>
+        <div className="mt-5 flex flex-col gap-2">
+          <button
+            type="submit"
+            disabled={busy || verifying}
+            data-testid="page-connection-submit-button"
+            className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-4 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+          >
+            {busy || verifying ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                正在连接
+              </>
+            ) : (
+              '保存并连接'
+            )}
+          </button>
+          <a
+            href={DESKTOP_RELEASES_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="page-connection-download-link"
+            className="inline-flex h-8 items-center justify-center rounded-lg px-3 text-[12.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            安装桌面端
+          </a>
+        </div>
+        </form>
       </div>
     </div>
   );

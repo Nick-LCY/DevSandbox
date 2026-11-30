@@ -23,6 +23,7 @@ import {
 } from '../../lib/port-forward';
 import type { ConnectionConfig } from '../../lib/connection';
 import { cn } from '../../lib/cn';
+import { DESKTOP_RELEASES_URL } from '../../lib/desktop-releases';
 import { useToast } from '../Toast';
 import { Input } from '../ui/input';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
@@ -91,8 +92,6 @@ const STOP_LISTENER_FAILED_NOTICE =
  */
 const MIGRATE_LISTENER_FAILED_NOTICE =
   '本机监听仍指向旧的转发标识，请删除该行后重新同步';
-
-const DESKTOP_RELEASES_URL = 'https://github.com/Nick-LCY/DevSandbox/releases';
 
 /**
  * 失败原因：**只取 `exc.message`**。
