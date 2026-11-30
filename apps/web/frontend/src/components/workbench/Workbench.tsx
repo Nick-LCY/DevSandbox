@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 import { ConnectionNotConfiguredError, api } from '../../api/client';
 import type { ForwardModel, SandboxDetail, SandboxSummary } from '../../api/types';
@@ -21,17 +21,31 @@ import {
   type MergedPollResult,
 } from '../../lib/sandbox-poll';
 import { TerminalPanel } from '../TerminalPanel';
+import { AppLoadingScreen } from '../AppLoadingScreen';
 import { useToast } from '../Toast';
 import { useNavigate, useRoute } from '../../lib/router';
 import { AppShell, type HealthView } from './AppShell';
 import { ConnectionSetup } from './ConnectionSetup';
-import { CreateSandboxDialog } from './CreateSandboxDialog';
-import { DeleteSandboxDialog } from './DeleteSandboxDialog';
 import { EmptyState } from './EmptyState';
-import { SandboxDetailDialog } from './SandboxDetailDialog';
-import { SettingsDialog } from './SettingsDialog';
+import { DeleteSandboxDialog } from './DeleteSandboxDialog';
 import { StopSandboxDialog } from './StopSandboxDialog';
 import { WorkspaceHeader } from './WorkspaceHeader';
+
+const LazyCreateSandboxDialog = lazy(() =>
+  import('./CreateSandboxDialog').then(({ CreateSandboxDialog }) => ({
+    default: CreateSandboxDialog,
+  })),
+);
+const LazySandboxDetailDialog = lazy(() =>
+  import('./SandboxDetailDialog').then(({ SandboxDetailDialog }) => ({
+    default: SandboxDetailDialog,
+  })),
+);
+const LazySettingsDialog = lazy(() =>
+  import('./SettingsDialog').then(({ SettingsDialog }) => ({
+    default: SettingsDialog,
+  })),
+);
 
 /** 沙箱列表轮询间隔（毫秒）。 */
 const POLL_INTERVAL = 5000;
@@ -62,8 +76,20 @@ export function Workbench() {
   const { config, setConfig, configured, desktop } = useConnection();
   /** 运行期发现配置失效（接口层报「未配置」）：回到引导态。 */
   const [invalidated, setInvalidated] = useState(false);
-  /** 桌面形态的启动同步还没完（可能要重载主文档）。 */
+  /** 桌面形态启动同步还没完（可能要重载主文档）。 */
   const [bootReady, setBootReady] = useState(!desktop);
+  /** 首屏加载层在真实页面挂载后短暂渐出。 */
+  const [loadingState, setLoadingState] = useState<'visible' | 'exiting' | 'hidden'>('visible');
+  const saveConnection = useCallback(
+    (next: ConnectionConfig) => {
+      setInvalidated(false);
+      setConfig(next);
+    },
+    [setConfig],
+  );
+  const invalidateConnection = useCallback(() => {
+    setInvalidated(true);
+  }, []);
   /** 启动那一刻的连接配置（启动同步要用它，之后不再变）。 */
   const initialConfigRef = useRef(config);
 
@@ -100,33 +126,37 @@ export function Workbench() {
     };
   }, [desktop]);
 
-  if (!bootReady) {
-    // 桌面形态的启动同步期间不挂载任何东西（工作台的轮询会被 CSP 拦掉）。
-    return null;
-  }
+  useEffect(() => {
+    if (bootReady && loadingState === 'visible') {
+      setLoadingState('exiting');
+    }
+  }, [bootReady, loadingState]);
 
-  if (!configured || invalidated) {
-    return (
-      <ConnectionSetup
-        config={config}
-        desktop={desktop}
-        onSave={(next) => {
-          setInvalidated(false);
-          setConfig(next);
-        }}
-      />
-    );
-  }
+  const finishLoading = useCallback(() => {
+    setLoadingState('hidden');
+  }, []);
 
-  return (
+  const page = !bootReady ? null : !configured || invalidated ? (
+    <ConnectionSetup config={config} desktop={desktop} onSave={saveConnection} />
+  ) : (
     <WorkbenchView
       connection={config}
       desktop={desktop}
       onConnectionChange={setConfig}
-      onNotConfigured={() => setInvalidated(true)}
+      onNotConfigured={invalidateConnection}
     />
   );
+
+  return (
+    <>
+      {page}
+      {loadingState !== 'hidden' && (
+        <AppLoadingScreen exiting={loadingState === 'exiting'} onExited={finishLoading} />
+      )}
+    </>
+  );
 }
+
 
 /**
  * 工作台：单页总装与状态中枢。
@@ -193,6 +223,22 @@ function WorkbenchView({
   const [createOpen, setCreateOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** 抽屉只在首次打开时触发动态 import；首次打开后保持挂载以保留 keepMounted。 */
+  const [createLoaded, setCreateLoaded] = useState(false);
+  const [detailLoaded, setDetailLoaded] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const openCreate = useCallback(() => {
+    setCreateLoaded(true);
+    setCreateOpen(true);
+  }, []);
+  const openDetail = useCallback(() => {
+    setDetailLoaded(true);
+    setDetailOpen(true);
+  }, []);
+  const openSettings = useCallback(() => {
+    setSettingsLoaded(true);
+    setSettingsOpen(true);
+  }, []);
 
   const requestIdRef = useRef(0);
   /** 详情请求的序号：旧响应回来时直接丢弃，不许覆盖新沙箱的头部。 */
@@ -611,8 +657,8 @@ function WorkbenchView({
       loading={loading}
       refreshing={loading}
       onSelectSandbox={selectSandbox}
-      onCreateClick={() => setCreateOpen(true)}
-      onSettingsClick={() => setSettingsOpen(true)}
+      onCreateClick={openCreate}
+      onSettingsClick={openSettings}
       onRefresh={() => void loadList(false)}
     >
       {selectedName ? (
@@ -623,7 +669,7 @@ function WorkbenchView({
             onRefresh={() => void loadDetail(selectedName)}
             onStart={() => void start()}
             onStop={openStop}
-            onOpenDetail={() => setDetailOpen(true)}
+            onOpenDetail={openDetail}
             onDelete={openDelete}
           />
           <TerminalPanel
@@ -637,45 +683,57 @@ function WorkbenchView({
           />
         </>
       ) : (
-        <EmptyState onCreateClick={() => setCreateOpen(true)} />
+        <EmptyState onCreateClick={openCreate} />
       )}
 
-      <CreateSandboxDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreated={(name) => {
-          // 创建成功：关抽屉 → 成功 toast → 刷新列表（不自动选中新建的沙箱）。
-          setCreateOpen(false);
-          show('success', `沙箱 ${name} 创建成功`, { source: 'sandbox-create' });
-          void loadList(true);
-        }}
-        widthVw={widthVw}
-        onWidthChange={setWidthVw}
-      />
+      {createLoaded && (
+        <Suspense fallback={null}>
+          <LazyCreateSandboxDialog
+            open={createOpen}
+            onOpenChange={setCreateOpen}
+            onCreated={(name) => {
+              // 创建成功：关抽屉 → 成功 toast → 刷新列表（不自动选中新建的沙箱）。
+              setCreateOpen(false);
+              show('success', `沙箱 ${name} 创建成功`, { source: 'sandbox-create' });
+              void loadList(true);
+            }}
+            widthVw={widthVw}
+            onWidthChange={setWidthVw}
+          />
+        </Suspense>
+      )}
 
-      <SandboxDetailDialog
-        open={detailOpen}
-        onOpenChange={setDetailOpen}
-        detail={detail}
-        loading={detailLoading}
-        widthVw={widthVw}
-        onWidthChange={setWidthVw}
-        desktop={desktop}
-        connection={connection}
-        forwards={forwards}
-        onForwardsChanged={reloadForwards}
-      />
+      {detailLoaded && (
+        <Suspense fallback={null}>
+          <LazySandboxDetailDialog
+            open={detailOpen}
+            onOpenChange={setDetailOpen}
+            detail={detail}
+            loading={detailLoading}
+            widthVw={widthVw}
+            onWidthChange={setWidthVw}
+            desktop={desktop}
+            connection={connection}
+            forwards={forwards}
+            onForwardsChanged={reloadForwards}
+          />
+        </Suspense>
+      )}
 
-      <SettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        widthVw={widthVw}
-        onWidthChange={setWidthVw}
-        connection={connection}
-        onConnectionChange={onConnectionChange}
-        terminalPreferences={terminalPreferences}
-        onTerminalPreferencesChange={handleTerminalPreferencesChange}
-      />
+      {settingsLoaded && (
+        <Suspense fallback={null}>
+          <LazySettingsDialog
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            widthVw={widthVw}
+            onWidthChange={setWidthVw}
+            connection={connection}
+            onConnectionChange={onConnectionChange}
+            terminalPreferences={terminalPreferences}
+            onTerminalPreferencesChange={handleTerminalPreferencesChange}
+          />
+        </Suspense>
+      )}
 
       <DeleteSandboxDialog
         open={deleteTarget !== null}

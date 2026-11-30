@@ -517,3 +517,118 @@
     }
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * 首屏加载层：静态 index.html 与 React AppLoadingScreen 共用同名视觉语言。
+ * -------------------------------------------------------------------------*/
+.console-loading-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--app-background);
+  color: var(--app-foreground);
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.console-loading-screen[data-loading-state='exiting'] {
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none;
+}
+
+.console-loading-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  transform: translateY(-8px);
+}
+
+.console-loading-content h1 {
+  margin: 0;
+  color: var(--app-foreground);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.console-loading-content p {
+  margin: 0;
+  color: var(--app-muted-foreground);
+  font-size: 12.5px;
+}
+
+.console-loading-mark {
+  width: 48px;
+  height: 48px;
+  color: var(--app-primary);
+  animation: console-loading-spin 2.8s linear infinite;
+}
+
+.console-loading-track,
+.console-loading-arc,
+.console-loading-spinner-track,
+.console-loading-spinner-arc {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.console-loading-track,
+.console-loading-spinner-track {
+  opacity: 0.18;
+}
+
+.console-loading-arc,
+.console-loading-spinner-arc {
+  stroke-dasharray: 34 73;
+  stroke-dashoffset: 0;
+  stroke-linecap: round;
+  animation: console-loading-dash 1.8s ease-in-out infinite;
+}
+
+.console-loading-spinner {
+  color: var(--app-primary);
+  animation: console-loading-spin 1.2s linear infinite;
+}
+
+@keyframes console-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes console-loading-dash {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  50% {
+    stroke-dashoffset: -36;
+  }
+  100% {
+    stroke-dashoffset: -107;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .console-loading-screen {
+    transition: opacity 0ms linear;
+    transform: none;
+  }
+
+  .console-loading-screen[data-loading-state='exiting'] {
+    transform: none;
+  }
+
+  .console-loading-mark,
+  .console-loading-arc,
+  .console-loading-spinner,
+  .console-loading-spinner-arc {
+    animation: none;
+  }
+}

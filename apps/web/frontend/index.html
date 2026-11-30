@@ -24,6 +24,115 @@
         root.dataset.theme = theme;
       })();
     </script>
+    <style>
+      :root {
+        --app-background: #f4f8f4;
+        --app-foreground: #203127;
+        --app-border: rgba(38, 83, 53, 0.14);
+        --app-primary: #347b4e;
+        --app-muted-foreground: #607468;
+      }
+      html.dark {
+        --app-background: #17231c;
+        --app-foreground: #e2ebe4;
+        --app-border: rgba(255, 255, 255, 0.12);
+        --app-primary: #8bc69a;
+        --app-muted-foreground: #9aae9f;
+      }
+      html,
+      body {
+        margin: 0;
+        min-width: 320px;
+        min-height: 100%;
+        background: var(--app-background);
+        color: var(--app-foreground);
+      }
+      body {
+        font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+      #root {
+        min-height: 100vh;
+      }
+      .console-loading-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 60;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        background: var(--app-background);
+        color: var(--app-foreground);
+        opacity: 1;
+        transform: translateY(0);
+        transition: opacity 180ms ease, transform 180ms ease;
+      }
+      .console-loading-screen[data-loading-state='exiting'] {
+        opacity: 0;
+        transform: translateY(-8px);
+        pointer-events: none;
+      }
+      .console-loading-content {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        transform: translateY(-8px);
+      }
+      .console-loading-content h1 {
+        margin: 0;
+        color: var(--app-foreground);
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+      }
+      .console-loading-content p {
+        margin: 0;
+        color: var(--app-muted-foreground);
+        font-size: 12.5px;
+      }
+      .console-loading-mark {
+        width: 48px;
+        height: 48px;
+        color: var(--app-primary);
+        animation: console-loading-spin 2.8s linear infinite;
+      }
+      .console-loading-track,
+      .console-loading-arc {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.5;
+      }
+      .console-loading-track {
+        opacity: 0.18;
+      }
+      .console-loading-arc {
+        stroke-dasharray: 34 73;
+        stroke-dashoffset: 0;
+        stroke-linecap: round;
+        animation: console-loading-dash 1.8s ease-in-out infinite;
+      }
+      @keyframes console-loading-spin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes console-loading-dash {
+        0% { stroke-dashoffset: 0; }
+        50% { stroke-dashoffset: -36; }
+        100% { stroke-dashoffset: -107; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .console-loading-screen {
+          transition: opacity 0ms linear;
+          transform: none;
+        }
+        .console-loading-screen[data-loading-state='exiting'] {
+          transform: none;
+        }
+        .console-loading-mark,
+        .console-loading-arc {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
     <!--
@@ -31,8 +140,16 @@
       React 挂载后会把这段占位内容替换成真正的页面。
     -->
     <div id="root">
-      <h1 data-testid="page-layout-title">沙箱平台控制台</h1>
-      <p data-testid="page-layout-loading">控制台正在加载…</p>
+      <div class="console-loading-screen" data-testid="page-loading-screen" data-loading-state="visible">
+        <div class="console-loading-content">
+          <svg class="console-loading-mark" viewBox="0 0 48 48" aria-hidden="true">
+            <circle class="console-loading-track" cx="24" cy="24" r="17" />
+            <circle class="console-loading-arc" cx="24" cy="24" r="17" />
+          </svg>
+          <h1 data-testid="page-layout-title">沙箱平台控制台</h1>
+          <p data-testid="page-layout-loading">控制台正在加载…</p>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

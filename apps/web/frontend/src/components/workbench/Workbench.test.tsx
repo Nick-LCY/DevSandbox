@@ -741,6 +741,38 @@ describe('运行期配置失效', () => {
 });
 
 describe('桌面形态的动态 CSP 同步', () => {
+  it('同步未结束时只显示加载层，结束后才挂载工作台并卸载加载层', async () => {
+    let releaseSync!: (value: boolean) => void;
+    const syncPending = new Promise<boolean>((resolve) => {
+      releaseSync = resolve;
+    });
+    const invoke = vi.fn((cmd: string) => {
+      if (cmd === 'csp_needs_reload') {
+        return syncPending;
+      }
+      return Promise.resolve(undefined);
+    });
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: { invoke },
+      configurable: true,
+      writable: true,
+    });
+    mocks.health.mockResolvedValue({ version: '0.2.0' });
+    mocks.listSandboxes.mockResolvedValue([]);
+
+    renderWorkbench();
+
+    expect(await screen.findByTestId('page-loading-screen')).toBeTruthy();
+    expect(screen.queryByTestId('page-connection-setup')).toBeNull();
+    expect(screen.queryByTestId('page-sandbox-list-title')).toBeNull();
+    expect(mocks.listSandboxes).not.toHaveBeenCalled();
+
+    releaseSync(false);
+    await waitFor(() => expect(screen.getByTestId('page-sandbox-list-title')).toBeTruthy());
+    await waitFor(() => expect(screen.queryByTestId('page-loading-screen')).toBeNull());
+  });
+
+
   /** 桌面壳的 IPC 替身。 */
   const invoke = vi.fn();
 

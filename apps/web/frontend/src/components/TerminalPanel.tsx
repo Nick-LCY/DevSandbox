@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 
 import { api } from '../api/client';
@@ -40,8 +40,16 @@ import { TerminalStack } from './TerminalStack';
 import type { TerminalState, TerminalStatus } from './TerminalView';
 import { useToast } from './Toast';
 import { CloseSessionDialog } from './workbench/CloseSessionDialog';
-import { FileBrowserPanel } from './workbench/FileBrowserPanel';
-import { ObsidianWorkspace } from './workbench/ObsidianWorkspace';
+const LazyObsidianWorkspace = lazy(() =>
+  import('./workbench/ObsidianWorkspace').then(({ ObsidianWorkspace }) => ({
+    default: ObsidianWorkspace,
+  })),
+);
+const LazyFileBrowserPanel = lazy(() =>
+  import('./workbench/FileBrowserPanel').then(({ FileBrowserPanel }) => ({
+    default: FileBrowserPanel,
+  })),
+);
 import { SplitHandle } from './workbench/SplitHandle';
 import { TerminalTabs, type TerminalTabItem } from './workbench/TerminalTabs';
 
@@ -61,6 +69,37 @@ const SESSION_STATE_RUNNING = 'running';
 
 /** 会话表的轻轮询间隔（毫秒）：让关闭确认弹窗拿到较新的会话状态。 */
 const SESSION_POLL_INTERVAL = 10000;
+
+function LoadingRing({ className = '' }: { className?: string }) {
+  return (
+    <svg className={`console-loading-spinner ${className}`} viewBox="0 0 32 32" aria-hidden="true">
+      <circle className="console-loading-spinner-track" cx="16" cy="16" r="11" />
+      <circle className="console-loading-spinner-arc" cx="16" cy="16" r="11" />
+    </svg>
+  );
+}
+
+function ObsidianLoadingFallback() {
+  return (
+    <div
+      className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-border bg-card"
+      data-testid="page-sandbox-detail-obsidian"
+    >
+      <LoadingRing className="size-6" />
+    </div>
+  );
+}
+
+function FileBrowserLoadingFallback() {
+  return (
+    <div
+      className="flex h-full min-h-0 w-full items-center justify-center overflow-hidden rounded-r-xl border border-border bg-card"
+      data-testid="page-file-pane-content"
+    >
+      <LoadingRing className="size-5" />
+    </div>
+  );
+}
 
 /**
  * 标签视角的会话是不是还在跑。
@@ -729,11 +768,13 @@ export function TerminalPanel({
       */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
         {activeTabKind === 'obsidian' ? (
-          <ObsidianWorkspace
-            key={sandboxName}
-            sandbox={sandboxName}
-            workdir={sandboxWorkdir ?? ''}
-          />
+          <Suspense fallback={<ObsidianLoadingFallback />}>
+            <LazyObsidianWorkspace
+              key={sandboxName}
+              sandbox={sandboxName}
+              workdir={sandboxWorkdir ?? ''}
+            />
+          </Suspense>
         ) : (
           <>
             {activeId && activeStatus === 'failed' && (
@@ -872,15 +913,17 @@ export function TerminalPanel({
                     旧沙箱的行会一直挂到新查询返回，期间点行还会把旧路径发给新
                     沙箱。折叠态与窗格宽度在父组件持有，不受重挂载影响。
                   */}
-                  <FileBrowserPanel
-                    key={`${sandboxName}:${activeId ?? 'none'}`}
-                    sandbox={sandboxName}
-                    sessionId={activeId}
-                    workdir={sandboxWorkdir ?? ''}
-                    collapsed={paneCollapsed}
-                    onToggleCollapsed={togglePaneCollapsed}
-                    desktop={desktop}
-                  />
+                  <Suspense fallback={<FileBrowserLoadingFallback />}>
+                    <LazyFileBrowserPanel
+                      key={`${sandboxName}:${activeId ?? 'none'}`}
+                      sandbox={sandboxName}
+                      sessionId={activeId}
+                      workdir={sandboxWorkdir ?? ''}
+                      collapsed={paneCollapsed}
+                      onToggleCollapsed={togglePaneCollapsed}
+                      desktop={desktop}
+                    />
+                  </Suspense>
                 </div>
               )}
             </div>
