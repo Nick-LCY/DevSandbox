@@ -359,7 +359,6 @@ let desktopSyncGeneration = 0;
 export function resetDesktopSyncState(): void {
   lastSyncedBaseUrl = null;
   inFlightDesktopSyncs.clear();
-  desktopSyncGeneration = 0;
 }
 
 /** 执行桌面主文档重载；查询同步状态的函数本身不持有这个副作用。 */

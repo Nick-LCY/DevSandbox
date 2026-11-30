@@ -345,7 +345,7 @@ describe('桌面侧的动态 CSP 同步', () => {
     await expect(second).resolves.toBe('needs-reload');
     expect(invoke).toHaveBeenCalledTimes(2);
   });
-  it('reset 后旧请求 finally 不会误删新目标的同址 in-flight 项', async () => {
+  it('reset 后旧请求返回 false 也不会污染新目标缓存或 in-flight 去重', async () => {
     const cspResolvers: Array<(needsReload: boolean) => void> = [];
     const invoke = vi.fn((cmd: string) => {
       if (cmd !== 'csp_needs_reload') {
@@ -366,17 +366,23 @@ describe('桌面侧的动态 CSP 同步', () => {
     const second = syncDesktopBackend('http://10.0.0.5:8000');
 
     await vi.waitFor(() => expect(cspResolvers).toHaveLength(2));
-    // 旧请求先结束；needs-reload 避免它写入新的去重缓存。
-    cspResolvers[0](true);
-    await expect(first).resolves.toBe('needs-reload');
+    // 旧请求先结束；即使 needsReload !== true，也不能写入新一轮的去重缓存。
+    cspResolvers[0](false);
+    await expect(first).resolves.toBe('synced');
 
-    // 旧 finally 不能删掉 second；第三次调用必须复用 second，而不是再发 IPC。
+    // 旧 finally 不能删掉 second；第三次调用必须等待 second，而不是因旧响应写缓存而立即完成。
     const third = syncDesktopBackend('http://10.0.0.5:8000');
-    expect(third).toBeInstanceOf(Promise);
+    let thirdSettled = false;
+    void third.then(() => {
+      thirdSettled = true;
+    });
+    await Promise.resolve();
+    expect(thirdSettled).toBe(false);
     expect(invoke).toHaveBeenCalledTimes(4);
 
     cspResolvers[1](false);
     await expect(second).resolves.toBe('synced');
+    await expect(third).resolves.toBe('synced');
   });
 
   it('送出去的基址恒为「非空且已归一」：存量空基址归一为默认地址', async () => {
