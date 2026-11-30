@@ -345,6 +345,40 @@ describe('桌面侧的动态 CSP 同步', () => {
     await expect(second).resolves.toBe('needs-reload');
     expect(invoke).toHaveBeenCalledTimes(2);
   });
+  it('reset 后旧请求 finally 不会误删新目标的同址 in-flight 项', async () => {
+    const cspResolvers: Array<(needsReload: boolean) => void> = [];
+    const invoke = vi.fn((cmd: string) => {
+      if (cmd !== 'csp_needs_reload') {
+        return Promise.resolve(undefined);
+      }
+      return new Promise<boolean>((resolve) => {
+        cspResolvers.push(resolve);
+      });
+    });
+    vi.stubGlobal('window', {
+      location: { protocol: 'http:', host: 'h:1' },
+      __TAURI_INTERNALS__: { invoke },
+    });
+
+    const first = syncDesktopBackend('http://10.0.0.5:8000');
+    // 模拟页面重挂 / 新一轮测试清理：旧 Promise 仍在途，但 map 已被清空。
+    resetDesktopSyncState();
+    const second = syncDesktopBackend('http://10.0.0.5:8000');
+
+    await vi.waitFor(() => expect(cspResolvers).toHaveLength(2));
+    // 旧请求先结束；needs-reload 避免它写入新的去重缓存。
+    cspResolvers[0](true);
+    await expect(first).resolves.toBe('needs-reload');
+
+    // 旧 finally 不能删掉 second；第三次调用必须复用 second，而不是再发 IPC。
+    const third = syncDesktopBackend('http://10.0.0.5:8000');
+    expect(third).toBeInstanceOf(Promise);
+    expect(invoke).toHaveBeenCalledTimes(4);
+
+    cspResolvers[1](false);
+    await expect(second).resolves.toBe('synced');
+  });
+
   it('送出去的基址恒为「非空且已归一」：存量空基址归一为默认地址', async () => {
     // 决策 D 之前允许基址为空（同源）：那些存量数据归一为默认地址再送出去。
     // Rust 侧拿它 `Url::parse`——送空串会解析不出主机，CSP 静默拦死那台主机。

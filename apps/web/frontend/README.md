@@ -829,6 +829,18 @@ toast 5 秒后自动消失，断言要放在动作之后立即执行。
 - `page-sandbox-list-create-button`：侧栏顶部的「新建沙箱」按钮与右侧空态引导块里的「新建沙箱」按钮各挂一个。用 `page.getByTestId('page-sandbox-list-create-button').first().click()` 即可。
 - `page-sandbox-detail-dialog-*`（状态 / 镜像）：这两个字段在工作区头部也有同名元素（`page-sandbox-detail-state` / `-image`），抽屉里的版本加了 `dialog-` 前缀，两者不会撞名。
 
+## 懒加载错误态标识
+
+三个右侧抽屉的 chunk 加载失败区域使用专属标识，按钮统一为「刷新页面」并执行主文档刷新：
+
+| 区域 | 错误态 testid |
+|---|---|
+| 新建沙箱抽屉 | `page-sandbox-create-lazy-load-error` |
+| 沙箱详情抽屉 | `page-sandbox-detail-lazy-load-error` |
+| 设置抽屉 | `page-settings-lazy-load-error` |
+
+其他懒加载区域未指定专属标识时仍使用通用 `page-lazy-load-error`。
+
 ## 接口一览
 
 | 方法 | 路径 | 前端用途 |

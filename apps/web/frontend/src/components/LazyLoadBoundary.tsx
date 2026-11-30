@@ -3,7 +3,7 @@ import {
   createElement,
   lazy,
   Suspense,
-  useState,
+  useMemo,
   type ComponentType,
   type LazyExoticComponent,
   type ReactNode,
@@ -12,13 +12,14 @@ import {
 interface LazyLoadErrorBoundaryProps {
   children: ReactNode;
   onRetry: () => void;
+  errorTestId?: string;
 }
 
 interface LazyLoadErrorBoundaryState {
   error: Error | null;
 }
 
-/** 懒加载区域的可恢复错误边界；重试由父组件重新创建 lazy loader。 */
+/** 懒加载区域的错误边界；动态 import 失败后由调用方刷新主文档。 */
 export class LazyLoadErrorBoundary extends Component<
   LazyLoadErrorBoundaryProps,
   LazyLoadErrorBoundaryState
@@ -30,7 +31,9 @@ export class LazyLoadErrorBoundary extends Component<
   }
 
   private retry = (): void => {
-    this.setState({ error: null });
+    // 动态 import 失败后，浏览器可能缓存同一个固定 URL 的失败记录；
+    // 重新建 React.lazy 并不会改变这个事实。部署版本失配时刷新主文档，
+    // 才能重新取得当前版本的 chunk。
     this.props.onRetry();
   };
 
@@ -40,7 +43,7 @@ export class LazyLoadErrorBoundary extends Component<
         <div
           className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-border bg-card p-6 text-center"
           role="alert"
-          data-testid="page-lazy-load-error"
+          data-testid={this.props.errorTestId ?? 'page-lazy-load-error'}
         >
           <p className="text-[13px] text-foreground">这部分内容加载失败</p>
           <div className="flex items-center gap-2">
@@ -49,14 +52,6 @@ export class LazyLoadErrorBoundary extends Component<
               onClick={this.retry}
               data-testid="page-lazy-load-retry-button"
               className="inline-flex h-8 items-center justify-center rounded-lg bg-primary px-3 text-[12.5px] font-medium text-primary-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-            >
-              重试
-            </button>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              data-testid="page-lazy-load-refresh-button"
-              className="inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-3 text-[12.5px] text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
             >
               刷新页面
             </button>
@@ -72,23 +67,33 @@ interface RetryableLazyProps<Props extends object> {
   load: () => Promise<{ default: ComponentType<Props> }>;
   props: Props;
   fallback: ReactNode;
+  errorTestId?: string;
+  /** 测试替身；生产默认调用浏览器主文档刷新。 */
+  reload?: () => void;
 }
 
 /**
- * Suspense + 错误边界的组合。每次重试都新建 lazy component，确保失败的动态
- * import 不会被 React.lazy 记住而永远无法恢复。
+ * Suspense + 错误边界的组合。
+ *
+ * 动态 import 失败后的恢复是刷新主文档：同一固定 URL 的失败记录可能由浏览器
+ * 复用，单纯重建 React.lazy 实例并不能保证下一次 import 真正重新取 chunk。
  */
-export function RetryableLazy<Props extends object>({ load, props, fallback }: RetryableLazyProps<Props>) {
-  const [attempt, setAttempt] = useState(0);
-  const [LazyComponent, setLazyComponent] = useState<LazyExoticComponent<ComponentType<Props>>>(
+export function RetryableLazy<Props extends object>({
+  load,
+  props,
+  fallback,
+  errorTestId,
+  reload: reloadPage = () => window.location.reload(),
+}: RetryableLazyProps<Props>) {
+  const LazyComponent = useMemo(
     () => lazy(load) as LazyExoticComponent<ComponentType<Props>>,
+    [load],
   );
-  const retry = (): void => {
-    setLazyComponent(() => lazy(load) as LazyExoticComponent<ComponentType<Props>>);
-    setAttempt((value) => value + 1);
-  };
   return (
-    <LazyLoadErrorBoundary key={attempt} onRetry={retry}>
+    <LazyLoadErrorBoundary
+      errorTestId={errorTestId}
+      onRetry={reloadPage}
+    >
       <Suspense fallback={fallback}>
         {createElement(LazyComponent, props)}
       </Suspense>

@@ -415,7 +415,8 @@ export async function syncDesktopBackend(baseUrl: string): Promise<DesktopSyncOu
     return existing;
   }
   const generation = ++desktopSyncGeneration;
-  const sync = (async (): Promise<DesktopSyncOutcome> => {
+  let sync!: Promise<DesktopSyncOutcome>;
+  sync = (async (): Promise<DesktopSyncOutcome> => {
     try {
       await invoke('set_backend_base_url', { backendBaseUrl: target });
       const needsReload = await invoke('csp_needs_reload');
@@ -428,7 +429,11 @@ export async function syncDesktopBackend(baseUrl: string): Promise<DesktopSyncOu
       // 忽略：桌面壳没有这些命令（或 IPC 失败），不影响配置本身的保存。
       return 'unavailable';
     } finally {
-      inFlightDesktopSyncs.delete(target);
+      // resetDesktopSyncState 或新一轮同目标请求可能已经替换了 map 项；
+      // 旧 Promise 不能误删当前请求。
+      if (inFlightDesktopSyncs.get(target) === sync) {
+        inFlightDesktopSyncs.delete(target);
+      }
     }
   })();
   inFlightDesktopSyncs.set(target, sync);

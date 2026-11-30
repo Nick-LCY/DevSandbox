@@ -720,6 +720,7 @@ function WorkbenchView({
       {createLoaded && (
         <RetryableLazy
           load={LazyCreateSandboxDialog}
+          errorTestId="page-sandbox-create-lazy-load-error"
           fallback={<DrawerLoadingFallback testId="page-sandbox-create-drawer-loading" />}
           props={{
             open: createOpen,
@@ -739,6 +740,7 @@ function WorkbenchView({
       {detailLoaded && (
         <RetryableLazy
           load={LazySandboxDetailDialog}
+          errorTestId="page-sandbox-detail-lazy-load-error"
           fallback={<DrawerLoadingFallback testId="page-sandbox-detail-drawer-loading" />}
           props={{
             open: detailOpen,
@@ -758,6 +760,7 @@ function WorkbenchView({
       {settingsLoaded && (
         <RetryableLazy
           load={LazySettingsDialog}
+          errorTestId="page-settings-lazy-load-error"
           fallback={<DrawerLoadingFallback testId="page-settings-drawer-loading" />}
           props={{
             open: settingsOpen,

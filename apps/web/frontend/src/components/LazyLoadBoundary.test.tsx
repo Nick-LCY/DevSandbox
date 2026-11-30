@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 
@@ -12,14 +12,12 @@ afterEach(() => {
 });
 
 describe('RetryableLazy', () => {
-  it('动态 import reject 后可通过重试恢复', async () => {
-    let reject = true;
-    const load = vi.fn(async () => {
-      if (reject) {
-        throw new Error('chunk failed');
-      }
-      return { default: () => <span data-testid="lazy-ready">已恢复</span> };
-    });
+  it('固定 chunk URL 持续失败时，重试路径刷新页面而不是重建 loader', async () => {
+    const chunkUrl = '/assets/workbench-dialog.js';
+    const load = vi.fn(() =>
+      Promise.reject(new Error(`Failed to fetch dynamically imported module: ${chunkUrl}`)),
+    );
+    const reload = vi.fn();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     render(
@@ -27,14 +25,21 @@ describe('RetryableLazy', () => {
         load={load}
         props={{}}
         fallback={<div data-testid="lazy-loading">正在加载…</div>}
+        errorTestId="page-test-lazy-load-error"
+        reload={reload}
       />,
     );
 
-    await screen.findByTestId('page-lazy-load-error');
-    reject = false;
+    await screen.findByTestId('page-test-lazy-load-error');
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('page-lazy-load-retry-button').textContent).toBe('刷新页面');
+
     fireEvent.click(screen.getByTestId('page-lazy-load-retry-button'));
-    await waitFor(() => expect(screen.getByTestId('lazy-ready')).toBeTruthy());
-    expect(load).toHaveBeenCalledTimes(2);
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    // 同一固定 URL 的失败不能靠重建 React.lazy 再试一次；真实页面会在此处离开。
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('page-test-lazy-load-error')).toBeTruthy();
   });
 
   it('加载中的 fallback 是可访问状态', () => {

@@ -82,6 +82,9 @@ function ObsidianLoadingFallback() {
   return (
     <div
       className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-border bg-card"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
       data-testid="page-sandbox-detail-obsidian-loading"
     >
       <LoadingRing className="size-6" />
@@ -93,6 +96,9 @@ function FileBrowserLoadingFallback() {
   return (
     <div
       className="flex h-full min-h-0 w-full items-center justify-center overflow-hidden rounded-r-xl border border-border bg-card"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
       data-testid="page-file-pane-content-loading"
     >
       <LoadingRing className="size-5" />
