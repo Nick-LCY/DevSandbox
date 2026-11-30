@@ -30,9 +30,11 @@ test.describe('静态源与后端的分工', () => {
     expect(response.status(), '静态源根路径该出页面').toBe(200);
     // 辅助证据：静态源吐出的是 index.html 静态外壳。
     // **只证明「静态源在吐页面」**——外壳自带同名占位标识，证明不了 React 挂载。
-    expect(await response.text(), '静态源根页面该是 index.html 静态外壳').toContain(
-      'page-layout-title',
-    );
+    const staticHtml = await response.text();
+    expect(staticHtml, '静态源根页面该是 index.html 静态外壳').toContain('page-layout-title');
+    expect(staticHtml).toContain('page-layout-loading');
+    expect(staticHtml).toContain('page-loading-screen');
+    expect(staticHtml).toContain('console-loading-mark');
 
     // 浏览器里真的能打开：等 **React 渲染后才有**的标识出现（工作台挂载的证据）。
     await page.goto('/');
@@ -52,6 +54,7 @@ test.describe('静态源与后端的分工', () => {
     // 工作台挂载（侧栏沙箱列表标题可见），引导面板不出现。
     await expect(page.getByTestId('page-sandbox-list-title')).toBeVisible();
     await expect(page.getByTestId('page-connection-setup')).toHaveCount(0);
+    await expect(page.getByTestId('page-loading-screen')).toHaveCount(0);
   });
 
   test('后端根：404 且不是 HTML', async ({ page }) => {

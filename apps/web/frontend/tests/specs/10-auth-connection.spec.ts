@@ -211,6 +211,7 @@ test.describe('认证与连接配置', () => {
     await expect(page.getByTestId('page-connection-base-url-input')).toBeVisible();
     await expect(page.getByTestId('page-connection-token-input')).toBeVisible();
     await expect(page.getByTestId('page-connection-submit-button')).toBeVisible();
+    await expect(page.getByTestId('page-loading-screen')).toHaveCount(0);
 
     // 工作台**不挂载**（不是「挂载后再隐藏」）：侧栏列表一个都不在。
     await expect(page.getByTestId('page-sandbox-list-title')).toHaveCount(0);
@@ -265,6 +266,7 @@ test.describe('认证与连接配置', () => {
     // 工作台挂载、引导面板不在。
     await expect(page.getByTestId('page-sandbox-list-title')).toBeVisible();
     await expect(page.getByTestId('page-connection-setup')).toHaveCount(0);
+    await expect(page.getByTestId('page-loading-screen')).toHaveCount(0);
 
     // 真连上了：侧栏底部的健康自检是「正常」（不是「令牌无效」也不是「不可达」）。
     await expect(page.getByTestId('page-layout-health')).toHaveAttribute(
@@ -284,10 +286,11 @@ test.describe('认证与连接配置', () => {
     // 基址与令牌都填对（基址指向测试服务的实际端口）。
     await page.getByTestId('page-connection-base-url-input').fill(backendBase(port));
     await page.getByTestId('page-connection-token-input').fill(TEST_TOKEN);
-    await page.getByTestId('page-connection-submit-button').click();
+    await page.getByTestId('page-connection-token-input').press('Enter');
 
     // 体检通过才保存：保存成功后工作台才挂载。
     await expect(page.getByTestId('page-sandbox-list-title')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('page-loading-screen')).toHaveCount(0);
     await expect(page.getByTestId('page-connection-setup')).toHaveCount(0);
 
     // 配置落盘（保存动作会写存储）。
