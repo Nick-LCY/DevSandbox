@@ -6,7 +6,7 @@
 
 ## 活跃需求
 
-- **控制台首屏加载与连接页打磨（console-polish）**：代码已合入 `origin/main`，未打 tag、未发布（远端最新 tag 仍为 `v0.3.0`），用户手工验收待执行。详见 [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]]。
+- **控制台首屏加载与连接页打磨（console-polish）**：代码已合入 `origin/main`，用户手工验收已于 2026-12-06 通过；剩余事项仅为打 tag 与发布（远端最新 tag 仍为 `v0.3.0`）。详见 [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]]。
 
 ## 规划
 
@@ -15,9 +15,9 @@
 
 ## 任务看板
 
-**待发布 / 待验收**
+**待发布**
 
-- [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]] — 代码已合入 `origin/main`，未打 tag、未发布（远端最新 tag 仍为 `v0.3.0`），用户手工验收待执行。
+- [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]] — 代码已合入 `origin/main`，用户手工验收已于 2026-12-06 通过；剩余事项仅为打 tag 与发布（远端最新 tag 仍为 `v0.3.0`）。
 
 ## TODO / 阻塞
 

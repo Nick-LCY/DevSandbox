@@ -2,7 +2,7 @@
 
 本目录是 `console-polish` 小轮的轻量任务集，范围来自 `current-state` TODO 板中的首屏加载优化、连接页 Enter 保存连接、连接页与设置页桌面端下载 URL 三项工作。本轮无 PRD，不新增 `docs/prds/` 文件。
 
-**状态：doing。** 代码与自动化验收已完成，最终审查通过；代码 7 个提交（+ 归档提交）已在 `origin/main`；**未打 tag、未发布、用户验收待执行**。任务页中的实现与自动化完成标准已标为 `done`，剩余事项属于交付收口，不虚列为代码任务。
+**状态：doing。** 代码与自动化验收已完成，最终审查通过；代码 7 个提交（+ 归档提交）已在 `origin/main`；**用户手工验收已于 2026-12-06 通过，未打 tag、未发布**。任务页中的实现与自动化完成标准已标为 `done`，剩余事项属于交付收口，不虚列为代码任务。
 
 ## 口径
 
@@ -25,7 +25,7 @@
 - `typecheck` 与 `typecheck:tests` 双零错；build 成功，主 chunk **440,739** 字节。
 - 全量真沙箱 e2e **92 = 91 passed / 1 failed / 0 flaky / 0 skipped**（约 **14.5 分钟**）；唯一失败是已登记的 `12-file-transfer` 面包屑根 crumb 脆化断言，独立重跑 **1 passed**，报告保留于 `apps/web/frontend/tests/artifacts/preserved-full-20261130-120746/`（gitignored）。
 - 最终审查零 Critical、零 Warning，可合入。
-- 7 个提交已推送至 `origin/main`，未打 tag、未发布；用户手工验收尚未执行。
+- 7 个提交已推送至 `origin/main`；用户手工验收已于 2026-12-06 通过，未打 tag、未发布。
 
 ## 相关文档
 
