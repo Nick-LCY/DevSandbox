@@ -4,7 +4,8 @@
 
 ## 活跃需求
 
-- 无。最近两轮 **syntax-highlight** 与 **file-row-action-swap** 已随 `v0.3.0` 发布；Actions run `46151835072` 已 completed / `success`，Cloudflare 前端 Worker 与 GitHub Release 均已成功。详见 [[tasks/syntax-highlight/RESULTS.md|语法高亮收口留档]] 与 [[tasks/file-row-action-swap/README.md|文件行交互反转任务集]]。
+- **控制台首屏加载与连接页打磨（console-polish）**：代码已在本地交付、最终审查通过，待 push、发布与用户手工验收。详见 [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]]。
+- 最近两轮 **syntax-highlight** 与 **file-row-action-swap** 已随 `v0.3.0` 发布；Actions run `46151835072` 已 completed / `success`，Cloudflare 前端 Worker 与 GitHub Release 均已成功。详见 [[tasks/syntax-highlight/RESULTS.md|语法高亮收口留档]] 与 [[tasks/file-row-action-swap/README.md|文件行交互反转任务集]]。
 
 ## 历史交付
 
@@ -34,16 +35,13 @@
 
 **doing 任务集**
 
-- 无。
+- [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]] — 代码与自动化验收完成，最终审查通过；待 push、发布与用户手工验收。
 
 发布自动化与首次真实 tag 发布已归入「历史交付」中的三期桌面行。
 
 ## TODO / 阻塞
 
-- [ ] **首屏加载优化（未立项，不阻断）**：前端主 chunk 存在既有 >500KB 构建告警，可评估代码分割与懒加载；具体方案待立项侦察。
-- [ ] **连接页面 Enter 保存连接（未立项，不阻断）**：连接表单支持按 Enter 直接保存连接。
-- [ ] **连接页面与设置页面增加桌面端下载 URL（未立项，不阻断）**：两处页面提供桌面安装包下载入口（指向 GitHub Release）。
-- [ ] **12-file-transfer 面包屑根 crumb 瞬时断言脆化（不阻断）**：本轮两次全量各出现一次，独立重跑均通过；建议后续加固目录响应稳定等待或改用更稳健断言。
+- [ ] **12-file-transfer 面包屑根 crumb 瞬时断言脆化（不阻断）**：本轮全量再现一次，独立重跑通过；建议后续加固目录响应稳定等待或改用更稳健断言。
 - [ ] **文件行嵌套交互控件 ARIA 重构（不阻断）**：文件行现有 `div role="button"` 内嵌原生 `button`，屏幕阅读器语义存在风险；旧眼睛按钮路径同样如此，本轮仅登记，不做结构重构。
 - [ ] **文件行键盘路径 e2e 最小用例（视需要）**：单测已覆盖文件行 Enter / Space 与 hover 下载按钮的冒泡隔离；后续按覆盖需要补真机 e2e。
 - [ ] **终端不提供 kitty 键盘协议协商应答（已知边界，不阻断）**：前端 xterm.js 5.5 不支持该协议，服务端模拟器不注册应答回调；依赖扩展协议的其他按键仍需前端逐个合成。
