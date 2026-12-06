@@ -115,7 +115,7 @@ status: todo        # todo | doing | done | blocked
 
 - [[tasks/syntax-highlight/README.md]] — 文件预览语法高亮轮任务集（**2026-11-28 收口**，01~04 全部 **done**；自动化验收：单测 **64 文件 / 1139 / 1139**、定向 e2e **16 / 16**、最终全量 e2e **90 / 90**；5 个代码提交与 2 个文档提交已在 `origin/main`；用户真机验收通过；已随 `v0.3.0` 发布（Actions run `46151835072`、GitHub Release 与 Cloudflare Worker 均成功）；全轮留档见 [[tasks/syntax-highlight/RESULTS.md|RESULTS]]）
 - [[tasks/file-row-action-swap/README.md]] — 文件行交互反转小轮任务集（**2026-11-28 收口**，01 **done**；单击预览、hover 下载；自动化验收通过，用户验收通过；交付提交 `833b2d2`，已随 `v0.3.0` 发布，Actions run `46151835072`、GitHub Release 与 Cloudflare Worker 均成功）。
-- [[tasks/console-polish/README.md]] — 控制台首屏加载与连接页打磨任务集（**代码与自动化验收已完成**，01 **done**；主 chunk **440,739** 字节；最终审查零 Critical / 零 Warning；**未 push、未发布、用户验收待执行**）。
+- [[tasks/console-polish/README.md]] — 控制台首屏加载与连接页打磨任务集（**代码与自动化验收已完成**，01 **done**；主 chunk **440,739** 字节；最终审查零 Critical / 零 Warning；**代码已合入 `origin/main`、未打 tag 未发布、用户验收待执行**）。
 - [[tasks/file-row-action-swap/01-file-row-action-swap.md]] — 文件行交互语义反转与验收留档（done；含门禁、审查结论与遗留 TODO）。
 - [[tasks/syntax-highlight/01-syntax-infrastructure.md]] — 语法基础设施：Shiki 4.6.0 core + JavaScript regex engine、语言映射、Worker 客户端与 Worker、主题订阅、Vite 分包、有界缓存与生命周期控制（**done**）
 - [[tasks/syntax-highlight/02-file-pane-preview.md]] — 文件窗格预览高亮：`FileBrowserPanel` + `SyntaxHighlightedLines`、`.md` Markdown grammar 但不渲染 Markdown DOM、统一 `preview-lines.ts` 行语义与主题回归（**done**）
