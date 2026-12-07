@@ -90,7 +90,7 @@ pnpm exec vitest run \
   - `apps/web/frontend/src/components/workbench/MobileSettingsPage.tsx`
   - `apps/web/frontend/src/components/workbench/MobileSettingsPage.test.tsx`
 - 验证命令与结果：
-  - `pnpm exec vitest run src/components/workbench/SettingsDialog.test.tsx src/components/workbench/SettingsContent.test.tsx src/components/workbench/MobilePageShell.test.tsx src/components/workbench/MobileSandboxesPage.test.tsx src/components/workbench/MobileSettingsPage.test.tsx src/lib/router.test.ts src/components/workbench/Workbench.test.tsx`：7 个测试文件、121 个测试通过。
+  - `pnpm exec vitest run src/components/workbench/SettingsDialog.test.tsx src/components/workbench/SettingsContent.test.tsx src/components/workbench/MobilePageShell.test.tsx src/components/workbench/MobileSandboxesPage.test.tsx src/components/workbench/MobileSettingsPage.test.tsx src/lib/router.test.ts src/components/workbench/Workbench.test.tsx`：7 个测试文件、122 个测试通过。
   - `pnpm run typecheck`：通过。
   - `pnpm run typecheck:tests`：通过。
   - 未运行全量单测、Playwright 或全量回归。
