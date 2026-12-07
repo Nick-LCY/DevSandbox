@@ -289,6 +289,7 @@
  * 在同一元素（<html class="dark">）上按计算值解析，自动拿到暗色值，无需重复覆盖。
  */
 @theme {
+  --breakpoint-desktop: 1024px;
   --color-background: var(--app-background);
   --color-card: var(--app-card);
   --color-card-foreground: var(--app-card-foreground);

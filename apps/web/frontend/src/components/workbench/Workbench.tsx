@@ -25,6 +25,7 @@ import { TerminalPanel } from '../TerminalPanel';
 import { AppLoadingScreen } from '../AppLoadingScreen';
 import { useToast } from '../Toast';
 import { useNavigate, useRoute } from '../../lib/router';
+import { useViewportMode } from '../../hooks/useViewportMode';
 import { AppShell, type HealthView } from './AppShell';
 import { ConnectionSetup } from './ConnectionSetup';
 import { EmptyState } from './EmptyState';
@@ -32,6 +33,7 @@ import { RetryableLazy } from '../LazyLoadBoundary';
 import { DeleteSandboxDialog } from './DeleteSandboxDialog';
 import { StopSandboxDialog } from './StopSandboxDialog';
 import { WorkspaceHeader } from './WorkspaceHeader';
+import { MobileWorkbenchShell } from './MobileWorkbenchShell';
 
 const LazyCreateSandboxDialog = () =>
   import('./CreateSandboxDialog').then(({ CreateSandboxDialog }) => ({
@@ -217,6 +219,7 @@ function WorkbenchView({
 }) {
   const route = useRoute();
   const navigate = useNavigate();
+  const viewportMode = useViewportMode();
   const { show } = useToast();
   // 三个抽屉共用一份宽度（存 localStorage）。
   const { widthVw, setWidthVw } = useDrawerWidth();
@@ -682,6 +685,43 @@ function WorkbenchView({
   }, []);
 
   const running = detail?.state === 'running';
+
+  if (viewportMode === 'mobile') {
+    const mobileRoutePage =
+      route.name === 'sandboxes' || route.name === 'settings' ? (
+        <div
+          className="max-desktop:flex max-desktop:min-h-0 max-desktop:flex-1"
+          data-mobile-route-outlet={route.name}
+          data-testid="mobile-route-outlet"
+        />
+      ) : selectedName ? (
+        <TerminalPanel
+          sandboxName={selectedName}
+          sandboxRunning={running}
+          activeSessionId={activeSessionId}
+          onActiveSessionChange={selectSession}
+          sandboxWorkdir={detail?.workdir ?? ''}
+          desktop={desktop}
+          mobile
+          terminalPreferences={terminalPreferences}
+          voicePreferences={voicePreferences}
+          onVoicePreferencesChange={updateVoicePreferences}
+        />
+      ) : (
+        <div
+          className="max-desktop:flex max-desktop:min-h-0 max-desktop:flex-1 max-desktop:items-center max-desktop:justify-center max-desktop:p-6"
+          data-testid="mobile-workbench-empty"
+        >
+          还没有选中沙箱
+        </div>
+      );
+
+    return (
+      <MobileWorkbenchShell onMenuClick={() => navigate({ name: 'sandboxes' })}>
+        {mobileRoutePage}
+      </MobileWorkbenchShell>
+    );
+  }
 
   return (
     <AppShell

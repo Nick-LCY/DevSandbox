@@ -138,6 +138,8 @@ interface TerminalPanelProps {
   sandboxWorkdir?: string;
   /** 是否运行在桌面壳里（桌面形态下载 = 原生保存框 + Rust 落盘）。 */
   desktop?: boolean;
+  /** 是否运行在手机工作台：隐藏文件窗格 / Obsidian，并让终端占满内容区。 */
+  mobile?: boolean;
   /** 终端交互偏好；由工作台持有，未传时使用默认关闭值。 */
   terminalPreferences?: TerminalPreferences;
   /** 语音偏好由工作台持有；测试未通过或开关关闭时悬浮框不渲染。 */
@@ -162,6 +164,7 @@ export function TerminalPanel({
   onActiveSessionChange,
   sandboxWorkdir,
   desktop = false,
+  mobile = false,
   terminalPreferences = DEFAULT_TERMINAL_PREFERENCES,
   voicePreferences,
   onVoicePreferencesChange,
@@ -659,10 +662,12 @@ export function TerminalPanel({
    * 口径（PRD FP-04）：窗格是**终端 tab 的伴生物**——只在「存在终端会话」
    * **且**「激活的是终端 tab」时存在；关掉全部会话 ⇒ 窗格整体消失。
    */
-  const paneVisible = shouldShowFilePane({
-    tabKind: activeTabKind,
-    hasActiveSession: activeId !== null,
-  });
+  const paneVisible =
+    !mobile &&
+    shouldShowFilePane({
+      tabKind: activeTabKind,
+      hasActiveSession: activeId !== null,
+    });
 
   /** 分隔条按下：记下起点（指针横坐标 + 当前窗格宽度）。 */
   const handleSplitPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
@@ -761,6 +766,7 @@ export function TerminalPanel({
         sandboxRunning={sandboxRunning}
         fullscreen={fullscreen}
         activeTabKind={activeTabKind}
+        mobile={mobile}
         onSelect={selectSession}
         onClose={requestClose}
         onNew={() => void createTerminal()}
@@ -778,17 +784,25 @@ export function TerminalPanel({
         （窗格与分隔条随之消失，`shouldShowFilePane` 已在条件里算上 tab 维度）。
         全屏时这一整块被 `fixed` 覆盖（Obsidian 双栏也在全屏层内）。
       */}
-      <div className="relative flex min-h-0 flex-1 flex-col gap-3 p-4">
       <div
         className={cn(
-          'pointer-events-none absolute inset-y-4 left-4 z-10 flex min-h-0',
-          activeId && activeTabKind === 'terminal' && 'pointer-events-auto',
-          activeTabKind !== 'terminal' && 'hidden',
+          'relative flex min-h-0 flex-1 flex-col',
+          mobile ? 'max-desktop:gap-0 max-desktop:p-0' : 'gap-3 p-4',
+        )}
+      >
+      <div
+        className={cn(
+          'pointer-events-none absolute z-10 flex min-h-0',
+          mobile ? 'max-desktop:inset-0' : 'inset-y-4 left-4',
+          activeId && (activeTabKind === 'terminal' || mobile) && 'pointer-events-auto',
+          activeTabKind !== 'terminal' && !mobile && 'hidden',
         )}
         style={{
           right: paneVisible
             ? `${(paneCollapsed ? FILE_PANE_COLLAPSED_WIDTH_PX : paneWidth) + (paneCollapsed ? 0 : 12)}px`
-            : '1rem',
+            : mobile
+              ? '0'
+              : '1rem',
         }}
       >
         {activeId && (
@@ -799,12 +813,12 @@ export function TerminalPanel({
             retryTokens={retryTokens}
             focusRequests={focusRequests}
             terminalPreferences={terminalPreferences}
-            visible={activeTabKind === 'terminal'}
+            visible={activeTabKind === 'terminal' || mobile}
             onStateChange={handleStateChange}
           />
         )}
       </div>
-        {activeTabKind === 'obsidian' && (
+        {!mobile && activeTabKind === 'obsidian' && (
           <RetryableLazy
             key={sandboxName}
             load={LazyObsidianWorkspace}
@@ -815,9 +829,14 @@ export function TerminalPanel({
             }}
           />
         )}
-        {activeTabKind === 'terminal' && (
-          <div className="flex min-h-0 flex-1 flex-col gap-3">
-          <>
+        {(activeTabKind === 'terminal' || mobile) && (
+          <div
+            className={cn(
+              'flex min-h-0 flex-1 flex-col',
+              mobile ? 'max-desktop:gap-0' : 'gap-3',
+            )}
+          >
+            <>
             {activeId && activeStatus === 'failed' && (
               <div>
                 <button

@@ -31,6 +31,8 @@ interface TerminalTabsProps {
   fullscreen: boolean;
   /** 当前激活的工作区 tab 类型（固定 Obsidian tab 与终端会话 tab 二选一）。 */
   activeTabKind: WorkspaceTabKind;
+  /** 手机标签栏：不渲染 Obsidian，操作按钮都保持至少 32px。 */
+  mobile?: boolean;
   onSelect: (sessionId: string) => void;
   onClose: (sessionId: string) => void;
   onNew: () => void;
@@ -69,15 +71,21 @@ export function TerminalTabs({
   sandboxRunning,
   fullscreen,
   activeTabKind,
+  mobile = false,
   onSelect,
   onClose,
   onNew,
   onSelectTabKind,
   onToggleFullscreen,
 }: TerminalTabsProps) {
-  const terminalActive = activeTabKind === 'terminal';
+  const terminalActive = mobile || activeTabKind === 'terminal';
   return (
-    <div className="flex h-[42px] items-center justify-between gap-4 border-b border-border bg-card px-6">
+    <div
+      className={cn(
+        'flex h-[42px] items-center justify-between gap-4 border-b border-border bg-card px-6',
+        mobile && 'max-desktop:gap-2 max-desktop:px-2',
+      )}
+    >
       <div
         role="tablist"
         className="flex h-full min-w-0 items-end gap-0.5 overflow-x-auto"
@@ -90,19 +98,20 @@ export function TerminalTabs({
           图标用 `img` 引本地 SVG 资产：该 SVG 内含 `logo-*` 渐变 id，
           内联多副本会 ID 冲突，走图片引用最省事，且运行时零 CDN。
         */}
-        <span
-          role="tab"
-          aria-selected={activeTabKind === 'obsidian'}
-          data-testid="page-sandbox-detail-obsidian-tab"
-          data-active={activeTabKind === 'obsidian' ? 'true' : 'false'}
-          className={cn(
-            'group inline-flex h-8 shrink-0 items-center gap-1.5 rounded-t-lg px-2.5 text-[13px]',
-            'border-b-2 transition-colors',
-            activeTabKind === 'obsidian'
-              ? 'border-primary font-medium text-foreground'
-              : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
-          )}
-        >
+        {!mobile && (
+          <span
+            role="tab"
+            aria-selected={activeTabKind === 'obsidian'}
+            data-testid="page-sandbox-detail-obsidian-tab"
+            data-active={activeTabKind === 'obsidian' ? 'true' : 'false'}
+            className={cn(
+              'group inline-flex h-8 shrink-0 items-center gap-1.5 rounded-t-lg px-2.5 text-[13px]',
+              'border-b-2 transition-colors',
+              activeTabKind === 'obsidian'
+                ? 'border-primary font-medium text-foreground'
+                : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
+            )}
+          >
           <button
             type="button"
             onClick={() => onSelectTabKind('obsidian')}
@@ -118,13 +127,13 @@ export function TerminalTabs({
             />
             Obsidian
           </button>
-        </span>
+          </span>
+        )}
         {tabs.length === 0 && terminalActive && (
           <span
             className={cn(
-              'group inline-flex h-8 shrink-0 items-center gap-1.5 rounded-t-lg px-2.5 text-[13px]',
-              'border-b-2 transition-colors',
-              'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
+              'group inline-flex shrink-0 items-center gap-1.5 rounded-t-lg px-2.5 text-[13px]',
+              mobile ? 'max-desktop:h-9' : 'h-8',
             )}
           >
             暂无终端会话
@@ -142,7 +151,8 @@ export function TerminalTabs({
               data-session-id={tab.id}
               data-active={active ? 'true' : 'false'}
               className={cn(
-                'group inline-flex h-8 shrink-0 items-center gap-1.5 rounded-t-lg px-2.5 text-[13px]',
+                'group inline-flex shrink-0 items-center gap-1.5 rounded-t-lg px-2.5 text-[13px]',
+                mobile ? 'max-desktop:h-9' : 'h-8',
                 'border-b-2 transition-colors',
                 active
                   ? 'border-primary font-medium text-foreground'
@@ -153,7 +163,10 @@ export function TerminalTabs({
                 type="button"
                 onClick={() => onSelect(tab.id)}
                 data-testid="page-sandbox-detail-terminal-tab-select"
-                className="inline-flex items-center gap-1.5 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                className={cn(
+                  'inline-flex items-center gap-1.5 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+                  mobile && 'max-desktop:min-h-8',
+                )}
               >
                 <span
                   aria-hidden="true"
@@ -167,7 +180,8 @@ export function TerminalTabs({
                 aria-label={`关闭 ${tab.title}`}
                 data-testid="page-sandbox-detail-terminal-tab-close"
                 className={cn(
-                  'grid size-[18px] place-items-center rounded-[5px] text-faint transition-colors',
+                  mobile ? 'max-desktop:grid max-desktop:size-8' : 'grid size-[18px]',
+                  'place-items-center rounded-[5px] text-faint transition-colors',
                   'hover:bg-destructive-soft hover:text-destructive',
                   'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
                 )}
@@ -185,7 +199,8 @@ export function TerminalTabs({
           aria-label="新建终端会话"
           data-testid="page-sandbox-detail-terminal-new-button"
           className={cn(
-            'mb-0.5 grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors',
+            mobile ? 'max-desktop:grid max-desktop:size-8' : 'grid size-7',
+            'mb-0.5 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors',
             'hover:bg-muted hover:text-foreground',
             'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
             'disabled:pointer-events-none disabled:opacity-50',
@@ -212,7 +227,8 @@ export function TerminalTabs({
           title={fullscreen ? '退出全屏' : '全屏终端'}
           data-testid="page-sandbox-detail-terminal-fullscreen-button"
           className={cn(
-            'grid size-6 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors',
+            mobile ? 'max-desktop:grid max-desktop:size-8' : 'grid size-6',
+            'shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors',
             'hover:bg-muted hover:text-foreground',
             'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
           )}
