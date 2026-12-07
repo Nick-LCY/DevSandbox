@@ -38,6 +38,84 @@ describe('useVoiceInput', () => {
     expect(result.current.status).toBe('idle');
   });
 
+  it('does not start a second capture while recording or transcribing', async () => {
+    let resolveTranscribe: (text: string) => void = () => undefined;
+    const transcribe = vi.fn(
+      () => new Promise<string>((resolve) => {
+        resolveTranscribe = resolve;
+      }),
+    );
+    const capture = vi.fn().mockResolvedValue({
+      stop: vi.fn().mockResolvedValue(captureResult(400)),
+      discard: vi.fn(),
+    });
+    const { result } = renderHook(() =>
+      useVoiceInput({
+        accountId: 'account',
+        token: 'token',
+        enabled: true,
+        capture,
+        transcribe,
+      }),
+    );
+
+    await act(async () => result.current.start());
+    await act(async () => result.current.start());
+    expect(capture).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      void result.current.stop();
+    });
+    expect(result.current.status).toBe('transcribing');
+    await act(async () => result.current.start());
+    expect(capture).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolveTranscribe('done'));
+    expect(result.current.status).toBe('idle');
+  });
+
+  it('keeps the press-time session binding when the session changes during transcription', async () => {
+    let resolveTranscribe: (text: string) => void = () => undefined;
+    const onResult = vi.fn();
+    const transcribe = vi.fn(
+      () => new Promise<string>((resolve) => {
+        resolveTranscribe = resolve;
+      }),
+    );
+    const { result, rerender } = renderHook(
+      ({ sessionId }) =>
+        useVoiceInput({
+          accountId: 'account',
+          token: 'token',
+          enabled: true,
+          sessionId,
+          sandboxName: 'sandbox-a',
+          capture: vi.fn().mockResolvedValue({
+            stop: vi.fn().mockResolvedValue(captureResult(400)),
+            discard: vi.fn(),
+          }),
+          transcribe,
+          onResult,
+        }),
+      { initialProps: { sessionId: 'session-a' } },
+    );
+
+    await act(async () => result.current.start());
+    await act(async () => {
+      void result.current.stop();
+    });
+    expect(result.current.status).toBe('transcribing');
+    rerender({ sessionId: 'session-b' });
+    await act(async () => resolveTranscribe('bound result'));
+
+    expect(onResult).toHaveBeenCalledWith(
+      'bound result',
+      expect.objectContaining({ sessionId: 'session-a', sandboxName: 'sandbox-a' }),
+    );
+    expect(result.current.status).toBe('idle');
+  });
+
+
   it('omits language for automatic detection and ignores blank results', async () => {
     const transcribe = vi.fn().mockResolvedValue('   ');
     const onResult = vi.fn();

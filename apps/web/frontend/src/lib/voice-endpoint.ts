@@ -9,7 +9,10 @@ function buildVoiceEndpoint(): string {
   const candidate = configured || OFFICIAL_VOICE_ENDPOINT;
   try {
     const url = new URL(candidate);
-    if (url.protocol !== 'https:' || !url.hostname) {
+    const localHttp =
+      url.protocol === 'http:' &&
+      (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
+    if ((url.protocol !== 'https:' && !localHttp) || !url.hostname) {
       return OFFICIAL_VOICE_ENDPOINT;
     }
     url.pathname = '/edge/stt';

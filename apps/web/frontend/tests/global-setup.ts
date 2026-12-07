@@ -27,6 +27,7 @@ import { writeStorageState } from './helpers/connection';
 import { DEFAULT_PORT, startConsoleServer } from './helpers/server';
 import { DEFAULT_STATIC_PORT, STATIC_HOST, startStaticServer } from './helpers/static';
 import { cleanupLeftoverSandboxes, cleanupTerminalSessions } from './helpers/sandbox';
+import { startVoiceServer } from './helpers/voice';
 import { CONSOLE_STATIC_PORT, CONSOLE_TEST_PORT } from './playwright.config';
 
 export const FIXTURES_FILE = path.join(RUNTIME_DIR, 'fixtures.json');
@@ -61,12 +62,16 @@ function syncPythonWorkspace(): void {
 }
 
 /** 构建前端产物（由独立静态源伺服；后端只提供 `/api`）。 */
-function buildConsoleFrontend(): void {
+function buildConsoleFrontend(voiceEndpoint: string): void {
   const result = spawnSync('pnpm', ['run', 'build'], {
     cwd: CONSOLE_DIR,
     encoding: 'utf-8',
     timeout: 600_000,
     maxBuffer: 32 * 1024 * 1024,
+    env: {
+      ...process.env,
+      VITE_VOICE_ENDPOINT: voiceEndpoint,
+    },
   });
   if (result.status !== 0) {
     throw new Error(
@@ -77,8 +82,9 @@ function buildConsoleFrontend(): void {
 
 export default async function globalSetup(): Promise<void> {
   fs.mkdirSync(RUNTIME_DIR, { recursive: true });
+  const voiceRuntime = await startVoiceServer();
   syncPythonWorkspace();
-  buildConsoleFrontend();
+  buildConsoleFrontend(voiceRuntime.endpoint);
 
   // 独立静态源（页面基址）：后端只提供 /api，前端产物由它伺服。
   const staticRuntime = await startStaticServer(DEFAULT_STATIC_PORT);

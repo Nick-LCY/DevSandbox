@@ -9,6 +9,7 @@ import { RUNTIME_DIR } from './helpers/paths';
 import { readServerRuntime, stopConsoleServer } from './helpers/server';
 import { readStaticRuntime, stopStaticServer } from './helpers/static';
 import { cleanupLeftoverSandboxes, cleanupTerminalSessions } from './helpers/sandbox';
+import { readVoiceRuntime, stopVoiceServer } from './helpers/voice';
 
 export default async function globalTeardown(): Promise<void> {
   // 静态源先停（页面还在被用例用着的话会先报连不上——但收尾阶段已经没有了）。
@@ -19,6 +20,15 @@ export default async function globalTeardown(): Promise<void> {
   const runtime = readServerRuntime();
   if (runtime) {
     await stopConsoleServer(runtime).catch(() => undefined);
+  }
+  const voiceRuntimeFile = `${RUNTIME_DIR}/voice.json`;
+  if (fs.existsSync(voiceRuntimeFile)) {
+    try {
+      await stopVoiceServer(readVoiceRuntime());
+    } catch {
+      // 假语音上游已经退出时只清理运行期文件。
+      fs.rmSync(voiceRuntimeFile, { force: true });
+    }
   }
   await cleanupLeftoverSandboxes().catch(() => undefined);
   cleanupTerminalSessions();

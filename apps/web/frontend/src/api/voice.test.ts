@@ -94,6 +94,15 @@ describe('transcribeVoice', () => {
     });
   });
 
+  it('maps every fixed error code to its fixed Chinese message', async () => {
+    const cases = Object.entries(VOICE_ERROR_MESSAGES) as [keyof typeof VOICE_ERROR_MESSAGES, string][];
+    for (const [code, message] of cases) {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: false, code }, 400));
+      await expect(
+        transcribeVoice({ accountId: 'account', token: 'token', audioBase64: 'audio' }),
+      ).rejects.toMatchObject({ code, message });
+    }
+  });
   it('maps network and non-JSON responses to NETWORK_ERROR', async () => {
     fetchMock.mockRejectedValueOnce(new Error('offline'));
     await expect(
