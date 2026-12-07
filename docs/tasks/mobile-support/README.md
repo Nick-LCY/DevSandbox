@@ -85,3 +85,15 @@
 - [[prds/mobile-support.md|手机端支持 PRD]]
 - [[tasks/README.md|任务清单]]
 - [[current-state.md|当前状态]]
+
+## 最终审查修补记录
+
+- 1：`TerminalKeyBar` 在 pointerdown 快照粘滞修饰键，整次长按的首次输入和所有 repeat 复用快照，并在 pointerup / pointercancel / lostpointercapture 后统一复位一次。
+- 2：`terminal-key-encoding.ts` 补齐 US 布局 Shift 符号映射，字母大写，未命中字符原样发送，并以表驱动测试覆盖。
+- 3：`TerminalView` 连接 effect cleanup 清理虚拟按键入口时同步复位粘滞修饰键，重连后的输入不继承旧状态。
+- 4：`mobile-keyboard.ts` 将键盘态改为 100px 打开、低于 60px 关闭的双阈值滞回，hook 保存上一次状态并供键条与语音浮层共用。
+- 5：触屏判定统一使用 `device-branch.ts` 的 `isTouchDevice()`，桌面禁用 `useKeyboardOpen` 监听，覆盖 fine pointer + touch points 设备。
+- 6：手机沙箱列表接收最近终端的沙箱名与 sessionId，同名点击保留会话、异名点击清空会话，并高亮当前沙箱。
+- 7：设置页 stacked（手机）缓存镜像表使用 `min-w-[560px]` 并保留滚动容器，tabs（桌面）维持原表格样式。
+
+代码提交：`d621add10684fa209e9a9bbbce8a2755db228575`（`fix(web): 收口手机端粘滞键与键盘态抖动`）。
