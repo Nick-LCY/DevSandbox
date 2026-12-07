@@ -8,14 +8,16 @@
 
 | 编号 | 标题 | 状态 | 依赖 | 复杂度 |
 |---|---|---|---|---|
-| [[tasks/mobile-support/01-device-branch-and-routes.md\|01]] | 设备分叉与路由地基 | todo | 无 | M |
-| [[tasks/mobile-support/02-mobile-shell-and-viewport.md\|02]] | 手机工作台骨架与视口 | todo | 01 | L |
-| [[tasks/mobile-support/03-mobile-fullscreen-pages.md\|03]] | 两个手机全屏页与设置内容抽取 | todo | 01、02 | L |
-| [[tasks/mobile-support/04-mobile-input-and-touch-targets.md\|04]] | 手机输入属性与触控目标 | todo | 02、03 | M |
-| [[tasks/mobile-support/05-virtual-terminal-keys.md\|05]] | 终端功能键条与统一按键编码 | todo | 02、04 | L |
-| [[tasks/mobile-support/06-touch-terminal-scroll.md\|06]] | 触摸终端滚动 | todo | 02、05 | L |
-| [[tasks/mobile-support/07-viewport-voice-and-android-closeout.md\|07]] | 视口、语音与 Android 收口 | todo | 02、05、06 | M |
-| [[tasks/mobile-support/08-mobile-acceptance-and-docs.md\|08]] | 移动 e2e、最终回归与文档收口 | todo | 01～07 | L |
+| [[tasks/mobile-support/01-device-branch-and-routes.md\|01]] | 设备分叉与路由地基 | done | 无 | M |
+| [[tasks/mobile-support/02-mobile-shell-and-viewport.md\|02]] | 手机工作台骨架与视口 | done | 01 | L |
+| [[tasks/mobile-support/03-mobile-fullscreen-pages.md\|03]] | 两个手机全屏页与设置内容抽取 | done | 01、02 | L |
+| [[tasks/mobile-support/04-mobile-input-and-touch-targets.md\|04]] | 手机输入属性与触控目标 | done | 02、03 | M |
+| [[tasks/mobile-support/05-virtual-terminal-keys.md\|05]] | 终端功能键条与统一按键编码 | done | 02、04 | L |
+| [[tasks/mobile-support/06-touch-terminal-scroll.md\|06]] | 触摸终端滚动 | done | 02、05 | L |
+| [[tasks/mobile-support/07-viewport-voice-and-android-closeout.md\|07]] | 视口、语音与 Android 收口 | done | 02、05、06 | M |
+| [[tasks/mobile-support/08-mobile-acceptance-and-docs.md\|08]] | 移动 e2e、最终回归与文档收口 | done | 01～07 | L |
+
+所有任务已完成；依赖顺序为 `01 → 02 → 03 → 04 → 05 → 06 → 07 → 08`，后续任务只在前置任务收口后执行。最终移动 e2e、一次性全量回归、PRD 逐条核销和 Android 待核验清单见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
 
 ## 依赖顺序
 

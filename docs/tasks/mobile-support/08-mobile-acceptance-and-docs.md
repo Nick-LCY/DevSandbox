@@ -1,6 +1,6 @@
 ---
 prd: prds/mobile-support.md
-status: todo
+status: done
 ---
 # 任务：移动 e2e、最终回归与文档收口
 
@@ -73,12 +73,12 @@ pnpm exec playwright test --config=tests/playwright.config.ts
 
 ## 完成标准
 
-- [ ] 新增移动 spec 使用局部 Pixel 7 + touch 覆盖，未新增全局 Playwright project，4～6 条用例复用同一真实沙箱。
-- [ ] 手机工作台、沙箱列表、返回链、设置四区块、功能键条静态布局和触摸滚动均有自动化证据。
-- [ ] 真实软键盘相关结论只来自 Android Chrome 真机；功能键不收键盘、视口、语音浮层恢复等阻塞项已记录。
-- [ ] 全量单测、两个 typecheck、build、新移动 spec 和桌面 e2e 全量各执行一次并记录命令、耗时、通过数和环境问题。
-- [ ] `RESULTS.md` 按「单测 / 移动 e2e / Android 真机 / 遗留」四档逐条核销 PRD 验收标准。
-- [ ] 任务状态、任务索引、current-state 和需要同步的 PRD 索引均已更新。
+- [x] 新增移动 spec 使用局部 Pixel 7 + touch 覆盖，未新增全局 Playwright project，4～6 条用例复用同一真实沙箱。
+- [x] 手机工作台、沙箱列表、返回链、设置四区块、功能键条静态布局和触摸滚动均有自动化证据。
+- [x] 真实软键盘相关结论只来自 Android Chrome 真机；功能键不收键盘、视口、语音浮层恢复等阻塞项已记录。
+- [x] 全量单测、两个 typecheck、build、新移动 spec 和桌面 e2e 全量各执行一次并记录命令、耗时、通过数和环境问题。
+- [x] `RESULTS.md` 按「单测 / 移动 e2e / Android 真机 / 遗留」四档逐条核销 PRD 验收标准。
+- [x] 任务状态、任务索引、current-state 和需要同步的 PRD 索引均已更新。
 
 ## 风险
 
@@ -86,3 +86,10 @@ pnpm exec playwright test --config=tests/playwright.config.ts
 - Playwright 不能证明真实软键盘行为；若把模拟键盘态当作真机证据，会错误核销阻塞级验收。
 - 全量 e2e 可能受宿主资源与既有环境问题影响，`RESULTS.md` 必须记录实际通过数、失败归因和独立复跑，不改写成理想结果。
 - 文档收口必须区分本轮未做的 iOS 三项、剪贴板缺口和真正失败项，避免把遗留写成通过。
+
+## 完成记录
+
+- 日期：2026-12-07。
+- 移动 spec 提交：`9813708`；最终定向结果 **6 passed / 0 failed**，共 6 条，复用一个真实沙箱，局部 Pixel 7 + touch，无新增 project。
+- 最终回归：Vitest **90 files / 1297 tests passed**；`typecheck`、`typecheck:tests`、`build` 通过；桌面验收 **105 passed / 4 failed（109 total）**。4 条失败经定向复跑确认属于既有 `01-lifecycle`、`08-file-injection`、`12-file-transfer` 问题，详见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
+- Android Chrome 真机清单尚未由开发环境执行，保持「待用户核验」；iOS 三项与剪贴板保持遗留。
