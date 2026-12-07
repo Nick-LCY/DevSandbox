@@ -106,7 +106,7 @@ pnpm exec vitest run \
 
   Esc 无修饰为 `ESC`，带 Shift / Ctrl / Ctrl+Shift 分别为 `ESC[27;2~` / `ESC[27;5~` / `ESC[27;6~`；Tab 无修饰与 Ctrl 为 HT，Shift（含 Ctrl+Shift）为 `ESC[Z`。打印字符采用 Shift 大写与 Ctrl C0 映射；Shift+Enter 固定为 `ESC[13;2u`。
 - 验证结果：
-  - `cd apps/web/frontend && nvm use 22 && pnpm exec vitest run src/lib/terminal-key-encoding.test.ts src/lib/terminal-sticky-modifiers.test.ts src/lib/mobile-keyboard.test.ts src/components/TerminalKeyBar.test.tsx src/components/TerminalView.mobile.test.tsx src/components/TerminalView.test.tsx src/components/TerminalStack.test.tsx src/components/TerminalPanel.test.tsx`：8 个文件、130 个测试通过。
+  - `cd apps/web/frontend && nvm use 22 && pnpm exec vitest run src/lib/terminal-key-encoding.test.ts src/lib/terminal-sticky-modifiers.test.ts src/lib/mobile-keyboard.test.ts src/components/TerminalKeyBar.test.tsx src/components/TerminalView.mobile.test.tsx src/components/TerminalView.test.tsx src/components/TerminalStack.test.tsx src/components/TerminalPanel.test.tsx`：8 个文件、131 个测试通过。
   - `cd apps/web/frontend && nvm use 22 && pnpm run typecheck`：通过。
   - `cd apps/web/frontend && nvm use 22 && pnpm run typecheck:tests`：通过。
   - `git diff --check`：通过。
