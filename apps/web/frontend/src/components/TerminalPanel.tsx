@@ -813,6 +813,7 @@ export function TerminalPanel({
             retryTokens={retryTokens}
             focusRequests={focusRequests}
             terminalPreferences={terminalPreferences}
+            mobile={mobile}
             visible={activeTabKind === 'terminal' || mobile}
             onStateChange={handleStateChange}
           />

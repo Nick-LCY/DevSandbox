@@ -29,6 +29,8 @@ interface TerminalStackProps {
   retryTokens: Record<string, number>;
   /** 每个会话的焦点回填请求序号：>0 时该会话回填一次焦点。 */
   focusRequests: Record<string, number>;
+  /** 终端是否处于手机工作台；功能键条只在当前可见实例显示。 */
+  mobile?: boolean;
   /** 终端视图上报状态（按会话区分——后台会话也报）。 */
   onStateChange: (sessionId: string, state: TerminalState) => void;
   /** 终端交互偏好；未传时使用默认关闭值。 */
@@ -46,6 +48,7 @@ export const TerminalStack = forwardRef<TerminalStackHandle, TerminalStackProps>
     onStateChange,
     terminalPreferences = DEFAULT_TERMINAL_PREFERENCES,
     visible = true,
+    mobile = false,
   },
   ref,
 ) {
@@ -134,6 +137,7 @@ export const TerminalStack = forwardRef<TerminalStackHandle, TerminalStackProps>
             retryToken={retryTokens[sessionId] ?? 0}
             focusRequestId={focusRequests[sessionId] ?? 0}
             terminalPreferences={terminalPreferences}
+            mobile={mobile}
             onPasteHandle={registerPasteHandle}
             onStateChange={(state) => {
               onStateChange(sessionId, state);

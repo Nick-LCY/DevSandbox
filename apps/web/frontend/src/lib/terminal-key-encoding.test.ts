@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  encodePrintableCharacter,
+  encodeShiftEnter,
+  encodeVirtualKey,
+  type VirtualTerminalKey,
+} from './terminal-key-encoding';
+
+const ESC = '\x1b';
+const ARROWS: Array<[VirtualTerminalKey, string]> = [
+  ['ArrowUp', 'A'],
+  ['ArrowDown', 'B'],
+  ['ArrowLeft', 'D'],
+  ['ArrowRight', 'C'],
+];
+
+const MODIFIERS = [
+  { name: 'none', ctrl: false, shift: false, suffix: '' },
+  { name: 'shift', ctrl: false, shift: true, suffix: '2' },
+  { name: 'ctrl', ctrl: true, shift: false, suffix: '5' },
+  { name: 'ctrl+shift', ctrl: true, shift: true, suffix: '6' },
+] as const;
+
+describe('encodeVirtualKey：方向键矩阵', () => {
+  for (const applicationCursorKeysMode of [false, true]) {
+    for (const modifier of MODIFIERS) {
+      it(`${applicationCursorKeysMode ? '应用' : '普通'}模式 + ${modifier.name}`, () => {
+        for (const [key, final] of ARROWS) {
+          const actual = encodeVirtualKey(key, {
+            ctrl: modifier.ctrl,
+            shift: modifier.shift,
+            applicationCursorKeysMode,
+          });
+          const expected = modifier.suffix
+            ? `${ESC}[1;${modifier.suffix}${final}`
+            : applicationCursorKeysMode
+              ? `${ESC}O${final}`
+              : `${ESC}[${final}`;
+          expect(actual).toBe(expected);
+        }
+      });
+    }
+  }
+});
+
+describe('encodeVirtualKey：Esc / Tab', () => {
+  it('Esc 的无修饰和 CSI modifier 编码', () => {
+    expect(encodeVirtualKey('Escape')).toBe(ESC);
+    expect(encodeVirtualKey('Escape', { shift: true })).toBe(`${ESC}[27;2~`);
+    expect(encodeVirtualKey('Escape', { ctrl: true })).toBe(`${ESC}[27;5~`);
+    expect(encodeVirtualKey('Escape', { ctrl: true, shift: true })).toBe(`${ESC}[27;6~`);
+  });
+
+  it('Tab 沿用 xterm 的 HT / Shift+Tab 编码', () => {
+    expect(encodeVirtualKey('Tab')).toBe('\t');
+    expect(encodeVirtualKey('Tab', { ctrl: true })).toBe('\t');
+    expect(encodeVirtualKey('Tab', { shift: true })).toBe(`${ESC}[Z`);
+    expect(encodeVirtualKey('Tab', { ctrl: true, shift: true })).toBe(`${ESC}[Z`);
+  });
+});
+
+describe('encodePrintableCharacter：粘滞修饰键', () => {
+  it('没有修饰时保持字符，Shift 将字母大写', () => {
+    expect(encodePrintableCharacter('a')).toBe('a');
+    expect(encodePrintableCharacter('a', { shift: true })).toBe('A');
+    expect(encodePrintableCharacter('A', { shift: true })).toBe('A');
+    expect(encodePrintableCharacter('1!', { shift: true })).toBe('1!');
+  });
+
+  it('Ctrl / Ctrl+Shift 走 xterm C0 映射并支持多字符软键盘输入', () => {
+    expect(encodePrintableCharacter('c', { ctrl: true })).toBe('\x03');
+    expect(encodePrintableCharacter('a', { ctrl: true, shift: true })).toBe('\x01');
+    expect(encodePrintableCharacter(' @[]^_', { ctrl: true })).toBe('\x00\x00\x1b\x1d\x1e\x1f');
+    expect(encodePrintableCharacter('ab', { ctrl: true })).toBe('\x01\x02');
+  });
+
+  it('Shift+Enter 永远使用 kitty CSI-u，不是 ESC+CR', () => {
+    expect(encodeShiftEnter()).toBe('\x1b[13;2u');
+    expect(encodeShiftEnter()).not.toBe('\x1b\r');
+  });
+});

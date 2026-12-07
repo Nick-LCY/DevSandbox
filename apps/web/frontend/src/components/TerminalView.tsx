@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -44,7 +44,23 @@ import {
   DEFAULT_TERMINAL_PREFERENCES,
   type TerminalPreferences,
 } from '../lib/terminal-preferences';
+import {
+  encodeBackspace,
+  encodeEnter,
+  encodePrintableCharacter,
+  encodeShiftEnter,
+  encodeVirtualKey,
+  type VirtualTerminalKey,
+} from '../lib/terminal-key-encoding';
+import {
+  hasStickyTerminalModifiers,
+  resetStickyTerminalModifiers,
+  toggleStickyTerminalModifier,
+  type StickyTerminalModifier,
+  type StickyTerminalModifiers,
+} from '../lib/terminal-sticky-modifiers';
 import { classifyTerminalShortcut } from '../lib/terminal-shortcuts';
+import { TerminalKeyBar } from './TerminalKeyBar';
 import { useToast } from './Toast';
 
 /**
@@ -114,6 +130,8 @@ interface TerminalViewProps {
   focusRequestId?: number;
   /** 终端交互偏好；变化只更新引用，不重建终端连接。 */
   terminalPreferences?: TerminalPreferences;
+  /** 是否处于手机终端工作台；功能键条只在此形态启用。 */
+  mobile?: boolean;
   /** 将当前 xterm 的粘贴能力注册给外层终端栈。 */
   onPasteHandle?: (sessionId: string, handle: TerminalPasteHandle | null) => void;
   onStateChange: (state: TerminalState) => void;
@@ -158,6 +176,7 @@ export function TerminalView({
   active = true,
   focusRequestId = 0,
   terminalPreferences,
+  mobile = false,
   onPasteHandle,
   onStateChange,
 }: TerminalViewProps) {
@@ -175,6 +194,12 @@ export function TerminalView({
    * 通过它把「重新量尺寸」与「聚焦」两件事的入口暴露出去。
    */
   const termRef = useRef<Terminal | null>(null);
+  /** 当前终端的虚拟按键入口；键条直接调用，不伪造 KeyboardEvent。 */
+  const virtualKeyHandlerRef = useRef<((key: VirtualTerminalKey) => void) | null>(null);
+  const stickyModifiersRef = useRef<StickyTerminalModifiers>(resetStickyTerminalModifiers());
+  const [stickyModifiers, setStickyModifiers] = useState<StickyTerminalModifiers>(() =>
+    resetStickyTerminalModifiers(),
+  );
   /** 重新量尺寸的入口（连接 effect 闭包里的 `safeFit`）：断开后置 null。 */
   const refitRef = useRef<(() => void) | null>(null);
   /** 聚焦的入口（连接 effect 闭包里的 `term.focus()`）：断开后置 null。 */
@@ -194,6 +219,14 @@ export function TerminalView({
   /** 反馈接口走引用：换身份时不重建终端连接。 */
   const showRef = useRef(show);
   showRef.current = show;
+
+  const toggleStickyModifier = (modifier: StickyTerminalModifier): void => {
+    setStickyModifiers((previous) => {
+      const next = toggleStickyTerminalModifier(previous, modifier);
+      stickyModifiersRef.current = next;
+      return next;
+    });
+  };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -281,6 +314,25 @@ export function TerminalView({
     // 实例入口：可见性切换（refit）与焦点回填（focus）都在 effect 之外发生，
     // 通过这三个引用拿到连接闭包里的能力。
     termRef.current = term;
+    const resetStickyModifiers = (): void => {
+      const next = resetStickyTerminalModifiers();
+      stickyModifiersRef.current = next;
+      setStickyModifiers(next);
+    };
+    virtualKeyHandlerRef.current = (key: VirtualTerminalKey): void => {
+      const modifiers = stickyModifiersRef.current;
+      sendInput(
+        encodeVirtualKey(key, {
+          ctrl: modifiers.ctrl,
+          shift: modifiers.shift,
+          // Read xterm's mode at the moment of the click; do not cache it.
+          applicationCursorKeysMode: term.modes.applicationCursorKeysMode,
+        }),
+      );
+      if (hasStickyTerminalModifiers(modifiers)) {
+        resetStickyModifiers();
+      }
+    };
     focusRef.current = (): void => {
       term.focus();
     };
@@ -483,6 +535,53 @@ export function TerminalView({
     //   （Ctrl+C 必须能到 pty，Ctrl+V 仍然是字面量 0x16）；
     // - Ctrl+Shift+C / Ctrl+Shift+V：走系统剪贴板，不进容器。
     term.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
+      const sticky = stickyModifiersRef.current;
+      if (hasStickyTerminalModifiers(sticky)) {
+        if (event.key === 'Control' || event.key === 'Shift' || event.key === 'Alt' || event.key === 'Meta') {
+          return true;
+        }
+        if (event.type !== 'keydown') {
+          // The keydown path already sent the byte; do not let xterm emit a second one.
+          return event.type === 'keyup';
+        }
+        const modifiers = {
+          ctrl: sticky.ctrl || event.ctrlKey,
+          shift: sticky.shift || event.shiftKey,
+        };
+        let encoded: string | null = null;
+        if (event.key === 'Enter') {
+          encoded =
+            modifiers.shift && !modifiers.ctrl && terminalPreferencesRef.current.shiftEnterEscape
+              ? encodeShiftEnter()
+              : encodeEnter();
+        } else if (event.key === 'Backspace') {
+          encoded = encodeBackspace({ ctrl: modifiers.ctrl });
+        } else if (
+          event.key === 'Escape' ||
+          event.key === 'Tab' ||
+          event.key === 'ArrowUp' ||
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight'
+        ) {
+          encoded = encodeVirtualKey(event.key, {
+            ctrl: modifiers.ctrl,
+            shift: modifiers.shift,
+            applicationCursorKeysMode: term.modes.applicationCursorKeysMode,
+          });
+        } else if (event.key.length === 1) {
+          encoded = encodePrintableCharacter(event.key, modifiers);
+        }
+        if (encoded === null) {
+          return true;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        sendInput(encoded);
+        resetStickyModifiers();
+        return false;
+      }
+
       const action = classifyTerminalShortcut({
         key: event.key,
         ctrlKey: event.ctrlKey,
@@ -501,7 +600,7 @@ export function TerminalView({
           event.stopPropagation();
           // 使用 kitty CSI-u 的 Shift+Enter 编码；不要发 ESC+CR，因为 kitty 未激活时
           // pi 会把它解释成 alt+enter，命令消息会被直接发送出去。
-          sendInput('\x1b[13;2u');
+          sendInput(encodeShiftEnter());
           return false;
         }
         return event.type === 'keyup';
@@ -886,7 +985,13 @@ export function TerminalView({
     }
 
     const dataDisposable = term.onData((data: string) => {
-      sendInput(data);
+      const modifiers = stickyModifiersRef.current;
+      if (!hasStickyTerminalModifiers(modifiers)) {
+        sendInput(data);
+        return;
+      }
+      sendInput(encodePrintableCharacter(data, modifiers));
+      resetStickyModifiers();
     });
 
     const resizeDisposable = term.onResize(() => {
@@ -945,6 +1050,7 @@ export function TerminalView({
       term.dispose();
       // 入口随连接一起失效：别把焦点塞进一个已经拆掉的终端。
       termRef.current = null;
+      virtualKeyHandlerRef.current = null;
       refitRef.current = null;
       focusRef.current = null;
     };
@@ -1034,7 +1140,8 @@ export function TerminalView({
   }, [focusRequestId, active]);
 
   return (
-    /*
+    <>
+    {/*
      * 终端表面分两层：
      *
      * - 外层（视觉层）：圆角、边框、内边距、深色底都在这一层，**不滚动**
@@ -1044,7 +1151,7 @@ export function TerminalView({
      *   放在这一层才量得到真实可用空间（外层的 padding 与 border 不再被漏算）。
      *
      * 右缘直角（文件窗格贴上来时）由 TerminalPanel 外层任意变体覆盖实现（[&_[data-testid=page-sandbox-detail-terminal-surface]]:rounded-r-none 盖掉这里的 rounded-xl 右侧），见 TerminalPanel.tsx:709-716。
-     */
+     */}
     <div
       className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-terminal-bg p-3"
       data-testid="page-sandbox-detail-terminal-surface"
@@ -1056,5 +1163,14 @@ export function TerminalView({
         data-testid="page-sandbox-detail-terminal-mount"
       />
     </div>
+    {mobile && (
+      <TerminalKeyBar
+        mobile={mobile && active}
+        modifiers={stickyModifiers}
+        onToggleModifier={toggleStickyModifier}
+        onVirtualKey={(key) => virtualKeyHandlerRef.current?.(key)}
+      />
+    )}
+    </>
   );
 }
