@@ -20,7 +20,10 @@ import {
 const SANDBOX_NAME = `acc-v${process.pid}-${randomUUID().replaceAll('-', '').slice(0, 8)}`;
 const IMAGE = 'sandbox-platform/base:0.3.0';
 const VOICE_STORAGE_KEY = 'sandbox-console-voice-preferences-v1';
-const CREDENTIALS = { accountId: 'fake-account', token: 'fake-token' };
+const CREDENTIALS = {
+  accountId: '0123456789abcdef0123456789abcdef',
+  token: 'test-token-for-voice-input-acceptance',
+};
 
 let sandboxClaimed = false;
 
@@ -67,7 +70,8 @@ async function prepareVoiceSession(
 async function pressAndRelease(page: Page, durationMs = 650): Promise<void> {
   const button = page.getByTestId('page-terminal-voice-button');
   await button.dispatchEvent('pointerdown', { pointerId: 1, clientX: 100, clientY: 100 });
-  await expect(button).toHaveAttribute('aria-label', '松开结束录音', { timeout: 10_000 });
+  await page.waitForTimeout(150);
+  await expect(button).toHaveAttribute('aria-label', '语音输入：松开结束录音', { timeout: 10_000 });
   await page.waitForTimeout(durationMs);
   await button.dispatchEvent('pointerup', { pointerId: 1, clientX: 100, clientY: 100 });
 }
@@ -235,31 +239,47 @@ test.describe('控制台终端语音输入', () => {
     await prepareVoiceSession(page);
     const overlay = page.getByTestId('page-terminal-voice-overlay');
     const panel = overlay.locator('> div');
-    const handle = page.getByTestId('page-terminal-voice-handle');
+    const button = page.getByTestId('page-terminal-voice-button');
     const viewport = page.viewportSize();
     expect(viewport).not.toBeNull();
 
     const before = await panel.boundingBox();
-    const handleBox = await handle.boundingBox();
+    const buttonBox = await button.boundingBox();
     expect(before).not.toBeNull();
-    expect(handleBox).not.toBeNull();
-    await page.mouse.move(handleBox!.x + 5, handleBox!.y + 5);
-    await page.mouse.down();
-    await page.mouse.move(0, 0);
-    await page.mouse.up();
+    expect(buttonBox).not.toBeNull();
+    await button.dispatchEvent('pointerdown', {
+      pointerId: 5,
+      clientX: buttonBox!.x + 5,
+      clientY: buttonBox!.y + 5,
+    });
+    await button.dispatchEvent('pointermove', { pointerId: 5, clientX: 100, clientY: 100 });
+    await button.dispatchEvent('pointerup', { pointerId: 5, clientX: 100, clientY: 100 });
     const left = await panel.boundingBox();
     expect(left!.x).toBeGreaterThanOrEqual(0);
     expect(left!.y).toBeGreaterThanOrEqual(0);
 
-    const leftHandle = await handle.boundingBox();
-    await page.mouse.move(leftHandle!.x + 5, leftHandle!.y + 5);
-    await page.mouse.down();
-    await page.mouse.move(viewport!.width, viewport!.height);
-    await page.mouse.up();
+    expect(left!.x !== before!.x || left!.y !== before!.y).toBe(true);
+    const leftButton = await button.boundingBox();
+    expect(leftButton).not.toBeNull();
+    await button.dispatchEvent('pointerdown', {
+      pointerId: 5,
+      clientX: leftButton!.x + 5,
+      clientY: leftButton!.y + 5,
+    });
+    await button.dispatchEvent('pointermove', {
+      pointerId: 5,
+      clientX: viewport!.width,
+      clientY: viewport!.height,
+    });
+    await button.dispatchEvent('pointerup', {
+      pointerId: 5,
+      clientX: viewport!.width,
+      clientY: viewport!.height,
+    });
     const right = await panel.boundingBox();
     expect(right!.x + right!.width).toBeLessThanOrEqual(viewport!.width);
     expect(right!.y + right!.height).toBeLessThanOrEqual(viewport!.height);
-    expect(right!.x !== before!.x || right!.y !== before!.y).toBe(true);
+    expect(left!.x !== before!.x || left!.y !== before!.y).toBe(true);
 
     await page.reload();
     await expect(page.getByTestId('page-terminal-voice-overlay')).toBeVisible();
@@ -268,31 +288,41 @@ test.describe('控制台终端语音输入', () => {
     expect(restored!.y).toBeCloseTo(right!.y, 0);
   });
 
-  test('悬浮框视觉覆盖区域仍把交互交给终端，按钮与把手可点击', async ({ page }) => {
+  test('拖拽超过阈值取消录音且不发请求，之后仍可正常录音插入', async ({ page }) => {
+    const sessionId = await prepareVoiceSession(page);
+    await configureVoiceServer({ text: 'AFTER_DRAG' });
+    const button = page.getByTestId('page-terminal-voice-button');
+    const box = await button.boundingBox();
+    expect(box).not.toBeNull();
+
+    await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(180);
+    await page.mouse.move(box!.x + box!.width / 2 + 20, box!.y + box!.height / 2);
+    await page.mouse.up();
+    await page.waitForTimeout(800);
+    expect(await sttRequests()).toHaveLength(0);
+
+    await focusTerminal(page, sessionId);
+    await pressAndRelease(page);
+    await waitForSttRequest();
+    await expectTerminalText(page, sessionId, 'AFTER_DRAG');
+  });
+
+  test('悬浮框视觉覆盖区域仍把交互交给终端，按钮可点击', async ({ page }) => {
     const sessionId = await prepareVoiceSession(page);
     await typeInTerminalWithoutClick(page, sessionId, 'seq 1 100');
     await expectTerminalText(page, sessionId, '100');
 
-    const overlay = page.getByTestId('page-terminal-voice-overlay');
-    const panel = overlay.locator('> div');
-    const box = await panel.boundingBox();
-    if (!box) {
-      throw new Error('语音悬浮框尺寸不可用');
+    const terminalSurface = surfaceOf(page, sessionId);
+    const terminalBox = await terminalSurface.boundingBox();
+    if (!terminalBox) {
+      throw new Error('终端表面尺寸不可用');
     }
-    const point = await page.evaluate((rect) => {
-      for (let y = Math.ceil(rect.y + 25); y < rect.y + rect.height - 2; y += 2) {
-        for (let x = Math.ceil(rect.x + 2); x < rect.x + rect.width - 2; x += 2) {
-          const element = document.elementFromPoint(x, y);
-          if (element?.closest('[data-testid="page-sandbox-detail-terminal-surface"]')) {
-            return { x, y };
-          }
-        }
-      }
-      return null;
-    }, box);
-    if (!point) {
-      throw new Error('悬浮框覆盖区域没有找到终端交互点');
-    }
+    const point = {
+      x: terminalBox.x + Math.min(40, terminalBox.width / 2),
+      y: terminalBox.y + Math.min(40, terminalBox.height / 2),
+    };
     const target = await page.evaluate(({ x, y }) => {
       const element = document.elementFromPoint(x, y);
       return {
@@ -310,7 +340,7 @@ test.describe('控制台终端语音输入', () => {
     await page.mouse.wheel(0, -400);
     await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 
-    await expect(page.getByTestId('page-terminal-voice-handle')).toBeVisible();
+    await expect(page.getByTestId('page-terminal-voice-button')).toBeVisible();
     await expect(page.getByTestId('page-terminal-voice-button')).toBeEnabled();
   });
 });

@@ -44,6 +44,11 @@ export interface UseVoiceInputOptions {
   transcribe?: typeof transcribeVoice;
 }
 
+export interface VoiceStartOptions {
+  /** Monotonic time of the user's pointerdown, used for duration semantics. */
+  startedAt?: number;
+}
+
 function contextEquals(left: VoiceRecordingContext, right: VoiceRecordingContext): boolean {
   return left.sessionId === right.sessionId && left.sandboxName === right.sandboxName;
 }
@@ -89,14 +94,16 @@ export function useVoiceInput({
   capture = startAudioCapture,
   transcribe = transcribeVoice,
 }: UseVoiceInputOptions): {
-  start: () => Promise<void>;
-  stop: () => Promise<void>;
+  start: (options?: VoiceStartOptions) => Promise<void>;
+  stop: (endedAt?: number) => Promise<void>;
+  discardRecording: () => Promise<void>;
   status: VoiceInputStatus;
 } {
   const [status, setStatus] = useState<VoiceInputStatus>('idle');
   const statusRef = useRef<VoiceInputStatus>('idle');
   const captureRef = useRef<AudioCaptureSession | null>(null);
   const operationRef = useRef(0);
+  const recordingStartedAtRef = useRef<number | null>(null);
   const contextRef = useRef<VoiceRecordingContext>({ sessionId, sandboxName });
   const recordingContextRef = useRef<VoiceRecordingContext | null>(null);
   const onResultRef = useRef(onResult);
@@ -123,7 +130,7 @@ export function useVoiceInput({
     [setVoiceStatus],
   );
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (options: VoiceStartOptions = {}) => {
     if (!enabled || (statusRef.current !== 'idle' && statusRef.current !== 'error')) {
       return;
     }
@@ -138,6 +145,7 @@ export function useVoiceInput({
 
     const operation = operationRef.current + 1;
     operationRef.current = operation;
+    recordingStartedAtRef.current = options.startedAt ?? performance.now();
     const recordingContext = { ...contextRef.current };
     recordingContextRef.current = recordingContext;
     try {
@@ -148,6 +156,7 @@ export function useVoiceInput({
       ) {
         await nextCapture.discard();
         recordingContextRef.current = null;
+        recordingStartedAtRef.current = null;
         onFinishRef.current?.();
         return;
       }
@@ -155,6 +164,7 @@ export function useVoiceInput({
       setVoiceStatus('recording');
     } catch (error) {
       recordingContextRef.current = null;
+      recordingStartedAtRef.current = null;
       if (operation === operationRef.current) {
         reportError(error);
       }
@@ -162,7 +172,7 @@ export function useVoiceInput({
     }
   }, [capture, enabled, normalizedAccountId, normalizedToken, reportError, setVoiceStatus]);
 
-  const stop = useCallback(async () => {
+  const stop = useCallback(async (endedAt?: number) => {
     if (statusRef.current !== 'recording' || !captureRef.current) {
       return;
     }
@@ -175,7 +185,12 @@ export function useVoiceInput({
       if (operation !== operationRef.current) {
         return;
       }
-      if (!isRecordingLongEnough(result.durationMs)) {
+      const pointerDurationMs = recordingStartedAtRef.current === null
+        ? 0
+        : Math.max(0, (endedAt ?? performance.now()) - recordingStartedAtRef.current);
+      const durationMs = Math.max(result.durationMs, pointerDurationMs);
+      recordingStartedAtRef.current = null;
+      if (!isRecordingLongEnough(durationMs)) {
         recordingContextRef.current = null;
         setVoiceStatus('idle');
         onFinishRef.current?.();
@@ -192,7 +207,7 @@ export function useVoiceInput({
         return;
       }
       const meta: VoiceResultMeta = {
-        durationMs: result.durationMs,
+        durationMs,
         language,
         sessionId: recordingContextRef.current?.sessionId ?? null,
         sandboxName: recordingContextRef.current?.sandboxName ?? null,
@@ -205,6 +220,7 @@ export function useVoiceInput({
       onFinishRef.current?.();
     } catch (error) {
       recordingContextRef.current = null;
+      recordingStartedAtRef.current = null;
       if (operation === operationRef.current) {
         reportError(error);
       }
@@ -217,6 +233,7 @@ export function useVoiceInput({
     const activeCapture = captureRef.current;
     captureRef.current = null;
     recordingContextRef.current = null;
+    recordingStartedAtRef.current = null;
     if (activeCapture) {
       await activeCapture.discard();
     }
@@ -250,7 +267,7 @@ export function useVoiceInput({
     [],
   );
 
-  return { start, stop, status };
+  return { start, stop, discardRecording, status };
 }
 
 export { describeVoiceFailure };

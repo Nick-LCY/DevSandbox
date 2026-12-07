@@ -1,15 +1,22 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { VoiceOverlay, clampVoiceOverlayPosition } from './VoiceOverlay';
+import {
+  VOICE_DRAG_THRESHOLD_PX,
+  VOICE_RECORDING_DECISION_WINDOW_MS,
+  VoiceOverlay,
+  clampVoiceOverlayPosition,
+} from './VoiceOverlay';
 
 const voiceMock = vi.hoisted(() => ({
   status: 'idle' as 'idle' | 'recording' | 'transcribing' | 'error',
   start: vi.fn().mockResolvedValue(undefined),
   stop: vi.fn().mockResolvedValue(undefined),
+  discardRecording: vi.fn().mockResolvedValue(undefined),
   options: null as {
     onResult?: (text: string, meta: { sessionId: string | null; sandboxName: string | null }) => void;
+    onError?: (message: string) => void;
     onFinish?: () => void;
   } | null,
 }));
@@ -21,6 +28,7 @@ vi.mock('../../hooks/useVoiceInput', () => ({
       status: voiceMock.status,
       start: voiceMock.start,
       stop: voiceMock.stop,
+      discardRecording: voiceMock.discardRecording,
     };
   },
 }));
@@ -58,16 +66,39 @@ function renderOverlay(overrides: Partial<typeof preferences> = {}) {
   return { ...view, paste, pin, unpin, stackRef, alive, onPreferencesChange };
 }
 
+function dispatchPointer(
+  target: HTMLElement,
+  type: 'pointerdown' | 'pointermove' | 'pointerup',
+  init: { pointerId: number; clientX: number; clientY: number },
+): void {
+  const event = new Event(type, { bubbles: true });
+  Object.defineProperties(event, {
+    pointerId: { value: init.pointerId },
+    clientX: { value: init.clientX },
+    clientY: { value: init.clientY },
+  });
+  target.dispatchEvent(event);
+}
+
+async function advanceDecisionWindow(): Promise<void> {
+  await act(async () => {
+    vi.advanceTimersByTime(VOICE_RECORDING_DECISION_WINDOW_MS);
+  });
+}
+
 describe('VoiceOverlay', () => {
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
   beforeEach(() => {
+    vi.useFakeTimers();
     voiceMock.status = 'idle';
     voiceMock.start.mockClear();
     voiceMock.stop.mockClear();
+    voiceMock.discardRecording.mockClear();
     voiceMock.options = null;
   });
 
@@ -80,15 +111,24 @@ describe('VoiceOverlay', () => {
     expect(screen.queryByTestId('page-terminal-voice-overlay')).toBeNull();
   });
 
-  it('按下即 pin，松开停止；结果通过 term.paste 插入且不自动回车', () => {
+  it('pointerdown 只进入待定态，静止超过判定窗后才开始录音', async () => {
     const { paste, pin, unpin } = renderOverlay();
     const button = screen.getByTestId('page-terminal-voice-button');
 
-    fireEvent.pointerDown(button, { pointerId: 1 });
+    fireEvent.pointerDown(button, { pointerId: 1, clientX: 10, clientY: 10 });
     expect(pin).toHaveBeenCalledWith('session-a');
-    expect(voiceMock.start).toHaveBeenCalledTimes(1);
+    expect(voiceMock.start).not.toHaveBeenCalled();
 
-    fireEvent.pointerUp(button, { pointerId: 1 });
+    await act(async () => {
+      vi.advanceTimersByTime(VOICE_RECORDING_DECISION_WINDOW_MS - 1);
+    });
+    expect(voiceMock.start).not.toHaveBeenCalled();
+
+    await advanceDecisionWindow();
+    expect(voiceMock.start).toHaveBeenCalledTimes(1);
+    expect(voiceMock.start).toHaveBeenCalledWith(expect.objectContaining({ startedAt: expect.any(Number) }));
+
+    fireEvent.pointerUp(button, { pointerId: 1, clientX: 10, clientY: 10 });
     expect(voiceMock.stop).toHaveBeenCalledTimes(1);
 
     voiceMock.options?.onResult?.('echo text', {
@@ -100,10 +140,29 @@ describe('VoiceOverlay', () => {
     expect(unpin).toHaveBeenCalledWith('session-a');
   });
 
+  it('按下后位移超过 8px 会丢弃采集，不停止转写', async () => {
+    const { paste, unpin } = renderOverlay();
+    const button = screen.getByTestId('page-terminal-voice-button');
+    dispatchPointer(button, 'pointerdown', { pointerId: 2, clientX: 10, clientY: 10 });
+    await advanceDecisionWindow();
+
+    dispatchPointer(button, 'pointermove', {
+      pointerId: 2,
+      clientX: 10 + VOICE_DRAG_THRESHOLD_PX + 1,
+      clientY: 10,
+    });
+    expect(voiceMock.discardRecording).toHaveBeenCalledTimes(1);
+    expect(voiceMock.stop).not.toHaveBeenCalled();
+
+    dispatchPointer(button, 'pointerup', { pointerId: 2, clientX: 20, clientY: 10 });
+    expect(paste).not.toHaveBeenCalled();
+    expect(unpin).toHaveBeenCalledWith('session-a');
+  });
+
   it('目标实例失效时静默丢弃结果但仍解除 pin', () => {
     const { paste, unpin, alive } = renderOverlay();
     const button = screen.getByTestId('page-terminal-voice-button');
-    fireEvent.pointerDown(button, { pointerId: 3 });
+    fireEvent.pointerDown(button, { pointerId: 3, clientX: 10, clientY: 10 });
     alive.value = false;
 
     voiceMock.options?.onResult?.('discarded', {
@@ -114,19 +173,28 @@ describe('VoiceOverlay', () => {
     expect(paste).not.toHaveBeenCalled();
     expect(unpin).toHaveBeenCalledWith('session-a');
   });
-  it('转写期间按钮置灰且不能重复触发', () => {
+
+  it('转写期间不触发录音，但仍可拖拽并持久化位置', () => {
     voiceMock.status = 'transcribing';
-    renderOverlay();
-    const button = screen.getByTestId('page-terminal-voice-button') as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    fireEvent.pointerDown(button, { pointerId: 1 });
+    const { onPreferencesChange } = renderOverlay();
+    const button = screen.getByTestId('page-terminal-voice-button');
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(button.hasAttribute('disabled')).toBe(false);
+
+    dispatchPointer(button, 'pointerdown', { pointerId: 4, clientX: 10, clientY: 10 });
+    dispatchPointer(button, 'pointermove', { pointerId: 4, clientX: 40, clientY: 50 });
+    dispatchPointer(button, 'pointerup', { pointerId: 4, clientX: 40, clientY: 50 });
+
     expect(voiceMock.start).not.toHaveBeenCalled();
+    expect(onPreferencesChange).toHaveBeenCalledWith({
+      overlayPosition: { x: 30, y: 40 },
+    });
   });
 
-  it('拖动把手时视口钳位并持久化位置', () => {
+  it('拖拽圆形按钮时视口钳位并持久化位置', () => {
     const { onPreferencesChange } = renderOverlay();
     const overlay = screen.getByTestId('page-terminal-voice-overlay');
-    const handle = screen.getByTestId('page-terminal-voice-handle');
+    const button = screen.getByTestId('page-terminal-voice-button');
     vi.spyOn(overlay, 'getBoundingClientRect').mockReturnValue({
       left: 0,
       top: 0,
@@ -138,34 +206,48 @@ describe('VoiceOverlay', () => {
       y: 0,
       toJSON: () => ({}),
     });
-    Object.defineProperty(screen.getByTestId('page-terminal-voice-overlay').firstElementChild, 'offsetWidth', {
-      configurable: true,
-      value: 100,
-    });
-    Object.defineProperty(screen.getByTestId('page-terminal-voice-overlay').firstElementChild, 'offsetHeight', {
-      configurable: true,
-      value: 50,
-    });
     vi.stubGlobal('innerWidth', 300);
     vi.stubGlobal('innerHeight', 200);
 
-    fireEvent.pointerDown(handle, { pointerId: 2, clientX: 10, clientY: 10 });
-    fireEvent.pointerMove(handle, { pointerId: 2, clientX: 1000, clientY: 1000 });
-    fireEvent.pointerUp(handle, { pointerId: 2, clientX: 1000, clientY: 1000 });
+    dispatchPointer(button, 'pointerdown', { pointerId: 5, clientX: 10, clientY: 10 });
+    dispatchPointer(button, 'pointermove', { pointerId: 5, clientX: 1000, clientY: 1000 });
+    dispatchPointer(button, 'pointerup', { pointerId: 5, clientX: 1000, clientY: 1000 });
 
+    expect(onPreferencesChange).toHaveBeenCalledWith({
+      overlayPosition: { x: 244, y: 144 },
+    });
     expect(
       clampVoiceOverlayPosition(
         { x: 1000, y: 1000 },
         { left: 0, top: 0, width: 300, height: 200 },
-        { offsetWidth: 100, offsetHeight: 50 },
+        { offsetWidth: 56, offsetHeight: 56 },
         { width: 300, height: 200 },
       ),
-    ).toEqual({ x: 200, y: 150 });
-    expect(onPreferencesChange).toHaveBeenCalledWith({
-      overlayPosition: expect.objectContaining({
-        x: expect.any(Number),
-        y: expect.any(Number),
-      }),
+    ).toEqual({ x: 244, y: 144 });
+  });
+
+  it('错误气泡显示固定文案并在约 5 秒后消失', async () => {
+    voiceMock.status = 'error';
+    renderOverlay();
+    act(() => {
+      voiceMock.options?.onError?.('Token 无效，请检查你的 Cloudflare 账户中的 API Token。');
     });
+    expect(screen.getByTestId('page-terminal-voice-error').textContent).toBe(
+      'Token 无效，请检查你的 Cloudflare 账户中的 API Token。',
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.queryByTestId('page-terminal-voice-error')).toBeNull();
+  });
+
+  it('容器穿透且只有圆形按钮接收指针事件', () => {
+    renderOverlay();
+    const overlay = screen.getByTestId('page-terminal-voice-overlay');
+    const button = screen.getByTestId('page-terminal-voice-button');
+    expect(overlay.className).toContain('pointer-events-none');
+    expect(button.className).toContain('pointer-events-auto');
+    expect(screen.queryByTestId('page-terminal-voice-handle')).toBeNull();
   });
 });
