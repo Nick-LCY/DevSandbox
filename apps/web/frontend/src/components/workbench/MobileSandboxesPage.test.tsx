@@ -3,21 +3,24 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { SandboxSummary } from '../../api/types';
 import * as router from '../../lib/router';
 import { MobileSandboxesPage } from './MobileSandboxesPage';
 
-const sandboxes = [
+const sandboxes: SandboxSummary[] = [
   {
     name: 'current-box',
     state: 'running',
     state_label: '运行中',
     image: 'sandbox/base:latest',
+    created_at: '2026-01-01T00:00:00Z',
   },
   {
     name: 'other-box',
     state: 'stopped',
     state_label: '已停止',
     image: 'sandbox/base:latest',
+    created_at: '2026-01-01T00:00:00Z',
   },
 ];
 
