@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { StrictMode } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -35,6 +36,7 @@ describe('useVisualViewport', () => {
   let viewport: ReturnType<typeof makeViewport>;
   let frames: FrameRequestCallback[];
   let requestFrame: ReturnType<typeof vi.fn>;
+  let cancelFrame: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -45,7 +47,8 @@ describe('useVisualViewport', () => {
       return frames.length;
     });
     vi.stubGlobal('requestAnimationFrame', requestFrame);
-    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    cancelFrame = vi.fn();
+    vi.stubGlobal('cancelAnimationFrame', cancelFrame);
     Object.defineProperty(window, 'visualViewport', {
       configurable: true,
       value: viewport,
@@ -109,6 +112,63 @@ describe('useVisualViewport', () => {
       frames.shift()?.(0);
     });
     expect(document.documentElement.style.getPropertyValue(CONSOLE_VIEWPORT_HEIGHT)).toBe('540px');
+    unmount();
+  });
+
+  it('卸载时移除变量，并取消尚未执行的 rAF', () => {
+    const { unmount } = renderHook(() => useVisualViewport());
+    act(() => {
+      frames.shift()?.(0);
+    });
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_VIEWPORT_HEIGHT)).toBe('600px');
+    unmount();
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_VIEWPORT_HEIGHT)).toBe('');
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_KEYBOARD_TOP)).toBe('');
+
+    const pending = renderHook(() => useVisualViewport());
+    pending.unmount();
+    expect(cancelFrame).toHaveBeenCalledWith(1);
+  });
+
+  it('多实例只有最后一个变量持有者卸载时才清理', () => {
+    const first = renderHook(() => useVisualViewport());
+    const second = renderHook(() => useVisualViewport());
+    act(() => {
+      frames.shift()?.(0);
+      frames.shift()?.(0);
+    });
+
+    first.unmount();
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_VIEWPORT_HEIGHT)).toBe('600px');
+    second.unmount();
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_VIEWPORT_HEIGHT)).toBe('');
+  });
+
+  it('Strict Mode 双挂载卸载后不残留变量', () => {
+    const { unmount } = renderHook(() => useVisualViewport(), {
+      wrapper: StrictMode,
+    });
+    act(() => {
+      frames.forEach((frame) => frame(0));
+      frames = [];
+    });
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_VIEWPORT_HEIGHT)).toBe('600px');
+    unmount();
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_VIEWPORT_HEIGHT)).toBe('');
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_KEYBOARD_TOP)).toBe('');
+  });
+
+  it('没有 visualViewport 时用 innerHeight 回退', () => {
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: undefined,
+    });
+    const { unmount } = renderHook(() => useVisualViewport());
+    act(() => {
+      frames.shift()?.(0);
+    });
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_VIEWPORT_HEIGHT)).toBe('800px');
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_KEYBOARD_TOP)).toBe('800px');
     unmount();
   });
 

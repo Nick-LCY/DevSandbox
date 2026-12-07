@@ -109,3 +109,10 @@ pnpm exec vitest run \
   - `keyboardOpen` 尚未作为本任务 API 暴露；后续可由任务 07 基于 `visualViewport` 尺寸 / 键盘上沿变量派生并接入语音浮层。
   - `TerminalKeyBar` 尚未实现，挂载位置与 `keyboardOpen` 联动由任务 05 / 07 接手。
   - 未执行全量单测、Playwright、真机验证与 build，符合本任务门禁；iOS Safari、剪贴板缺口按任务集约束保留。
+
+## 本轮收口修补记录
+
+- 日期：2026-12-07
+- `TerminalTabs` 恢复桌面零会话占位标签的原始视觉 class，并给手机 42px 标签容器增加 `shrink-0`。
+- `useVisualViewport` 采用模块级变量写入者计数：实例只在首次写入后登记，最后一个写入者卸载时删除两个 CSS 变量；覆盖 Strict Mode、多实例、无 `visualViewport` 回退和 rAF 清理。
+- 本轮验证：`src/hooks/useVisualViewport.test.tsx` 7 个测试、`src/lib/mobile-viewport.test.ts` 3 个测试通过；`pnpm run typecheck` 通过。

@@ -6,7 +6,7 @@
  * 刷新与直接粘贴链接都能落到同一个页面。
  */
 
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { getViewportMode } from './device-branch';
 
@@ -90,44 +90,90 @@ export function sandboxHash(name: string, sessionId?: string | null): string {
 }
 
 const FULLSCREEN_ROUTE_NAMES = new Set<ConsoleRoute['name']>(['sandboxes', 'settings']);
+const MAX_ROUTE_STACK_SIZE = 20;
+const RETURN_FALLBACK_DELAY_MS = 800;
 
 function isFullscreenRoute(route: ConsoleRoute): boolean {
   return FULLSCREEN_ROUTE_NAMES.has(route.name);
 }
 
+/**
+ * 解析后的路由才是返回链的身份。非规范百分号编码（例如 `%2fb`）仍是
+ * 合法的沙箱地址；只有确实无法识别的地址才被当作未知地址忽略。
+ */
 function isKnownRouteHash(hash: string): boolean {
   const route = parseRoute(hash);
-  return routeToHash(route) === hash;
+  if (route.name === 'workbench') {
+    return hash === WORKBENCH_HASH;
+  }
+  return routeToHash(route) !== WORKBENCH_HASH;
+}
+
+function sameRoute(left: ConsoleRoute, right: ConsoleRoute): boolean {
+  return routeToHash(left) === routeToHash(right);
 }
 
 let cachedHash: string | null = null;
 let cachedRoute: ConsoleRoute = { name: 'workbench' };
 let cachedViewportMode: ReturnType<typeof getViewportMode> | null = null;
-let recentRouteStack: string[] = [];
-let pendingNavigationHashes = new Set<string>();
-let pendingHistoryHash: string | null = null;
+let recentRouteStack: ConsoleRoute[] = [];
+let consumeNextHashAsReturn = false;
+let returnFallbackTimer: number | null = null;
 let lastObservedHash: string | null = null;
 let routeStackListenerInstalled = false;
+const routeSubscribers = new Set<() => void>();
+
+function clearReturnFallbackTimer(): void {
+  if (returnFallbackTimer !== null) {
+    window.clearTimeout(returnFallbackTimer);
+    returnFallbackTimer = null;
+  }
+}
+
+function clearRouteCache(): void {
+  cachedHash = null;
+  cachedRoute = { name: 'workbench' };
+  cachedViewportMode = null;
+}
+
+function notifyRouteSubscribers(): void {
+  for (const subscriber of routeSubscribers) {
+    subscriber();
+  }
+}
+
+function pushRoute(route: ConsoleRoute): void {
+  const top = recentRouteStack.at(-1);
+  if (top !== undefined && sameRoute(top, route)) {
+    return;
+  }
+  recentRouteStack.push(route);
+  if (recentRouteStack.length > MAX_ROUTE_STACK_SIZE) {
+    recentRouteStack.splice(0, recentRouteStack.length - MAX_ROUTE_STACK_SIZE);
+  }
+}
+
+function currentHashFromEvent(event?: HashChangeEvent): string {
+  return event?.newURL !== undefined && event.newURL.length > 0
+    ? new URL(event.newURL, window.location.href).hash
+    : window.location.hash;
+}
 
 function reconcileRouteStack(event?: HashChangeEvent): void {
-  const hash =
-    event?.newURL !== undefined && event.newURL.length > 0
-      ? new URL(event.newURL, window.location.href).hash
-      : window.location.hash;
-  if (pendingNavigationHashes.delete(hash)) {
+  const hash = currentHashFromEvent(event);
+  // jsdom / browsers may deliver an already queued event after reset or after a
+  // manual test event. It describes no new route and must not consume a return.
+  if (hash === lastObservedHash) {
+    return;
+  }
+  clearReturnFallbackTimer();
+  if (consumeNextHashAsReturn) {
+    consumeNextHashAsReturn = false;
     lastObservedHash = hash;
     return;
   }
-  if (pendingHistoryHash === hash) {
-    pendingHistoryHash = null;
-    lastObservedHash = hash;
-    return;
-  }
-  if (recentRouteStack.at(-1) === hash) {
-    recentRouteStack.pop();
-  } else {
-    // 用户从地址栏或浏览器历史跳到了应用未记录的地址，旧的应用内栈不再可信。
-    recentRouteStack = [];
+  if (isKnownRouteHash(hash)) {
+    pushRoute(parseRoute(hash));
   }
   lastObservedHash = hash;
 }
@@ -140,23 +186,16 @@ function ensureRouteStackListener(): void {
   routeStackListenerInstalled = true;
 }
 
-function observeCurrentHash(): void {
-  const hash = window.location.hash;
-  if (lastObservedHash !== null && lastObservedHash !== hash) {
-    reconcileRouteStack();
-  }
-  lastObservedHash = hash;
-}
-
 function normalizeDesktopFullscreenRoute(route: ConsoleRoute): ConsoleRoute {
   if (!isFullscreenRoute(route) || getViewportMode() !== 'desktop') {
     return route;
   }
   window.history.replaceState(window.history.state, '', WORKBENCH_HASH);
   recentRouteStack = [];
-  pendingNavigationHashes.clear();
-  pendingHistoryHash = null;
+  consumeNextHashAsReturn = false;
+  clearReturnFallbackTimer();
   lastObservedHash = WORKBENCH_HASH;
+  clearRouteCache();
   return { name: 'workbench' };
 }
 
@@ -166,19 +205,25 @@ function getSnapshot(): ConsoleRoute {
   if (hash !== cachedHash || viewportMode !== cachedViewportMode) {
     cachedHash = hash;
     cachedViewportMode = viewportMode;
-    cachedRoute = normalizeDesktopFullscreenRoute(parseRoute(hash));
-    if (cachedRoute.name === 'workbench' && window.location.hash !== cachedHash) {
-      cachedHash = window.location.hash;
-    }
+    const parsedRoute = parseRoute(hash);
+    // Snapshot 只读 URL；桌面归一化由 useRoute 的 effect 完成，手机必须保留
+    // 两条全屏路由，不能在这里吞掉它们。
+    cachedRoute =
+      viewportMode === 'desktop' && isFullscreenRoute(parsedRoute)
+        ? { name: 'workbench' }
+        : parsedRoute;
   }
-  lastObservedHash = window.location.hash;
   return cachedRoute;
 }
 
 function subscribe(onChange: () => void): () => void {
   ensureRouteStackListener();
+  routeSubscribers.add(onChange);
   window.addEventListener('hashchange', onChange);
-  return () => window.removeEventListener('hashchange', onChange);
+  return () => {
+    routeSubscribers.delete(onChange);
+    window.removeEventListener('hashchange', onChange);
+  };
 }
 
 /**
@@ -196,10 +241,30 @@ export function normalizeDesktopRoute(hash: string = window.location.hash): Cons
   return { name: 'workbench' };
 }
 
+function armReturnFallback(): void {
+  clearReturnFallbackTimer();
+  returnFallbackTimer = window.setTimeout(() => {
+    returnFallbackTimer = null;
+    if (!consumeNextHashAsReturn) {
+      return;
+    }
+    const route = parseRoute(window.location.hash);
+    consumeNextHashAsReturn = false;
+    if (isFullscreenRoute(route)) {
+      recentRouteStack = [];
+      window.history.replaceState(window.history.state, '', WORKBENCH_HASH);
+      lastObservedHash = WORKBENCH_HASH;
+      clearRouteCache();
+      notifyRouteSubscribers();
+    }
+  }, RETURN_FALLBACK_DELAY_MS);
+}
+
 export function resetRouteHistory(): void {
   recentRouteStack = [];
-  pendingNavigationHashes.clear();
-  pendingHistoryHash = null;
+  consumeNextHashAsReturn = false;
+  clearReturnFallbackTimer();
+  clearRouteCache();
   lastObservedHash = typeof window === 'undefined' ? null : window.location.hash;
 }
 
@@ -209,30 +274,40 @@ export function canGoBackFromMobileFullscreen(): boolean {
 }
 
 /**
- * 关闭手机全屏页：优先沿应用写入的哈希历史返回，没有可退项才替换到首页。
- * `location.hash` 仍负责产生历史项，浏览器返回也继续由 `hashchange` 驱动。
+ * 关闭手机全屏页：栈顶是当前应用内路由，弹出后消费下一次 history.back 的
+ * hashchange。没有栈时用 replaceState 回首页，避免直达全屏页再回到站外页面。
  */
 export function closeMobileFullscreenRoute(): void {
   ensureRouteStackListener();
-  observeCurrentHash();
   if (recentRouteStack.length > 0) {
-    const previousHash = recentRouteStack.pop();
-    pendingHistoryHash = previousHash ?? null;
+    recentRouteStack.pop();
+    consumeNextHashAsReturn = true;
+    armReturnFallback();
     window.history.back();
     return;
   }
   recentRouteStack = [];
-  pendingNavigationHashes.clear();
-  pendingHistoryHash = null;
+  consumeNextHashAsReturn = false;
+  clearReturnFallbackTimer();
   window.history.replaceState(window.history.state, '', WORKBENCH_HASH);
-  cachedHash = null;
-  cachedViewportMode = null;
   lastObservedHash = WORKBENCH_HASH;
+  clearRouteCache();
+  notifyRouteSubscribers();
 }
 
 /** 当前路由。哈希变化时组件重渲染。 */
 export function useRoute(): ConsoleRoute {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const route = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  useEffect(() => {
+    // getSnapshot 保持纯读；真正的桌面 URL 归一化发生在订阅后的 effect 中。
+    const normalize = (): void => {
+      normalizeDesktopRoute();
+    };
+    normalize();
+    window.addEventListener('hashchange', normalize);
+    return () => window.removeEventListener('hashchange', normalize);
+  }, [route]);
+  return route;
 }
 
 /**
@@ -244,16 +319,14 @@ export function useRoute(): ConsoleRoute {
 export function useNavigate(): (route: ConsoleRoute) => void {
   return useCallback((route: ConsoleRoute) => {
     ensureRouteStackListener();
-    observeCurrentHash();
     const next = routeToHash(route);
     if (window.location.hash === next) {
       return;
     }
-    if (isKnownRouteHash(window.location.hash)) {
-      recentRouteStack.push(window.location.hash);
+    const currentHash = window.location.hash;
+    if (isKnownRouteHash(currentHash)) {
+      pushRoute(parseRoute(currentHash));
     }
-    pendingNavigationHashes.add(next);
-    lastObservedHash = next;
     window.location.hash = next;
   }, []);
 }

@@ -83,6 +83,7 @@ export function TerminalTabs({
     <div
       className={cn(
         'flex h-[42px] items-center justify-between gap-4 border-b border-border bg-card px-6',
+        mobile && 'shrink-0',
         mobile && 'max-desktop:gap-2 max-desktop:px-2',
       )}
     >
@@ -133,7 +134,9 @@ export function TerminalTabs({
           <span
             className={cn(
               'group inline-flex shrink-0 items-center gap-1.5 rounded-t-lg px-2.5 text-[13px]',
-              mobile ? 'max-desktop:h-9' : 'h-8',
+              mobile
+                ? 'max-desktop:h-9'
+                : 'h-8 border-b-2 border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
             )}
           >
             暂无终端会话

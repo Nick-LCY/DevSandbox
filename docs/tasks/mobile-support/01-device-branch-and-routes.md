@@ -71,3 +71,10 @@ pnpm exec vitest run src/lib/router.test.ts src/lib/device-branch.test.ts src/ho
 - 哈希写入与最近路由栈的同步时序可能造成返回链误判；需要覆盖首次直达、列表进入、设置进入和连续关闭场景。
 - `matchMedia` 在 jsdom 中的 mock 若不完整，可能掩盖真实浏览器的 `change` 订阅问题。
 - 桌面归一化若在错误层级执行，可能改变既有 `useRoute()` 初始化时序；必须保持桌面组件状态控制不入路由。
+
+## 完成记录
+
+- 日期：2026-12-07
+- 本轮收口修补：返回链改为最多 20 项的解析路由栈；导航前记录当前路由，返回消费一次 `hashchange`，无事件时 800ms 兜底归一化到 `#/`；桌面全屏地址改由 `useRoute()` effect 归一化，`getSnapshot()` 保持纯读。
+- 测试补齐：覆盖直达关闭、沙箱 → 列表 → 设置链式返回、连续关闭、非规范 `%2f` 编码、桌面后续导航、返回兜底及 reset 隔离。
+- 本轮验证：`src/lib/router.test.ts` 27 个测试通过；`pnpm run typecheck` 通过。

@@ -14,12 +14,37 @@ import {
   useRoute,
 } from './router';
 
+function mobileViewport(): void {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }) as MediaQueryList);
+}
+
+function desktopViewport(): void {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }) as MediaQueryList);
+}
+
+function dispatchHashChange(oldHash: string, newHash = window.location.hash): void {
+  window.dispatchEvent(
+    new HashChangeEvent('hashchange', {
+      oldURL: `https://example.test/${oldHash}`,
+      newURL: `https://example.test/${newHash}`,
+    }),
+  );
+}
+
+async function settleHistory(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 10));
+  });
+}
+
 beforeEach(() => {
+  vi.useRealTimers();
   window.history.replaceState({}, '', '#/');
   resetRouteHistory();
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -208,32 +233,149 @@ describe('desktop normalization and mobile fullscreen close', () => {
     expect(window.location.hash).toBe('#/');
   });
 
-  it('手机应用导航保留前驱，关闭时优先 history.back', () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true }) as MediaQueryList);
-    window.history.replaceState({}, '', '#/sandboxes/demo-01/sess-1');
+  it('桌面后续导航到全屏地址也会归一化，不吞掉正常导航', async () => {
+    desktopViewport();
+    window.history.replaceState({}, '', '#/');
+    resetRouteHistory();
+    renderHook(() => useRoute());
     const { result } = renderHook(() => useNavigate());
+
     act(() => {
-      result.current({ name: 'sandboxes' });
       result.current({ name: 'settings' });
     });
+    await settleHistory();
+
+    expect(window.location.hash).toBe('#/');
+  });
+
+  it('手机应用导航保留前驱，关闭后真实回到列表', async () => {
+    mobileViewport();
+    window.history.replaceState({}, '', '#/sandboxes/demo-01/sess-1');
+    resetRouteHistory();
+    const { result } = renderHook(() => useNavigate());
+
+    act(() => {
+      result.current({ name: 'sandboxes' });
+    });
+    await settleHistory();
+    act(() => {
+      result.current({ name: 'settings' });
+    });
+    await settleHistory();
 
     expect(canGoBackFromMobileFullscreen()).toBe(true);
-    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
     closeMobileFullscreenRoute();
-    expect(back).toHaveBeenCalledTimes(1);
-    expect(window.location.hash).toBe('#/settings');
-    back.mockRestore();
+    await settleHistory();
+    expect(window.location.hash).toBe('#/sandboxes');
+  });
+
+  it('链式返回：设置回列表，列表回原沙箱', async () => {
+    mobileViewport();
+    window.history.replaceState({}, '', '#/sandboxes/demo-01');
+    resetRouteHistory();
+    const { result } = renderHook(() => useNavigate());
+
+    act(() => {
+      result.current({ name: 'sandboxes' });
+    });
+    await settleHistory();
+    act(() => {
+      result.current({ name: 'settings' });
+    });
+    await settleHistory();
+
+    closeMobileFullscreenRoute();
+    await settleHistory();
+    expect(window.location.hash).toBe('#/sandboxes');
+    closeMobileFullscreenRoute();
+    await settleHistory();
+    expect(window.location.hash).toBe('#/sandboxes/demo-01');
+  });
+
+  it('非规范百分号编码的沙箱地址仍能沿返回链恢复', async () => {
+    mobileViewport();
+    window.history.replaceState({}, '', '#/sandboxes/a%2fb');
+    resetRouteHistory();
+    const { result } = renderHook(() => useNavigate());
+
+    act(() => {
+      result.current({ name: 'sandboxes' });
+    });
+    await settleHistory();
+    closeMobileFullscreenRoute();
+    await settleHistory();
+
+    expect(parseRoute(window.location.hash)).toEqual({
+      name: 'workbench-sandbox',
+      sandboxName: 'a/b',
+      sessionId: null,
+    });
   });
 
   it('手机全屏直达且没有应用前驱时 replaceState 到首页', () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true }) as MediaQueryList);
+    mobileViewport();
     window.history.replaceState({}, '', '#/settings');
+    resetRouteHistory();
     const replaceState = vi.spyOn(window.history, 'replaceState');
 
     closeMobileFullscreenRoute();
+    closeMobileFullscreenRoute();
 
-    expect(replaceState).toHaveBeenCalledWith(expect.anything(), '', '#/');
+    expect(replaceState).toHaveBeenCalledTimes(2);
     expect(window.location.hash).toBe('#/');
-    replaceState.mockRestore();
+  });
+
+  it('连续两个测试式 reset 不会继承返回栈或兜底标记', async () => {
+    mobileViewport();
+    window.history.replaceState({}, '', '#/sandboxes/original');
+    resetRouteHistory();
+    const { result } = renderHook(() => useNavigate());
+    act(() => {
+      result.current({ name: 'settings' });
+    });
+    dispatchHashChange('#/sandboxes/original');
+    expect(canGoBackFromMobileFullscreen()).toBe(true);
+
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    closeMobileFullscreenRoute();
+    resetRouteHistory();
+    vi.useFakeTimers();
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+    });
+    expect(window.location.hash).toBe('#/settings');
+    expect(canGoBackFromMobileFullscreen()).toBe(false);
+    back.mockRestore();
+  });
+
+  it('history.back 没有 hashchange 时，800ms 后回到首页', () => {
+    vi.useFakeTimers();
+    mobileViewport();
+    window.history.replaceState({}, '', '#/sandboxes/original');
+    resetRouteHistory();
+    const { result } = renderHook(() => useNavigate());
+    act(() => {
+      result.current({ name: 'settings' });
+    });
+    dispatchHashChange('#/sandboxes/original');
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+
+    closeMobileFullscreenRoute();
+    expect(window.location.hash).toBe('#/settings');
+    vi.advanceTimersByTime(799);
+    expect(window.location.hash).toBe('#/settings');
+    vi.advanceTimersByTime(1);
+    expect(window.location.hash).toBe('#/');
+    back.mockRestore();
+  });
+
+  it('手机端 getSnapshot 保留 sandboxes / settings，不做桌面归一化', () => {
+    mobileViewport();
+    window.history.replaceState({}, '', '#/settings');
+    resetRouteHistory();
+    const { result } = renderHook(() => useRoute());
+
+    expect(result.current).toEqual({ name: 'settings' });
+    expect(window.location.hash).toBe('#/settings');
   });
 });

@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 
 import {
+  CONSOLE_KEYBOARD_TOP,
+  CONSOLE_VIEWPORT_HEIGHT,
   hasMeaningfulViewportChange,
   measureConsoleViewport,
   writeConsoleViewportValues,
@@ -8,6 +10,8 @@ import {
 } from '../lib/mobile-viewport';
 
 const SETTLE_DELAY_MS = 120;
+
+let viewportVariableOwnerCount = 0;
 
 type ViewportEventTarget = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>;
 
@@ -41,6 +45,7 @@ export function useVisualViewport(): void {
     let settleTimer: number | null = null;
     let previousMetrics: VisualViewportMetrics | null = null;
     let disposed = false;
+    let didWriteVariables = false;
 
     const commit = (): void => {
       frame = null;
@@ -53,6 +58,10 @@ export function useVisualViewport(): void {
       }
       previousMetrics = metrics;
       writeConsoleViewportValues(rootStyle, measureConsoleViewport(metrics));
+      if (!didWriteVariables) {
+        didWriteVariables = true;
+        viewportVariableOwnerCount += 1;
+      }
     };
 
     const scheduleFrame = (): void => {
@@ -109,6 +118,14 @@ export function useVisualViewport(): void {
       }
       if (settleTimer !== null) {
         window.clearTimeout(settleTimer);
+      }
+      if (didWriteVariables) {
+        viewportVariableOwnerCount -= 1;
+        didWriteVariables = false;
+        if (viewportVariableOwnerCount === 0) {
+          rootStyle.removeProperty(CONSOLE_VIEWPORT_HEIGHT);
+          rootStyle.removeProperty(CONSOLE_KEYBOARD_TOP);
+        }
       }
     };
   }, []);
