@@ -80,6 +80,7 @@ pnpm exec vitest run \
 
 - 日期：2026-12-07（提交前已用 `date` 核对）。
 - 实现提交：`c72ce80`（`feat(web): 手机终端功能键条与统一按键编码`）。
+- 后续修复提交：`34ac3b4`（`fix(web): 收紧手机终端按键与快捷键路径`，修正 pointerdown/click 按键级去重并避免粘滞键误触发浏览器保留快捷键）。
 - 改动文件：
   - `apps/web/frontend/src/components/TerminalView.tsx`
   - `apps/web/frontend/src/components/TerminalPanel.tsx`
