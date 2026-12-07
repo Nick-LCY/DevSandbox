@@ -1,0 +1,87 @@
+# 手机端支持任务集
+
+本轮为控制台补齐网页浏览器手机布局、连接配置、终端触控操作、沙箱列表与设置全屏路由，目标是让 Android Chrome 上的手机用户完成连接、切换沙箱、切换会话、常见终端按键和纵向滚动，同时保持桌面布局零变化。
+
+需求来源：[[prds/mobile-support.md|手机端支持 PRD]]。
+
+## 任务清单
+
+| 编号 | 标题 | 状态 | 依赖 | 复杂度 |
+|---|---|---|---|---|
+| [[tasks/mobile-support/01-device-branch-and-routes.md\|01]] | 设备分叉与路由地基 | todo | 无 | M |
+| [[tasks/mobile-support/02-mobile-shell-and-viewport.md\|02]] | 手机工作台骨架与视口 | todo | 01 | L |
+| [[tasks/mobile-support/03-mobile-fullscreen-pages.md\|03]] | 两个手机全屏页与设置内容抽取 | todo | 01、02 | L |
+| [[tasks/mobile-support/04-mobile-input-and-touch-targets.md\|04]] | 手机输入属性与触控目标 | todo | 02、03 | M |
+| [[tasks/mobile-support/05-virtual-terminal-keys.md\|05]] | 终端功能键条与统一按键编码 | todo | 02、04 | L |
+| [[tasks/mobile-support/06-touch-terminal-scroll.md\|06]] | 触摸终端滚动 | todo | 02、05 | L |
+| [[tasks/mobile-support/07-viewport-voice-and-android-closeout.md\|07]] | 视口、语音与 Android 收口 | todo | 02、05、06 | M |
+| [[tasks/mobile-support/08-mobile-acceptance-and-docs.md\|08]] | 移动 e2e、最终回归与文档收口 | todo | 01～07 | L |
+
+## 依赖顺序
+
+```text
+01 设备分叉与路由地基
+  ↓
+02 手机工作台骨架与视口
+  ↓
+03 两个手机全屏页与设置内容抽取
+  ↓
+04 手机输入属性与触控目标
+  ↓
+05 终端功能键条与统一按键编码
+  ↓
+06 触摸终端滚动
+  ↓
+07 视口、语音与 Android 收口
+  ↓
+08 移动 e2e、最终回归与文档收口
+```
+
+01 是所有手机渲染的路由 / 设备前置；02 提供手机容器与可视视口；03 提供两条全屏页和设置内容抽取；04 先收口输入属性与触控尺寸；05、06 依次接入终端按键和触摸滚动；07 完成视口、语音与 Android Chrome 真机收口；08 最后执行移动 e2e、一次性全量门禁和文档核销。
+
+## 范围与约束
+
+### 代码范围
+
+- 产品代码只改 `apps/web/frontend/`；`apps/web/backend/` 与 `apps/core/` 不改。
+- 不改后端 API，不改终端协议，不引入路由库、原生 App 或 PWA。
+- 桌面视口 `≥1024px` 行为保持零变化；手机视口 `<1024px` 进入手机布局，设备分叉不按 UA、机型或操作系统判断。
+
+### 真机与遗留
+
+- 真机只做 **Android Chrome**。
+- iOS Safari 的合成滚轮、中文输入法组合态、Safari 工具栏抖动三项写为「本轮不做，登记为遗留」；不能用 Android 结果替代这三项证据。
+- Playwright 可模拟移动视口和触摸手势，但不把模拟软键盘当作真实软键盘证据；软键盘相关阻塞项由 Android Chrome 真机核验。
+
+### 交互边界
+
+- 剪贴板保持已知缺口：不实现、不加长按菜单或补偿按钮。
+- 功能键条固定八键 `Esc` `Ctrl` `Shift` `Tab` `↑` `↓` `←` `→`，不得增加 `Ctrl+C` 等直键。
+- 手机关键触控目标至少 32px；终端标签高 36px；关键路径不依赖 hover。
+- 手机设置页「原样放入」口径已确认：功能保留，宽表格横向滚动，不为手机另造控件。
+- 设置抽屉当前实际有四个 tab：`general` / `proxy` / `templates` / **`voice`**。PRD 清单只列前三个，但手机设置页必须堆叠「通用 → 代理 → 启动模板 → 语音」四个区块，语音区不得缺失。
+- 手机点击沙箱项直接激活并切换到该沙箱终端，不打开详情抽屉；剪贴板、文件窗格、Obsidian、端口转发、原生 App、PWA 等非目标不借手机任务扩展范围。
+
+### 测试门禁
+
+- 禁止中间任务跑全量回归；01～07 只跑本任务相关单测 / 定向 e2e，且按各任务文件的命令执行。
+- 全量单测、`typecheck`、`typecheck:tests`、`build`、新增移动 spec 与桌面 e2e 全量只在 08 跑一次。
+- 移动 spec 新建于 `apps/web/frontend/tests/specs/22-mobile-support.spec.ts`，使用局部 `test.use({ ...devices['Pixel 7'], hasTouch: true })`；不新增全局 Playwright project，避免现有 21 个 spec 整体重跑。
+- 08 的最终结果须记录命令、耗时、通过数和已知环境问题，并逐条核销 PRD 验收标准。
+
+## 验收口径
+
+验收证据分四档，不能互相冒充：
+
+1. **单测**：路由与桌面归一化、视口事件合并、设置内容抽取、输入属性、统一按键编码、粘滞状态机、长按清理、触摸阈值 / 小数余量 / 浮层排除 / `WheelEvent` 字段等纯逻辑和组件边界。
+2. **移动 e2e**：使用局部 Pixel 7 + touch 覆盖手机工作台、沙箱列表、返回链、设置四区块、375px 功能键条静态布局和纵向 / 横向触摸手势；复用同一个真实沙箱，控制在 4～6 条用例。
+3. **Android 真机**：八键点击不收软键盘、Ctrl / Shift 粘滞与组合、Tab / Esc / 方向键、长按、普通 / 应用光标键模式、滚动、终端底部、顶栏 / 标签栏、语音浮层隐藏恢复和浏览器工具栏变化。
+4. **遗留**：iOS Safari 合成滚轮、中文输入法组合态、Safari 工具栏抖动，以及 PRD 明确的剪贴板缺口；这些只能登记为本轮不做 / 已知缺口，不写成通过。
+
+最终通过条件是：01～07 的定向实现与测试完成，08 的移动 e2e 与一次性全量门禁有可复核记录，Android Chrome 阻塞级验收项通过，桌面基线未回归，PRD 每条验收标准均挂到上述四档之一。
+
+## 相关文档
+
+- [[prds/mobile-support.md|手机端支持 PRD]]
+- [[tasks/README.md|任务清单]]
+- [[current-state.md|当前状态]]

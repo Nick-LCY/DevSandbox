@@ -128,6 +128,7 @@ status: todo        # todo | doing | done | blocked
 - [[tasks/syntax-highlight/02-file-pane-preview.md]] — 文件窗格预览高亮：`FileBrowserPanel` + `SyntaxHighlightedLines`、`.md` Markdown grammar 但不渲染 Markdown DOM、统一 `preview-lines.ts` 行语义与主题回归（**done**）
 - [[tasks/syntax-highlight/03-obsidian-fenced-preview.md]] — Obsidian fenced 代码高亮：共享 `SyntaxHighlightedCodeBlock`、无语言 fenced 的 `language-text` remark 标记、渲染 / 源码 / inline code 语义（**done**）
 - [[tasks/syntax-highlight/04-browser-build-acceptance.md]] — 真浏览器与构建验收：14/15 定向 e2e **16 / 16**、typecheck / 单测 / build / 最终全量 e2e **90 / 90**、主 chunk 与 grammar 分包核查（**done**）
+- [[tasks/mobile-support/README.md|手机端支持任务集]] — 8 个任务均为 **todo**；状态概览 `01 todo → 02 todo → 03 todo → 04 todo → 05 todo → 06 todo → 07 todo → 08 todo`，依赖顺序为 `01 → 02 → 03 → 04 → 05 → 06 → 07 → 08`；范围含手机设备分叉、工作台视口、两个全屏页、输入与触控目标、八键功能键条、触摸滚动、Android Chrome 收口及最终移动 e2e / 全量回归。
 
 ## 看板
 任务状态汇总见 [[current-state.md]]，由人维护。

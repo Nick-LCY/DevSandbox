@@ -8,7 +8,7 @@
 
 - **控制台首屏加载与连接页打磨（console-polish）**：代码已合入 `origin/main`，用户手工验收已于 2026-12-06 通过；剩余事项仅为打 tag 与发布（远端最新 tag 仍为 `v0.3.0`）。详见 [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]]。
 - **控制台终端语音输入（voice-input）**：已收尾（代码已在 `origin/main`，未打 tag、未部署；06 的 Windows 打包验证未闭合）。01~05 已完成，06 保持 todo；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
-- **手机端支持（mobile-support）**：已立项，待拆任务。详见 [[prds/mobile-support.md|手机端支持 PRD]]。
+- **手机端支持（mobile-support）**：已拆任务，待执行。任务集见 [[tasks/mobile-support/README.md|手机端支持任务集]]；需求全文见 [[prds/mobile-support.md|手机端支持 PRD]]。
 
 ## 规划
 
@@ -16,6 +16,10 @@
 - **沙箱详情与转发记录接口合并**：未立项；后续需处理已发布 REST 契约的保留 / 废弃以及部分失败语义。
 
 ## 任务看板
+
+**在途**
+
+- [[tasks/mobile-support/README.md|手机端支持任务集]] — 01～08 全部为 `todo`，依赖顺序 `01 → 02 → 03 → 04 → 05 → 06 → 07 → 08`，待执行。
 
 **待发布**
 

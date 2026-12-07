@@ -1,8 +1,27 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { parseRoute, routeToHash, sandboxHash, useNavigate } from './router';
+import {
+  canGoBackFromMobileFullscreen,
+  closeMobileFullscreenRoute,
+  normalizeDesktopRoute,
+  parseRoute,
+  resetRouteHistory,
+  routeToHash,
+  sandboxHash,
+  useNavigate,
+  useRoute,
+} from './router';
+
+beforeEach(() => {
+  window.history.replaceState({}, '', '#/');
+  resetRouteHistory();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('parseRoute', () => {
   it('空地址落到工作台', () => {
@@ -10,12 +29,15 @@ describe('parseRoute', () => {
     expect(parseRoute('#/')).toEqual({ name: 'workbench' });
   });
 
-  it('旧四页地址与未知地址都落到工作台', () => {
-    expect(parseRoute('#/new')).toEqual({ name: 'workbench' });
-    expect(parseRoute('#/settings')).toEqual({ name: 'workbench' });
-    expect(parseRoute('#/unknown/path')).toEqual({ name: 'workbench' });
-    expect(parseRoute('#/sandboxes')).toEqual({ name: 'workbench' });
+  it('两条手机全屏地址是单段路由，沙箱子级仍继续解析', () => {
+    expect(parseRoute('#/sandboxes')).toEqual({ name: 'sandboxes' });
+    expect(parseRoute('#/settings')).toEqual({ name: 'settings' });
     expect(parseRoute('#/sandboxes/demo-01/extra/parts')).toEqual({ name: 'workbench' });
+  });
+
+  it('未知地址与旧地址仍落到工作台', () => {
+    expect(parseRoute('#/new')).toEqual({ name: 'workbench' });
+    expect(parseRoute('#/unknown/path')).toEqual({ name: 'workbench' });
   });
 
   it('带沙箱名：没有终端标签', () => {
@@ -62,6 +84,8 @@ describe('parseRoute', () => {
 describe('routeToHash', () => {
   it('路由与哈希一一对应', () => {
     expect(routeToHash({ name: 'workbench' })).toBe('#/');
+    expect(routeToHash({ name: 'sandboxes' })).toBe('#/sandboxes');
+    expect(routeToHash({ name: 'settings' })).toBe('#/settings');
     expect(
       routeToHash({ name: 'workbench-sandbox', sandboxName: 'demo-01', sessionId: null }),
     ).toBe('#/sandboxes/demo-01');
@@ -158,5 +182,58 @@ describe('useNavigate', () => {
     });
 
     expect(window.location.hash).toBe('#/');
+  });
+});
+
+describe('desktop normalization and mobile fullscreen close', () => {
+  it('桌面解析新增全屏地址时 replaceState 回到工作台', () => {
+    vi.stubGlobal('matchMedia', (query: string) =>
+      ({ matches: query === '(width < 1024px)' ? false : false }) as MediaQueryList,
+    );
+    window.history.replaceState({}, '', '#/settings');
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+
+    expect(normalizeDesktopRoute()).toEqual({ name: 'workbench' });
+    expect(window.location.hash).toBe('#/');
+    expect(replaceState).toHaveBeenCalledWith(expect.anything(), '', '#/');
+    replaceState.mockRestore();
+  });
+
+  it('useRoute 在桌面读取全屏地址时也只返回工作台', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }) as MediaQueryList);
+    window.history.replaceState({}, '', '#/sandboxes');
+    const { result } = renderHook(() => useRoute());
+
+    expect(result.current).toEqual({ name: 'workbench' });
+    expect(window.location.hash).toBe('#/');
+  });
+
+  it('手机应用导航保留前驱，关闭时优先 history.back', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }) as MediaQueryList);
+    window.history.replaceState({}, '', '#/sandboxes/demo-01/sess-1');
+    const { result } = renderHook(() => useNavigate());
+    act(() => {
+      result.current({ name: 'sandboxes' });
+      result.current({ name: 'settings' });
+    });
+
+    expect(canGoBackFromMobileFullscreen()).toBe(true);
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    closeMobileFullscreenRoute();
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(window.location.hash).toBe('#/settings');
+    back.mockRestore();
+  });
+
+  it('手机全屏直达且没有应用前驱时 replaceState 到首页', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }) as MediaQueryList);
+    window.history.replaceState({}, '', '#/settings');
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+
+    closeMobileFullscreenRoute();
+
+    expect(replaceState).toHaveBeenCalledWith(expect.anything(), '', '#/');
+    expect(window.location.hash).toBe('#/');
+    replaceState.mockRestore();
   });
 });
