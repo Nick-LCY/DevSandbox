@@ -984,6 +984,7 @@ export function TerminalPanel({
           preferences={voicePreferences}
           sessionId={activeId}
           sandboxName={sandboxName}
+          mobile={mobile}
           terminalStackRef={terminalStackRef}
           onPreferencesChange={onVoicePreferencesChange}
         />

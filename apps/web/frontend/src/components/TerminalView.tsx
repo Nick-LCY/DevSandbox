@@ -1076,6 +1076,59 @@ export function TerminalView({
   }, [sessionId, retryToken]);
 
   /**
+   * CSS 变量变化通常会触发终端挂载盒的 ResizeObserver；这里再直接订阅
+   * visualViewport，覆盖浏览器未派发 ResizeObserver 的键盘动画路径。
+   * 只在手机实例启用，桌面 fit / resize 行为不变。
+   */
+  useEffect(() => {
+    if (!mobile) {
+      return undefined;
+    }
+    const viewport = window.visualViewport;
+    let frame: number | null = null;
+    let frameUsesTimeout = false;
+    let disposed = false;
+    const refit = (): void => {
+      frame = null;
+      if (!disposed) {
+        refitRef.current?.();
+      }
+    };
+    const schedule = (): void => {
+      if (frame !== null || disposed) {
+        return;
+      }
+      if (typeof window.requestAnimationFrame === 'function') {
+        frameUsesTimeout = false;
+        frame = window.requestAnimationFrame(refit);
+      } else {
+        frameUsesTimeout = true;
+        frame = window.setTimeout(refit, 0);
+      }
+    };
+    const onViewportChange = (): void => {
+      schedule();
+    };
+    window.addEventListener('resize', onViewportChange);
+    viewport?.addEventListener('resize', onViewportChange);
+    viewport?.addEventListener('scroll', onViewportChange);
+    schedule();
+    return () => {
+      disposed = true;
+      window.removeEventListener('resize', onViewportChange);
+      viewport?.removeEventListener('resize', onViewportChange);
+      viewport?.removeEventListener('scroll', onViewportChange);
+      if (frame !== null) {
+        if (frameUsesTimeout) {
+          window.clearTimeout(frame);
+        } else {
+          window.cancelAnimationFrame(frame);
+        }
+      }
+    };
+  }, [mobile]);
+
+  /**
    * Mobile touch scrolling deliberately lives on the visual surface, outside
    * xterm's `.xterm` element. Capturing there lets short and horizontal
    * gestures continue through xterm while stopping its native touch path only

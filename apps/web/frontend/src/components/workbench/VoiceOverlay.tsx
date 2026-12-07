@@ -2,6 +2,7 @@ import { Loader2, Mic } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 
 import { useVoiceInput, type VoiceInputStatus, type VoiceResultMeta } from '../../hooks/useVoiceInput';
+import { useKeyboardOpen } from '../../lib/mobile-keyboard';
 import type { VoiceOverlayPosition, VoicePreferences } from '../../lib/voice-preferences';
 import type { TerminalStackHandle } from '../TerminalStack';
 import { TERMINAL_VOICE_OVERLAY_TEST_ID } from '../../lib/terminal-touch-scroll';
@@ -19,6 +20,8 @@ interface VoiceOverlayProps {
   preferences: VoicePreferences;
   sessionId: string | null;
   sandboxName: string | null;
+  /** 手机工作台：软键盘弹起时隐藏浮层，但不卸载语音会话。 */
+  mobile?: boolean;
   terminalStackRef: RefObject<TerminalStackHandle | null>;
   onPreferencesChange: (patch: Partial<VoicePreferences>) => void;
 }
@@ -102,10 +105,13 @@ export function VoiceOverlay({
   preferences,
   sessionId,
   sandboxName,
+  mobile = false,
   terminalStackRef,
   onPreferencesChange,
 }: VoiceOverlayProps) {
   const enabled = preferences.enabled && preferences.lastTestPassed;
+  const keyboardOpen = useKeyboardOpen();
+  const hiddenByKeyboard = mobile && keyboardOpen;
   const [position, setPosition] = useState<VoiceOverlayPosition>(
     () => preferences.overlayPosition ?? DEFAULT_VOICE_OVERLAY_POSITION,
   );
@@ -464,7 +470,7 @@ export function VoiceOverlay({
     releaseCapture();
   }, [clearGestureTimer, releaseCapture]);
 
-  if (!enabled) {
+  if (!enabled || hiddenByKeyboard) {
     return null;
   }
 

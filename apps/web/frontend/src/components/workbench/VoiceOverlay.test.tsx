@@ -41,7 +41,7 @@ const preferences = {
   lastTestPassed: true,
 };
 
-function renderOverlay(overrides: Partial<typeof preferences> = {}) {
+function renderOverlay(overrides: Partial<typeof preferences> = {}, mobile = false) {
   const paste = vi.fn();
   const pin = vi.fn();
   const unpin = vi.fn();
@@ -57,6 +57,7 @@ function renderOverlay(overrides: Partial<typeof preferences> = {}) {
   const view = render(
     <VoiceOverlay
       preferences={{ ...preferences, ...overrides }}
+      mobile={mobile}
       sessionId="session-a"
       sandboxName="sandbox-a"
       terminalStackRef={stackRef}
@@ -64,6 +65,38 @@ function renderOverlay(overrides: Partial<typeof preferences> = {}) {
     />,
   );
   return { ...view, paste, pin, unpin, stackRef, alive, onPreferencesChange };
+}
+
+function installKeyboardViewport(height = 480) {
+  const listeners = new Map<string, Set<() => void>>();
+  const viewport = {
+    height,
+    offsetTop: 0,
+    addEventListener(type: string, listener: () => void) {
+      const current = listeners.get(type) ?? new Set<() => void>();
+      current.add(listener);
+      listeners.set(type, current);
+    },
+    removeEventListener(type: string, listener: () => void) {
+      listeners.get(type)?.delete(listener);
+    },
+    emit(type: string) {
+      listeners.get(type)?.forEach((listener) => listener());
+    },
+  };
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(pointer: coarse)',
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(() => false),
+  }));
+  return viewport;
 }
 
 function dispatchPointer(
@@ -109,6 +142,32 @@ describe('VoiceOverlay', () => {
 
     renderOverlay({ lastTestPassed: false });
     expect(screen.queryByTestId('page-terminal-voice-overlay')).toBeNull();
+  });
+
+  it('手机键盘弹起时隐藏浮层，收起后恢复而不卸载语音状态', () => {
+    const viewport = installKeyboardViewport(480);
+    renderOverlay({}, true);
+    expect(screen.queryByTestId('page-terminal-voice-overlay')).toBeNull();
+    expect(voiceMock.options).not.toBeNull();
+
+    act(() => {
+      viewport.height = 800;
+      viewport.emit('resize');
+    });
+    expect(screen.getByTestId('page-terminal-voice-overlay')).toBeTruthy();
+    expect(voiceMock.options).not.toBeNull();
+  });
+
+  it('桌面即使视口高度缩减也永不因键盘态隐藏', () => {
+    const viewport = installKeyboardViewport(480);
+    renderOverlay({}, false);
+    expect(screen.getByTestId('page-terminal-voice-overlay')).toBeTruthy();
+
+    act(() => {
+      viewport.height = 800;
+      viewport.emit('resize');
+    });
+    expect(screen.getByTestId('page-terminal-voice-overlay')).toBeTruthy();
   });
 
   it('pointerdown 只进入待定态，静止超过判定窗后才开始录音', async () => {
