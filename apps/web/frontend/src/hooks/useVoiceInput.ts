@@ -7,7 +7,11 @@ import {
   startAudioCapture,
   type AudioCaptureSession,
 } from '../lib/audio-capture';
-import type { VoiceLanguage } from '../lib/voice-preferences';
+import {
+  normalizeVoiceAccountId,
+  normalizeVoiceCredential,
+  type VoiceLanguage,
+} from '../lib/voice-preferences';
 
 export type VoiceInputStatus = 'idle' | 'recording' | 'transcribing' | 'error';
 
@@ -102,6 +106,8 @@ export function useVoiceInput({
   onErrorRef.current = onError;
   onFinishRef.current = onFinish;
   contextRef.current = { sessionId, sandboxName };
+  const normalizedAccountId = normalizeVoiceAccountId(accountId);
+  const normalizedToken = normalizeVoiceCredential(token);
 
   const setVoiceStatus = useCallback((next: VoiceInputStatus) => {
     statusRef.current = next;
@@ -124,7 +130,7 @@ export function useVoiceInput({
     if (statusRef.current === 'error') {
       setVoiceStatus('idle');
     }
-    if (accountId.trim() === '' || token.trim() === '') {
+    if (normalizedAccountId === '' || normalizedToken === '') {
       reportError(new VoiceApiError('BAD_REQUEST'));
       onFinishRef.current?.();
       return;
@@ -154,7 +160,7 @@ export function useVoiceInput({
       }
       onFinishRef.current?.();
     }
-  }, [accountId, capture, enabled, reportError, setVoiceStatus, token]);
+  }, [capture, enabled, normalizedAccountId, normalizedToken, reportError, setVoiceStatus]);
 
   const stop = useCallback(async () => {
     if (statusRef.current !== 'recording' || !captureRef.current) {
@@ -177,8 +183,8 @@ export function useVoiceInput({
       }
       const audioBase64 = result.audioBase64;
       const text = await transcribe({
-        accountId,
-        token,
+        accountId: normalizedAccountId,
+        token: normalizedToken,
         audioBase64,
         ...(language !== 'auto' ? { language } : {}),
       });
@@ -204,7 +210,7 @@ export function useVoiceInput({
       }
       onFinishRef.current?.();
     }
-  }, [accountId, language, reportError, setVoiceStatus, token, transcribe]);
+  }, [language, normalizedAccountId, normalizedToken, reportError, setVoiceStatus, transcribe]);
 
   const discardRecording = useCallback(async () => {
     operationRef.current += 1;

@@ -17,7 +17,10 @@ import { DESKTOP_RELEASES_URL } from '../../lib/desktop-releases';
 import { restartForwardListeners } from '../../lib/desktop-forward';
 import { verifyVoiceCredentials, VoiceApiError } from '../../api/voice';
 import {
+  normalizeVoiceAccountId,
+  normalizeVoiceCredential,
   readVoicePreferences,
+  validateVoiceCredentialFormat,
   writeVoicePreferences,
   type VoicePreferences,
 } from '../../lib/voice-preferences';
@@ -143,6 +146,7 @@ export function SettingsDialog({
   const voicePreferencesRef = useRef(voicePreferences);
   const [voiceTokenVisible, setVoiceTokenVisible] = useState(false);
   const [voiceTesting, setVoiceTesting] = useState(false);
+  const voiceTestRequestRef = useRef(0);
   /** 桌面形态（只有桌面壳里才需要走 CSP 同步那一步）。 */
   const desktop = useMemo(() => isDesktopRuntime(), []);
 
@@ -151,36 +155,58 @@ export function SettingsDialog({
       ...voicePreferencesRef.current,
       ...patch,
     };
-    voicePreferencesRef.current = next;
-    writeVoicePreferences(next);
-    setVoicePreferences(next);
+    const normalized = {
+      ...next,
+      accountId: normalizeVoiceAccountId(next.accountId),
+      token: normalizeVoiceCredential(next.token),
+    };
+    voicePreferencesRef.current = normalized;
+    writeVoicePreferences(normalized);
+    setVoicePreferences(normalized);
   }, []);
 
   const invalidateVoiceTest = useCallback(
     (patch: Partial<VoicePreferences>) => {
+      voiceTestRequestRef.current += 1;
+      setVoiceTesting(false);
       updateVoicePreferences({ ...patch, enabled: false, lastTestPassed: false });
     },
     [updateVoicePreferences],
   );
 
   const testVoiceCredentials = useCallback(async () => {
-    const accountId = voicePreferencesRef.current.accountId.trim();
-    const voiceToken = voicePreferencesRef.current.token.trim();
-    if (!accountId || !voiceToken) {
-      show('error', new VoiceApiError('BAD_REQUEST').message, { source: 'voice-settings' });
+    const validation = validateVoiceCredentialFormat(
+      voicePreferencesRef.current.accountId,
+      voicePreferencesRef.current.token,
+    );
+    if (!validation.valid) {
+      updateVoicePreferences({ enabled: false, lastTestPassed: false });
+      show('error', validation.message, { source: 'voice-settings' });
       return;
     }
+    const { accountId, token: voiceToken } = validation;
+    updateVoicePreferences({ accountId, token: voiceToken });
+    const requestId = voiceTestRequestRef.current + 1;
+    voiceTestRequestRef.current = requestId;
     setVoiceTesting(true);
     try {
       await verifyVoiceCredentials({ accountId, token: voiceToken });
+      if (requestId !== voiceTestRequestRef.current) {
+        return;
+      }
       updateVoicePreferences({ lastTestPassed: true, enabled: false });
       show('success', '语音密钥可用，现已可以开启语音输入。', { source: 'voice-settings' });
     } catch (error) {
+      if (requestId !== voiceTestRequestRef.current) {
+        return;
+      }
       const message = error instanceof VoiceApiError ? error.message : '语音转写失败，请稍后重试；如问题持续，请检查你的 Cloudflare 账户。';
       updateVoicePreferences({ lastTestPassed: false, enabled: false });
       show('error', message, { source: 'voice-settings' });
     } finally {
-      setVoiceTesting(false);
+      if (requestId === voiceTestRequestRef.current) {
+        setVoiceTesting(false);
+      }
     }
   }, [show, updateVoicePreferences]);
 
@@ -537,7 +563,9 @@ export function SettingsDialog({
                   value={voicePreferences.accountId}
                   autoComplete="off"
                   spellCheck={false}
-                  onChange={(event) => invalidateVoiceTest({ accountId: event.target.value })}
+                  onChange={(event) =>
+                    invalidateVoiceTest({ accountId: normalizeVoiceAccountId(event.target.value) })
+                  }
                   data-testid="page-settings-voice-account-id-input"
                 />
               </div>
@@ -556,7 +584,9 @@ export function SettingsDialog({
                     autoComplete="off"
                     spellCheck={false}
                     className="pr-10"
-                    onChange={(event) => invalidateVoiceTest({ token: event.target.value })}
+                    onChange={(event) =>
+                      invalidateVoiceTest({ token: normalizeVoiceCredential(event.target.value) })
+                    }
                     data-testid="page-settings-voice-token-input"
                   />
                   <button
@@ -618,7 +648,11 @@ export function SettingsDialog({
                 <span className="text-[13px] text-foreground">语音输入</span>
                 <Switch
                   checked={voicePreferences.enabled}
-                  disabled={!voicePreferences.lastTestPassed || voiceTesting}
+                  disabled={
+                    !voicePreferences.lastTestPassed ||
+                    !validateVoiceCredentialFormat(voicePreferences.accountId, voicePreferences.token).valid ||
+                    voiceTesting
+                  }
                   onCheckedChange={(enabled) => updateVoicePreferences({ enabled })}
                   aria-label="语音输入"
                   data-testid="page-settings-voice-switch"

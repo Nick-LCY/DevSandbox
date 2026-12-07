@@ -115,21 +115,49 @@ function requiredString(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+function normalizeCredential(value) {
+  return value.trim().replace(/\s+/g, '');
+}
+
+function parseCredentialInput(body) {
+  if (!requiredString(body.accountId) || !requiredString(body.token)) {
+    throw new WorkerError(ERROR_CODES.BAD_REQUEST);
+  }
+
+  const rawAccountId = body.accountId;
+  const rawToken = body.token;
+  const accountId = normalizeCredential(rawAccountId).toLowerCase();
+  const token = normalizeCredential(rawToken);
+  // Normalize for canonical values, but reject original whitespace so malformed
+  // callers cannot silently become an upstream request. The browser removes
+  // pasted whitespace before sending; this is the independent Worker boundary
+  // for direct callers and stale clients.
+  if (
+    /\s/.test(rawAccountId) ||
+    /\s/.test(rawToken) ||
+    !/^[0-9a-f]{32}$/.test(accountId) ||
+    token.length === 0
+  ) {
+    throw new WorkerError(ERROR_CODES.BAD_REQUEST);
+  }
+  return { accountId, token };
+}
+
 function parseTranscriptionInput(body) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
     throw new WorkerError(ERROR_CODES.BAD_REQUEST);
   }
-  if (!requiredString(body.accountId) || !requiredString(body.token) || !requiredString(body.audioBase64)) {
+  if (!requiredString(body.audioBase64)) {
     throw new WorkerError(ERROR_CODES.BAD_REQUEST);
   }
   if (body.language !== undefined && typeof body.language !== 'string') {
     throw new WorkerError(ERROR_CODES.BAD_REQUEST);
   }
 
+  const credentials = parseCredentialInput(body);
   const language = typeof body.language === 'string' ? body.language.trim() : '';
   return {
-    accountId: body.accountId.trim(),
-    token: body.token.trim(),
+    ...credentials,
     audioBase64: body.audioBase64,
     ...(language && language.toLowerCase() !== 'auto' ? { language } : {}),
   };
@@ -139,10 +167,7 @@ function parseVerifyInput(body) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
     throw new WorkerError(ERROR_CODES.BAD_REQUEST);
   }
-  if (!requiredString(body.accountId) || !requiredString(body.token)) {
-    throw new WorkerError(ERROR_CODES.BAD_REQUEST);
-  }
-  return { accountId: body.accountId.trim(), token: body.token.trim() };
+  return parseCredentialInput(body);
 }
 
 function buildAiModelsSearchRequest(accountId, token) {

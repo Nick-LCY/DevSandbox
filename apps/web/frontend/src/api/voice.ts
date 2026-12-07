@@ -2,6 +2,7 @@ import {
   VOICE_INPUT_EDGE_STT_URL,
   VOICE_INPUT_EDGE_VERIFY_URL,
 } from '../lib/voice-endpoint';
+import { normalizeVoiceAccountId, normalizeVoiceCredential } from '../lib/voice-preferences';
 
 /** Error codes shared by both Worker voice endpoints. */
 export type VoiceErrorCode =
@@ -26,9 +27,9 @@ export const VOICE_ERROR_MESSAGES: Readonly<Record<VoiceErrorCode, string>> = {
   PAYLOAD_TOO_LARGE: '录音过长，超过了请求体限制（413），请缩短录音后重试。',
   NETWORK_ERROR: '语音转写网络请求失败，请检查网络连接后重试。',
   UNCLASSIFIED: '语音转写失败，请稍后重试；如问题持续，请检查你的 Cloudflare 账户。',
-  // PRD §5 has no separate malformed-request wording; keep it on the safe,
-  // fixed upstream-error wording while preserving BAD_REQUEST for callers.
-  BAD_REQUEST: '语音转写失败，请稍后重试；如问题持续，请检查你的 Cloudflare 账户。',
+  // BAD_REQUEST is a local input-format failure; never present it as a
+  // Cloudflare account or upstream authentication failure.
+  BAD_REQUEST: '凭据格式不正确，请检查 Account ID 与 API Token。',
 };
 
 export interface VoiceTranscriptionRequest {
@@ -118,8 +119,8 @@ async function postVoice<T extends VoiceSuccessResponse>(url: string, body: obje
 export async function transcribeVoice(input: VoiceTranscriptionRequest): Promise<string> {
   const language = input.language?.trim();
   const body = {
-    accountId: input.accountId,
-    token: input.token,
+    accountId: normalizeVoiceAccountId(input.accountId),
+    token: normalizeVoiceCredential(input.token),
     audioBase64: input.audioBase64,
     ...(language && language.toLowerCase() !== 'auto' ? { language } : {}),
   };
@@ -133,7 +134,7 @@ export async function transcribeVoice(input: VoiceTranscriptionRequest): Promise
 /** Verify the Token itself and its access to the requested Account via Worker. */
 export async function verifyVoiceCredentials(input: VoiceCredentialRequest): Promise<void> {
   await postVoice<VoiceSuccessResponse>(VOICE_INPUT_EDGE_VERIFY_URL, {
-    accountId: input.accountId,
-    token: input.token,
+    accountId: normalizeVoiceAccountId(input.accountId),
+    token: normalizeVoiceCredential(input.token),
   });
 }
