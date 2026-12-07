@@ -1,6 +1,6 @@
 ---
 prd: prds/mobile-support.md
-status: todo
+status: done
 ---
 # 任务：两个手机全屏页与设置内容抽取
 
@@ -68,15 +68,30 @@ pnpm exec vitest run \
 
 ## 完成标准
 
-- [ ] 两个新路由均渲染独立手机全屏页，列表页与设置页内容边界符合 PRD。
-- [ ] 沙箱项点击直接进入终端，不打开详情抽屉，当前沙箱重复点击也能重新进入终端。
-- [ ] 桌面设置仍是四 tab、keepMounted 与既有行为；手机设置是四区块堆叠且包含语音区。
-- [ ] 缓存镜像表支持外层横向滚动，既有 test id 全部保留。
-- [ ] 返回链覆盖原沙箱终端、列表、设置、列表、原沙箱终端，且关闭无历史时回 `#/`。
-- [ ] 定向单测通过，未执行全量回归与 e2e。
+- [x] 两个新路由均渲染独立手机全屏页，列表页与设置页内容边界符合 PRD。
+- [x] 沙箱项点击直接进入终端，不打开详情抽屉，当前沙箱重复点击也能重新进入终端。
+- [x] 桌面设置仍是四 tab、keepMounted 与既有行为；手机设置是四区块堆叠且包含语音区。
+- [x] 缓存镜像表支持外层横向滚动，既有 test id 全部保留。
+- [x] 返回链覆盖原沙箱终端、列表、设置、列表、原沙箱终端，且关闭无历史时回 `#/`。
+- [x] 定向单测通过，未执行全量回归与 e2e。
 
-## 风险
+## 完成记录
 
-- 设置内容抽取容易把状态、异步请求或 test id 遗漏；应先以现有四个 tab 的完整行为为基线逐项迁移。
-- 手机列表点击若先更新桌面抽屉状态再导航，可能短暂显示详情或落入同名短路；导航与激活顺序需由测试钉住。
-- 四区块堆叠会放大现有宽表格和未适配控件的可用性问题，本轮只保留既有功能与横向滚动降级，不扩展为新控件设计。
+- 提交哈希：`9bdbd39`（`feat(web): 手机沙箱列表与设置全屏页`；本记录随后作为文档收尾提交）
+- 改动文件：
+  - `apps/web/frontend/src/components/workbench/Workbench.tsx`
+  - `apps/web/frontend/src/components/workbench/SettingsDialog.tsx`
+  - `apps/web/frontend/src/components/workbench/SettingsContent.tsx`
+  - `apps/web/frontend/src/components/workbench/SettingsContent.test.tsx`
+  - `apps/web/frontend/src/components/workbench/MobilePageShell.tsx`
+  - `apps/web/frontend/src/components/workbench/MobilePageShell.test.tsx`
+  - `apps/web/frontend/src/components/workbench/MobileSandboxesPage.tsx`
+  - `apps/web/frontend/src/components/workbench/MobileSandboxesPage.test.tsx`
+  - `apps/web/frontend/src/components/workbench/MobileSettingsPage.tsx`
+  - `apps/web/frontend/src/components/workbench/MobileSettingsPage.test.tsx`
+- 验证命令与结果：
+  - `pnpm exec vitest run src/components/workbench/SettingsDialog.test.tsx src/components/workbench/SettingsContent.test.tsx src/components/workbench/MobilePageShell.test.tsx src/components/workbench/MobileSandboxesPage.test.tsx src/components/workbench/MobileSettingsPage.test.tsx src/lib/router.test.ts src/components/workbench/Workbench.test.tsx`：7 个测试文件、121 个测试通过。
+  - `pnpm run typecheck`：通过。
+  - `pnpm run typecheck:tests`：通过。
+  - 未运行全量单测、Playwright 或全量回归。
+- 偏差与遗留：产品代码严格限定在 `apps/web/frontend/`；桌面设置抽屉仍由 `DrawerShell` 包住 `SettingsContent layout="tabs"`，四个 tab 与 keepMounted 行为保持。移动端 Android Chrome 之外的 iOS Safari 合成滚轮、中文输入法组合态、Safari 工具栏抖动，以及剪贴板缺口仍按 PRD 登记。后续任务 04 处理手机输入属性 / 触控尺寸，05 接入终端功能键与统一编码，06 接入触摸终端滚动，07 完成视口 / 语音 / Android 收口，08 执行移动 e2e、最终回归与文档核销。
