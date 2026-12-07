@@ -1,6 +1,6 @@
 ---
 prd: prds/mobile-support.md
-status: todo
+status: done
 ---
 # 任务：手机输入属性与触控目标
 
@@ -58,14 +58,71 @@ pnpm exec vitest run \
 
 ## 完成标准
 
-- [ ] 指定输入框均关闭自动大写、自动纠错和拼写检查。
-- [ ] 手机关键操作目标均至少 32px，且不依赖 hover。
-- [ ] 桌面端尺寸与交互基线不变。
-- [ ] 设置四区块与语音凭据输入仍完整存在。
-- [ ] 定向单测通过，未执行全量回归与 e2e，且没有新增功能键条。
+- [x] 指定输入框均关闭自动大写、自动纠错和拼写检查。
+- [x] 手机关键操作目标均至少 32px，且不依赖 hover。
+- [x] 桌面端尺寸与交互基线不变。
+- [x] 设置四区块与语音凭据输入仍完整存在。
+- [x] 定向单测通过，未执行全量回归与 e2e，且没有新增功能键条。
 
 ## 风险
 
 - 组件可能使用共享 class 或隐式尺寸，直接放大按钮可能影响桌面布局；必须把手机条件和桌面基线分开验证。
 - `spellCheck` / `autoCorrect` 属性在 React 类型与渲染断言中的写法可能不同，需要同时检查 DOM 属性和组件行为。
-- 设置内容抽取后的语音区若只沿用旧清单，可能遗漏实际 voice tab；应以当前 SettingsDialog 的四 tab 为准。
+
+## 完成记录
+
+- 日期：2026-12-07
+- 实现提交：`c0a35e2cf633366971e71689cc5f994262abbad8`（`feat(web): 手机输入属性与触控目标`）。
+- 改动文件：
+  - `apps/web/frontend/src/components/workbench/ConnectionSetup.tsx`
+  - `apps/web/frontend/src/components/workbench/ConnectionSetup.test.tsx`
+  - `apps/web/frontend/src/components/workbench/SettingsContent.tsx`
+  - `apps/web/frontend/src/components/workbench/SettingsContent.test.tsx`
+  - `apps/web/frontend/src/components/workbench/TerminalTabs.test.tsx`（新增）
+  - `apps/web/frontend/src/components/workbench/TemplateManager.tsx`
+  - `apps/web/frontend/src/components/workbench/CacheImagesTable.tsx`
+  - `apps/web/frontend/src/components/workbench/ModalShell.tsx`
+- 输入法属性覆盖：
+  - 连接引导页：后端地址、访问令牌（`ConnectionSetup.tsx:184-212`）。
+  - 设置页通用区：后端地址、访问令牌（`SettingsContent.tsx:679-710`）。
+  - 设置页语音区：Account ID、API Token（`SettingsContent.tsx:516-544`）。
+  - 四类输入均保留 `autoComplete="off"`，并增加 `autoCapitalize="none"`、`autoCorrect="off"`、`spellCheck={false}`。
+- 触控目标逐项清单（手机布局；桌面基线列出原尺寸）：
+
+  | 控件 | 修正前尺寸 | 修正后尺寸 | 所在文件:行号 |
+  |---|---:|---:|---|
+  | 手机顶栏汉堡 | 32px | 32px（核对，原样） | `MobileTopBar.tsx:19` |
+  | 沙箱列表页头关闭 × | 32px | 32px（核对，原样） | `MobilePageShell.tsx:40` |
+  | 沙箱列表页头深浅切换 | 32px | 32px（核对，原样） | `MobileSandboxesPage.tsx:33` |
+  | 沙箱列表页头设置 | 32px | 32px（核对，原样） | `MobileSandboxesPage.tsx:42` |
+  | 手机终端标签本体 | 36px | 36px（核对，原样） | `TerminalTabs.tsx:158` |
+  | 手机终端标签切换入口 | 至少 32px（`min-h-8`，核对） | 至少 32px | `TerminalTabs.tsx:171` |
+  | 手机终端标签关闭 | 32px（`size-8`，核对） | 32px | `TerminalTabs.tsx:186` |
+  | 手机终端新建 | 32px（`size-8`，核对） | 32px | `TerminalTabs.tsx:205` |
+  | 手机终端全屏 / 退出全屏 | 32px（`size-8`，核对） | 32px | `TerminalTabs.tsx:233` |
+  | 设置：测试连接、保存配置 | 32px（`h-8`） | 32px | `SettingsContent.tsx:733,748` |
+  | 设置：刷新状态、重启代理 | 32px（`h-8`） | 32px | `SettingsContent.tsx:431,440` |
+  | 设置：刷新清单 | 28px（`h-7`） | 手机至少 32px（`max-desktop:min-h-8`；桌面仍 28px） | `CacheImagesTable.tsx:88` |
+  | 设置：刷新模板 | 28px（`h-7`） | 手机至少 32px（`max-desktop:min-h-8`；桌面仍 28px） | `TemplateManager.tsx:133` |
+  | 设置：重命名、删除 | 28px（`h-7`） | 手机至少 32px（`max-desktop:min-h-8`；桌面仍 28px） | `TemplateManager.tsx:247,256` |
+  | 设置：行内重命名保存、取消 | 28px（`h-7`） | 手机至少 32px（`max-desktop:min-h-8`；桌面仍 28px） | `TemplateManager.tsx:208,224` |
+  | 设置：删除确认弹窗取消、确认删除 | 32px（`h-8`） | 32px（核对，原样） | `TemplateManager.tsx:296,305` |
+  | 设置：语音密钥测试 | 32px（`h-8`） | 32px（核对，原样） | `SettingsContent.tsx:589` |
+  | 设置：API Token 显隐 | 约 22px（`p-1` + 14px 图标） | 32px（手机 `size-8`；桌面仍原样） | `SettingsContent.tsx:555` |
+  | 设置弹窗关闭 | 28px（`size-7`） | 手机 32px（`max-desktop:size-8`；桌面仍 28px） | `ModalShell.tsx:100` |
+  | 终端无会话的新建入口 | 32px（`h-8`，核对） | 32px | `TerminalPanel.tsx:900` |
+
+  各项尺寸类直接落在实际 `<button>` 上；模板/清单按钮没有被父容器裁切，API Token 显隐按钮所在的 `relative` 容器不设 `overflow`，弹窗头也不裁切。终端标签栏虽然保留 `overflow-x-auto`，但 36px 标签和 32px 子按钮在 42px 标签栏内完整可点，横向溢出只负责滚动标签，不压缩按钮热区。
+- 自查清单：
+  - 桌面侧栏、桌面设置抽屉、桌面标签栏的尺寸与 hover 行为未改；新增样式均为 `max-desktop:` 手机覆盖，输入属性也无视觉副作用。
+  - 手机关键路径不依赖 hover：汉堡进入列表、沙箱项切换、进入设置、关闭全屏页、标签切换/关闭、新建和全屏入口均有直接触摸可点的原生按钮。
+  - 未增加功能键条，未改终端输入编码或剪贴板行为。
+- 验证命令与结果：
+  - `cd apps/web/frontend && nvm use 22 && pnpm exec vitest run src/components/workbench/ConnectionSetup.test.tsx src/components/workbench/SettingsContent.test.tsx src/components/workbench/TerminalTabs.test.tsx src/components/TerminalPanel.test.tsx`：4 个文件、82 个测试通过。
+  - `cd apps/web/frontend && nvm use 22 && pnpm run typecheck`：通过。
+  - `git diff --check`：通过。
+  - 未运行全量 Vitest、Playwright、build 或真机验证，符合本任务门禁。
+- 遗留与原样放入项：
+  - iOS Safari 合成滚轮、中文输入法组合态、Safari 工具栏抖动仍按任务集登记为本轮不做；剪贴板仍是已知缺口。
+  - 设置页宽表格继续采用横向滚动；终端交互开关、语音开关、语言选择等已有控件保留共享组件与现有语义，没有另造手机控件。
+  - 模板/清单的桌面 28px 视觉尺寸和 hover 行为原样保留；只在手机布局提高实际按钮最小高度。
