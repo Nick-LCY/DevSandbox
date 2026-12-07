@@ -26,8 +26,12 @@ export interface TerminalResidencyInput {
   sessionIds: string[];
   /** 已经访问过的会话标识（用户点过的那些）。 */
   visited: string[];
+  /** 按下语音按钮时钉住的会话，即使未访问过也必须保持实例。 */
+  pinned?: string[];
   /** 当前激活的会话标识（没有激活会话时为 null）。 */
   activeId: string | null;
+  /** 当前终端 tab 是否可见；Obsidian 往返时只保留 pinned 实例。 */
+  visible?: boolean;
 }
 
 /**
@@ -36,16 +40,17 @@ export interface TerminalResidencyInput {
  * @param input 会话表 / 已访问集合 / 当前激活会话
  */
 export function resolveMountedSessions(input: TerminalResidencyInput): string[] {
-  const { sessionIds, visited, activeId } = input;
+  const { sessionIds, visited, pinned = [], activeId, visible = true } = input;
   const visitedSet = new Set(visited);
+  const pinnedSet = new Set(pinned);
   const mounted: string[] = [];
   for (const sessionId of sessionIds) {
-    // 已访问（且还在会话表里）⇒ 常驻；当前激活 ⇒ 恒挂载。
-    if (visitedSet.has(sessionId) || sessionId === activeId) {
+    // 已访问 / 已钉住（且还在会话表里）⇒ 常驻；可见时当前激活 ⇒ 恒挂载。
+    if (visitedSet.has(sessionId) || pinnedSet.has(sessionId) || (visible && sessionId === activeId)) {
       mounted.push(sessionId);
     }
   }
-  if (activeId !== null && !mounted.includes(activeId)) {
+  if (visible && activeId !== null && !mounted.includes(activeId)) {
     // 激活会话还不在会话表里（会话表这一轮还没读到）：它仍要挂载，
     // 追加在末尾（会话表里没有它，顺序上只能靠后）。
     mounted.push(activeId);

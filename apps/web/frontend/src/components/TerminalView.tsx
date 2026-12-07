@@ -85,6 +85,11 @@ const CLIPBOARD_TOAST_SOURCE = 'terminal-clipboard';
 /** 终端连接失败（票据取不到 / 连不上）的来源标记。 */
 const TERMINAL_CONNECTION_TOAST_SOURCE = 'terminal-connection';
 
+export interface TerminalPasteHandle {
+  paste: (text: string) => void;
+  isAlive: () => boolean;
+}
+
 interface TerminalViewProps {
   sessionId: string;
   /** 重试令牌：值变化时重建连接（用于「重连失败」后用户手动点重试）。 */
@@ -109,6 +114,8 @@ interface TerminalViewProps {
   focusRequestId?: number;
   /** 终端交互偏好；变化只更新引用，不重建终端连接。 */
   terminalPreferences?: TerminalPreferences;
+  /** 将当前 xterm 的粘贴能力注册给外层终端栈。 */
+  onPasteHandle?: (sessionId: string, handle: TerminalPasteHandle | null) => void;
   onStateChange: (state: TerminalState) => void;
 }
 
@@ -151,6 +158,7 @@ export function TerminalView({
   active = true,
   focusRequestId = 0,
   terminalPreferences,
+  onPasteHandle,
   onStateChange,
 }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -260,6 +268,16 @@ export function TerminalView({
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.open(container);
+    const pasteHandle: TerminalPasteHandle = {
+      paste: (text) => {
+        if (!disposed) {
+          // xterm 负责 bracketed paste 与换行归一；这里不直接碰 socket。
+          term.paste(text);
+        }
+      },
+      isAlive: () => !disposed,
+    };
+    onPasteHandle?.(sessionId, pasteHandle);
     // 实例入口：可见性切换（refit）与焦点回填（focus）都在 effect 之外发生，
     // 通过这三个引用拿到连接闭包里的能力。
     termRef.current = term;
@@ -907,6 +925,7 @@ export function TerminalView({
 
     return () => {
       disposed = true;
+      onPasteHandle?.(sessionId, null);
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer);
       }

@@ -525,6 +525,7 @@ describe('终端视图的常驻生命周期', () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -686,6 +687,35 @@ describe('终端视图的常驻生命周期', () => {
     expect(document.activeElement).toBe(outside);
     outside.remove();
     view.unmount();
+  });
+
+  it('注册 xterm 粘贴句柄，卸载后 isAlive=false 且不再 paste', async () => {
+    const registered: Array<{ paste: (text: string) => void; isAlive: () => boolean }> = [];
+    const paste = vi.spyOn(Terminal.prototype, 'paste');
+    const view = render(
+      <ToastProvider>
+        <TerminalView
+          sessionId="sess-pwd"
+          onPasteHandle={(_sessionId, handle) => {
+            if (handle) {
+              registered.push(handle);
+            }
+          }}
+          onStateChange={() => {}}
+        />
+      </ToastProvider>,
+    );
+
+    await waitFor(() => expect(registered).toHaveLength(1));
+    const handle = registered[0];
+    expect(handle.isAlive()).toBe(true);
+    handle.paste('voice text');
+    expect(paste).toHaveBeenCalledWith('voice text');
+
+    view.unmount();
+    expect(handle.isAlive()).toBe(false);
+    handle.paste('ignored');
+    expect(paste).toHaveBeenCalledTimes(1);
   });
 
   it('卸载语义不变：连接关掉、终端 DOM 摘除', async () => {

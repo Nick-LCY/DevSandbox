@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 import { cn } from '../lib/cn';
 import {
@@ -6,23 +6,19 @@ import {
   type TerminalPreferences,
 } from '../lib/terminal-preferences';
 import { markVisited, resolveMountedSessions } from '../lib/terminal-residency';
-import { TerminalView, type TerminalState } from './TerminalView';
+import { TerminalView, type TerminalPasteHandle, type TerminalState } from './TerminalView';
+
+export interface TerminalStackHandle {
+  getPasteHandle: (sessionId: string | null) => TerminalPasteHandle | null;
+  pin: (sessionId: string) => void;
+  unpin: (sessionId: string) => void;
+}
 
 /**
- * 终端栈：**终端标签之间的实例常驻**。
+ * 终端栈：终端标签之间的实例常驻，以及语音输入的会话绑定。
  *
- * 过去切标签会让终端整块重挂载（`key={activeId}`）——xterm 实例连同它身上的
- * 终端模式（鼠标上报 / 焦点上报 / 括号粘贴 / 备用屏）与滚动现场一起被丢掉，
- * 新实例只能靠重放服务端缓冲把画面拼回来。这里改成：
- *
- * - **访问过的会话保留自己的实例**（挂载集合口径在
- *   `src/lib/terminal-residency.ts`，纯函数可单测）；
- * - 切标签只是把不活跃的那份**藏起来**（`display:none`——xterm 在隐藏态下
- *   量不到尺寸，所以显示时要补一次 fit，见 `TerminalView`）；
- * - 没访问过的会话**不挂载**（不自动附着用户没点过的会话）。
- *
- * **切到 Obsidian tab 时整个分屏仍然整体卸载**（那是既有口径，不在本组件内）：
- * 切回来时重新挂载，走 attach + 快照恢复。
+ * 语音按钮按下时通过这个控制器同时拿到 xterm 的 paste 句柄并钉住会话。
+ * 句柄是实例级能力，不在转写完成后按 sessionId 做延迟查找。
  */
 interface TerminalStackProps {
   /** 会话表里的会话标识（顺序 = 标签顺序）。 */
@@ -37,49 +33,108 @@ interface TerminalStackProps {
   onStateChange: (sessionId: string, state: TerminalState) => void;
   /** 终端交互偏好；未传时使用默认关闭值。 */
   terminalPreferences?: TerminalPreferences;
+  /** 切到 Obsidian 时保留 pinned 实例，但清空普通 visited 实例。 */
+  visible?: boolean;
 }
 
-export function TerminalStack({
-  sessionIds,
-  activeId,
-  retryTokens,
-  focusRequests,
-  onStateChange,
-  terminalPreferences = DEFAULT_TERMINAL_PREFERENCES,
-}: TerminalStackProps) {
-  /**
-   * 已访问过的会话。
-   *
-   * **谁被访问过由「激活过」决定**：会话被激活过一次就登记进来，此后
-   * 一直常驻（直到会话被关掉、从会话表里消失）。
-   */
+export const TerminalStack = forwardRef<TerminalStackHandle, TerminalStackProps>(function TerminalStack(
+  {
+    sessionIds,
+    activeId,
+    retryTokens,
+    focusRequests,
+    onStateChange,
+    terminalPreferences = DEFAULT_TERMINAL_PREFERENCES,
+    visible = true,
+  },
+  ref,
+) {
+  /** 已访问过的会话；进入 Obsidian 时清空，模拟原有整块往返卸载口径。 */
   const [visited, setVisited] = useState<string[]>([]);
+  /** 按下语音按钮瞬间钉住的会话，直到该请求所有分支收口。 */
+  const [pinned, setPinned] = useState<string[]>([]);
+  /** 会话 → 当前 xterm 粘贴句柄；用 ref 避免注册表更新触发额外渲染。 */
+  const pasteHandlesRef = useRef(new Map<string, TerminalPasteHandle>());
+
+  const registerPasteHandle = useCallback(
+    (sessionId: string, handle: TerminalPasteHandle | null) => {
+      const handles = pasteHandlesRef.current;
+      if (handle === null) {
+        handles.delete(sessionId);
+      } else {
+        handles.set(sessionId, handle);
+      }
+    },
+    [],
+  );
+
+  const getPasteHandle = useCallback((sessionId: string | null): TerminalPasteHandle | null => {
+    if (!sessionId) {
+      return null;
+    }
+    const handle = pasteHandlesRef.current.get(sessionId);
+    return handle && handle.isAlive() ? handle : null;
+  }, []);
+
+  const pin = useCallback((sessionId: string) => {
+    if (sessionId === '') {
+      return;
+    }
+    setPinned((previous) => (previous.includes(sessionId) ? previous : [...previous, sessionId]));
+  }, []);
+
+  const unpin = useCallback((sessionId: string) => {
+    setPinned((previous) => previous.filter((item) => item !== sessionId));
+  }, []);
+
+  useImperativeHandle(ref, () => ({ getPasteHandle, pin, unpin }), [getPasteHandle, pin, unpin]);
 
   useEffect(() => {
+    setPinned((previous) => {
+      const next = previous.filter((sessionId) => sessionIds.includes(sessionId));
+      return next.length === previous.length ? previous : next;
+    });
+  }, [sessionIds]);
+
+  useEffect(() => {
+    if (!visible) {
+      setVisited([]);
+      return;
+    }
     if (!activeId) {
       return;
     }
     setVisited((previous) => markVisited(previous, activeId));
-  }, [activeId]);
+  }, [activeId, visible]);
 
-  const mounted = resolveMountedSessions({ sessionIds, visited, activeId });
+  const mounted = resolveMountedSessions({
+    sessionIds,
+    visited,
+    pinned,
+    activeId,
+    visible,
+  });
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="page-terminal-stack">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      data-testid={visible ? 'page-terminal-stack' : undefined}
+    >
       {mounted.map((sessionId) => (
         <div
           key={sessionId}
-          className={cn('flex min-h-0 flex-1 flex-col', sessionId !== activeId && 'hidden')}
+          className={cn('flex min-h-0 flex-1 flex-col', !visible || sessionId !== activeId ? 'hidden' : '')}
           data-testid="page-terminal-stack-item"
           data-session-id={sessionId}
-          data-hidden={sessionId === activeId ? 'false' : 'true'}
+          data-hidden={!visible || sessionId !== activeId ? 'true' : 'false'}
         >
           <TerminalView
             sessionId={sessionId}
-            active={sessionId === activeId}
+            active={visible && sessionId === activeId}
             retryToken={retryTokens[sessionId] ?? 0}
             focusRequestId={focusRequests[sessionId] ?? 0}
             terminalPreferences={terminalPreferences}
+            onPasteHandle={registerPasteHandle}
             onStateChange={(state) => {
               onStateChange(sessionId, state);
             }}
@@ -88,4 +143,4 @@ export function TerminalStack({
       ))}
     </div>
   );
-}
+});

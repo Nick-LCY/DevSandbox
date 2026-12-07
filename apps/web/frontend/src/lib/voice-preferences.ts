@@ -1,6 +1,11 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type VoiceLanguage = 'zh' | 'en' | 'auto';
+
+export interface VoiceOverlayPosition {
+  x: number;
+  y: number;
+}
 
 export interface VoicePreferences {
   accountId: string;
@@ -8,6 +13,7 @@ export interface VoicePreferences {
   language: VoiceLanguage;
   enabled: boolean;
   lastTestPassed: boolean;
+  overlayPosition?: VoiceOverlayPosition;
 }
 
 export const DEFAULT_VOICE_PREFERENCES: VoicePreferences = {
@@ -20,6 +26,7 @@ export const DEFAULT_VOICE_PREFERENCES: VoicePreferences = {
 
 /** Versioned so a future preference shape can be migrated without guessing. */
 const STORAGE_KEY = 'sandbox-console-voice-preferences-v1';
+export const VOICE_PREFERENCES_CHANGE_EVENT = 'sandbox-console-voice-preferences-change';
 
 function resolveStorage(storage?: Storage): Storage | null {
   if (storage !== undefined) {
@@ -43,6 +50,17 @@ function readString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+function readPosition(value: unknown): VoiceOverlayPosition | undefined {
+  if (value === null || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  return typeof record.x === 'number' && Number.isFinite(record.x) &&
+      typeof record.y === 'number' && Number.isFinite(record.y)
+    ? { x: record.x, y: record.y }
+    : undefined;
+}
+
 function parsePreferences(value: unknown): VoicePreferences {
   if (value === null || typeof value !== 'object') {
     return { ...DEFAULT_VOICE_PREFERENCES };
@@ -54,6 +72,9 @@ function parsePreferences(value: unknown): VoicePreferences {
     language: isVoiceLanguage(record.language) ? record.language : DEFAULT_VOICE_PREFERENCES.language,
     enabled: record.enabled === true,
     lastTestPassed: record.lastTestPassed === true,
+    ...(readPosition(record.overlayPosition)
+      ? { overlayPosition: readPosition(record.overlayPosition) }
+      : {}),
   };
 }
 
@@ -77,6 +98,9 @@ export function writeVoicePreferences(preferences: VoicePreferences, storage?: S
   }
   try {
     store.setItem(STORAGE_KEY, JSON.stringify(parsePreferences(preferences)));
+    if (typeof window !== 'undefined' && store === window.localStorage) {
+      window.dispatchEvent(new Event(VOICE_PREFERENCES_CHANGE_EVENT));
+    }
   } catch {
     // Storage can be unavailable in private browsing. Keep the in-memory value usable.
   }
@@ -115,6 +139,23 @@ export function useVoicePreferences(): {
     preferencesRef.current = normalized;
     writeVoicePreferences(normalized);
     setPreferencesState(normalized);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const sync = (): void => {
+      const next = readVoicePreferences();
+      preferencesRef.current = next;
+      setPreferencesState(next);
+    };
+    window.addEventListener(VOICE_PREFERENCES_CHANGE_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(VOICE_PREFERENCES_CHANGE_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
   }, []);
 
   return { preferences, setPreferences, updatePreferences };

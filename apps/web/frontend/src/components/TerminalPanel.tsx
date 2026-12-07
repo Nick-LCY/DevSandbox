@@ -36,7 +36,7 @@ import {
   resolveTerminalFocus,
 } from '../lib/terminal-focus';
 import { clearSessionPwd } from '../lib/terminal-pwd';
-import { TerminalStack } from './TerminalStack';
+import { TerminalStack, type TerminalStackHandle } from './TerminalStack';
 import { RetryableLazy } from './LazyLoadBoundary';
 import type { TerminalState, TerminalStatus } from './TerminalView';
 import { useToast } from './Toast';
@@ -51,6 +51,7 @@ const LazyFileBrowserPanel = () =>
   }));
 import { SplitHandle } from './workbench/SplitHandle';
 import { TerminalTabs, type TerminalTabItem } from './workbench/TerminalTabs';
+import { VoiceOverlay } from './workbench/VoiceOverlay';
 
 /** 状态标签文案。 */
 const STATUS_LABEL: Record<TerminalStatus, string> = {
@@ -139,6 +140,9 @@ interface TerminalPanelProps {
   desktop?: boolean;
   /** 终端交互偏好；由工作台持有，未传时使用默认关闭值。 */
   terminalPreferences?: TerminalPreferences;
+  /** 语音偏好由工作台持有；测试未通过或开关关闭时悬浮框不渲染。 */
+  voicePreferences?: import('../lib/voice-preferences').VoicePreferences;
+  onVoicePreferencesChange?: (patch: Partial<import('../lib/voice-preferences').VoicePreferences>) => void;
 }
 
 /**
@@ -159,6 +163,8 @@ export function TerminalPanel({
   sandboxWorkdir,
   desktop = false,
   terminalPreferences = DEFAULT_TERMINAL_PREFERENCES,
+  voicePreferences,
+  onVoicePreferencesChange,
 }: TerminalPanelProps) {
   const { show } = useToast();
   /**
@@ -225,6 +231,7 @@ export function TerminalPanel({
   const { collapsed: paneCollapsed, toggle: togglePaneCollapsed } = useFilePaneCollapsed();
   /** 分屏容器（量内容区宽度用）。 */
   const splitRef = useRef<HTMLDivElement | null>(null);
+  const terminalStackRef = useRef<TerminalStackHandle | null>(null);
   /** 拖拽分隔条的进行中状态（起点指针位置 + 起点窗格宽度）。 */
   const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   /** 窗格宽度的最新值（按下分隔条时取，避免闭包里拿到旧值）。 */
@@ -741,8 +748,8 @@ export function TerminalPanel({
         fullscreen
           ? // 全屏：覆盖整页。**必须保留 flex 列布局**（面板内部是 flex 列：
             // 终端表面靠 flex-1 撑满剩余高度；少了它终端会缩成一小块）。
-            'fixed inset-0 z-40 flex min-h-0 flex-col overflow-hidden bg-background'
-          : 'flex min-h-0 flex-1 flex-col'
+            'fixed inset-0 z-40 relative flex min-h-0 flex-col overflow-hidden bg-background'
+          : 'relative flex min-h-0 flex-1 flex-col'
       }
       data-testid="page-sandbox-detail-terminal-panel"
     >
@@ -771,8 +778,32 @@ export function TerminalPanel({
         （窗格与分隔条随之消失，`shouldShowFilePane` 已在条件里算上 tab 维度）。
         全屏时这一整块被 `fixed` 覆盖（Obsidian 双栏也在全屏层内）。
       */}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
-        {activeTabKind === 'obsidian' ? (
+      <div className="relative flex min-h-0 flex-1 flex-col gap-3 p-4">
+      <div
+        className={cn(
+          'pointer-events-auto absolute inset-y-4 left-4 z-10 flex min-h-0',
+          activeTabKind !== 'terminal' && 'hidden',
+        )}
+        style={{
+          right: paneVisible
+            ? `${(paneCollapsed ? FILE_PANE_COLLAPSED_WIDTH_PX : paneWidth) + (paneCollapsed ? 0 : 12)}px`
+            : '1rem',
+        }}
+      >
+        {activeId && (
+          <TerminalStack
+            ref={terminalStackRef}
+            sessionIds={tabs.map((tab) => tab.id)}
+            activeId={activeId}
+            retryTokens={retryTokens}
+            focusRequests={focusRequests}
+            terminalPreferences={terminalPreferences}
+            visible={activeTabKind === 'terminal'}
+            onStateChange={handleStateChange}
+          />
+        )}
+      </div>
+        {activeTabKind === 'obsidian' && (
           <RetryableLazy
             key={sandboxName}
             load={LazyObsidianWorkspace}
@@ -782,7 +813,9 @@ export function TerminalPanel({
               workdir: sandboxWorkdir ?? '',
             }}
           />
-        ) : (
+        )}
+        {activeTabKind === 'terminal' && (
+          <div className="flex min-h-0 flex-1 flex-col gap-3">
           <>
             {activeId && activeStatus === 'failed' && (
               <div>
@@ -820,23 +853,8 @@ export function TerminalPanel({
                 style={{ minWidth: FILE_PANE_MIN_TERMINAL_WIDTH_PX }}
                 data-testid="page-terminal-split-terminal"
               >
-                {activeId ? (
-                  /*
-                    终端栈：**标签之间的实例常驻**。
-                    - 访问过的会话保留自己的 xterm 实例，切标签只是藏起来
-                      （`display:none`），不再销毁重建；
-                    - 没访问过的会话不挂载；
-                    - 切到 Obsidian tab 时整个分屏仍然整体卸载（既有口径）。
-                  */
-                  <TerminalStack
-                    sessionIds={tabs.map((tab) => tab.id)}
-                    activeId={activeId}
-                    retryTokens={retryTokens}
-                    focusRequests={focusRequests}
-                    terminalPreferences={terminalPreferences}
-                    onStateChange={handleStateChange}
-                  />
-                ) : (
+                  {activeId ? null : (
+
                   /*
                     没有会话：内容区空态（标题「没有终端会话」+ 新建会话入口）。
                     窗格此时**整体不出现**（它是终端会话的伴生物）；激活
@@ -937,8 +955,18 @@ export function TerminalPanel({
               )}
             </div>
           </>
+          </div>
         )}
       </div>
+      {voicePreferences && onVoicePreferencesChange && (
+        <VoiceOverlay
+          preferences={voicePreferences}
+          sessionId={activeId}
+          sandboxName={sandboxName}
+          terminalStackRef={terminalStackRef}
+          onPreferencesChange={onVoicePreferencesChange}
+        />
+      )}
       <CloseSessionDialog
         open={closing !== null}
         running={closing?.running ?? false}

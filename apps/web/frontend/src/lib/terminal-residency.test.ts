@@ -80,6 +80,29 @@ describe('终端实例的常驻口径', () => {
     expect(mounted).toEqual(['sess-late']);
   });
 
+  it('钉住会话：不在 visited、且 Obsidian 隐藏时仍保持实例', () => {
+    expect(
+      resolveMountedSessions({
+        sessionIds: ['sess-a', 'sess-b'],
+        visited: [],
+        pinned: ['sess-b'],
+        activeId: 'sess-a',
+        visible: false,
+      }),
+    ).toEqual(['sess-b']);
+  });
+
+  it('切回终端后可重新挂载当前会话，普通 visited 不会从隐藏态泄漏', () => {
+    expect(
+      resolveMountedSessions({
+        sessionIds: ['sess-a', 'sess-b'],
+        visited: [],
+        pinned: [],
+        activeId: 'sess-a',
+        visible: true,
+      }),
+    ).toEqual(['sess-a']);
+  });
   it('markVisited 幂等：重复登记不改变结果，也不产生新引用', () => {
     const once = markVisited([], 'sess-a');
     expect(once).toEqual(['sess-a']);

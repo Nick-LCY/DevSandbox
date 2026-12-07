@@ -34,6 +34,8 @@ export interface UseVoiceInputOptions {
   sandboxName?: string | null;
   onResult?: (text: string, meta: VoiceResultMeta) => void;
   onError?: (message: string) => void;
+  /** Called when the current capture/transcription operation fully ends. */
+  onFinish?: () => void;
   capture?: () => Promise<AudioCaptureSession>;
   transcribe?: typeof transcribeVoice;
 }
@@ -79,6 +81,7 @@ export function useVoiceInput({
   sandboxName = null,
   onResult,
   onError,
+  onFinish,
   capture = startAudioCapture,
   transcribe = transcribeVoice,
 }: UseVoiceInputOptions): {
@@ -94,8 +97,10 @@ export function useVoiceInput({
   const recordingContextRef = useRef<VoiceRecordingContext | null>(null);
   const onResultRef = useRef(onResult);
   const onErrorRef = useRef(onError);
+  const onFinishRef = useRef(onFinish);
   onResultRef.current = onResult;
   onErrorRef.current = onError;
+  onFinishRef.current = onFinish;
   contextRef.current = { sessionId, sandboxName };
 
   const setVoiceStatus = useCallback((next: VoiceInputStatus) => {
@@ -113,11 +118,15 @@ export function useVoiceInput({
   );
 
   const start = useCallback(async () => {
-    if (!enabled || statusRef.current !== 'idle') {
+    if (!enabled || (statusRef.current !== 'idle' && statusRef.current !== 'error')) {
       return;
+    }
+    if (statusRef.current === 'error') {
+      setVoiceStatus('idle');
     }
     if (accountId.trim() === '' || token.trim() === '') {
       reportError(new VoiceApiError('BAD_REQUEST'));
+      onFinishRef.current?.();
       return;
     }
 
@@ -133,6 +142,7 @@ export function useVoiceInput({
       ) {
         await nextCapture.discard();
         recordingContextRef.current = null;
+        onFinishRef.current?.();
         return;
       }
       captureRef.current = nextCapture;
@@ -142,6 +152,7 @@ export function useVoiceInput({
       if (operation === operationRef.current) {
         reportError(error);
       }
+      onFinishRef.current?.();
     }
   }, [accountId, capture, enabled, reportError, setVoiceStatus, token]);
 
@@ -161,6 +172,7 @@ export function useVoiceInput({
       if (!isRecordingLongEnough(result.durationMs)) {
         recordingContextRef.current = null;
         setVoiceStatus('idle');
+        onFinishRef.current?.();
         return;
       }
       const audioBase64 = result.audioBase64;
@@ -184,11 +196,13 @@ export function useVoiceInput({
       if (text.trim() !== '') {
         onResultRef.current?.(text, meta);
       }
+      onFinishRef.current?.();
     } catch (error) {
       recordingContextRef.current = null;
       if (operation === operationRef.current) {
         reportError(error);
       }
+      onFinishRef.current?.();
     }
   }, [accountId, language, reportError, setVoiceStatus, token, transcribe]);
 
@@ -200,6 +214,7 @@ export function useVoiceInput({
     if (activeCapture) {
       await activeCapture.discard();
     }
+    onFinishRef.current?.();
     if (statusRef.current === 'recording') {
       setVoiceStatus('idle');
     }
@@ -224,6 +239,7 @@ export function useVoiceInput({
       if (activeCapture) {
         void activeCapture.discard();
       }
+      onFinishRef.current?.();
     },
     [],
   );

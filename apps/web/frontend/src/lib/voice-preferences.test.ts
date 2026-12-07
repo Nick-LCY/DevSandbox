@@ -38,6 +38,17 @@ describe('voice preferences', () => {
     expect(readVoicePreferences(storage)).toEqual(preferences);
   });
 
+  it('round trips the optional overlay position without changing legacy preferences', () => {
+    const storage = makeStorage();
+    const preferences: VoicePreferences = {
+      ...DEFAULT_VOICE_PREFERENCES,
+      overlayPosition: { x: 120, y: 48 },
+    };
+
+    writeVoicePreferences(preferences, storage);
+
+    expect(readVoicePreferences(storage)).toEqual(preferences);
+  });
   it('falls back safely for malformed or invalid data', () => {
     const storage = makeStorage();
     storage.setItem('sandbox-console-voice-preferences-v1', '{not-json');

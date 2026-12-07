@@ -215,7 +215,7 @@ Cloudflare Workers 独立托管前端）。验收套件照这条形态走：**�
 | `fileRow` / `uploadRow` / `crumbs` | 列表行 / 行内上传行 / 面包屑 | `page-file-browser-row[data-name=…]` / `page-file-browser-upload-row[data-upload-name=…]` / `page-file-browser-crumb` |
 | `paneContent` / `paneCollapsed` / `paneHandle` / `splitTerminal` | 展开态面板根 / 36px 折叠竖条 / 分隔条 / 终端格 | `page-file-pane-content` / `page-file-pane-collapsed` / `page-terminal-split-handle` / `page-terminal-split-terminal` |
 | `expectPaneAt` | 等窗格定位到某个目录（面包屑当前层就绪） | `page-file-browser-crumb`（`aria-current="page"`） |
-| `paneToast` | 窗格来源（`file-browser`）的 toast（按类型 + 文案筛） | `page-toast-item[data-toast-source="file-browser"]` |
+| `voiceOverlay` / `voiceOverlayHandle` / `voiceOverlayButton` / `voiceOverlayError` | 语音悬浮框根 / 拖动把手 / 按住说话按钮 / 固定错误文案 | `page-terminal-voice-overlay` / `page-terminal-voice-handle` / `page-terminal-voice-button` / `page-terminal-voice-error` |
 
 **同页双挂载的标识**：`page-sandbox-list-create-button` 在侧栏顶部与右侧空态引导块各挂一个（同页同时存在），取第一个即可：
 

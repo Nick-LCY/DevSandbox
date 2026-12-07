@@ -14,6 +14,7 @@ import {
 } from '../../lib/connection';
 import { useDrawerWidth } from '../../lib/drawer-width';
 import { useTerminalPreferences } from '../../lib/terminal-preferences';
+import { useVoicePreferences } from '../../lib/voice-preferences';
 import { nextPollFailure } from '../../lib/poll';
 import {
   describeMergedPollFailure,
@@ -224,6 +225,8 @@ function WorkbenchView({
     setShiftEnterEscape,
     setRightClickClipboard,
   } = useTerminalPreferences();
+  const { preferences: voicePreferences, updatePreferences: updateVoicePreferences } =
+    useVoicePreferences();
   const handleTerminalPreferencesChange = useCallback(
     (next: typeof terminalPreferences) => {
       setShiftEnterEscape(next.shiftEnterEscape);
@@ -711,6 +714,8 @@ function WorkbenchView({
             sandboxWorkdir={detail?.workdir ?? ''}
             desktop={desktop}
             terminalPreferences={terminalPreferences}
+            voicePreferences={voicePreferences}
+            onVoicePreferencesChange={updateVoicePreferences}
           />
         </>
       ) : (
