@@ -1,0 +1,76 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import * as router from '../../lib/router';
+import { MobileSandboxesPage } from './MobileSandboxesPage';
+
+const sandboxes = [
+  {
+    name: 'current-box',
+    state: 'running',
+    state_label: '运行中',
+    image: 'sandbox/base:latest',
+  },
+  {
+    name: 'other-box',
+    state: 'stopped',
+    state_label: '已停止',
+    image: 'sandbox/base:latest',
+  },
+];
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  window.location.hash = '';
+  window.localStorage.clear();
+  router.resetRouteHistory();
+});
+
+describe('MobileSandboxesPage', () => {
+  it('头部顺序固定为关闭、标题、主题、设置', () => {
+    render(<MobileSandboxesPage sandboxes={sandboxes} loading={false} />);
+
+    const header = screen.getByTestId('mobile-sandboxes-page-header');
+    expect(Array.from(header.children).map((child) => child.tagName)).toEqual([
+      'BUTTON',
+      'H1',
+      'DIV',
+    ]);
+    expect(screen.getByRole('heading', { name: '沙箱控制台' })).toBeTruthy();
+    expect(screen.getByTestId('mobile-sandboxes-theme-toggle')).toBeTruthy();
+    expect(screen.getByTestId('mobile-sandboxes-settings')).toBeTruthy();
+  });
+
+  it('点击沙箱直接进入终端地址，即使是此前选中的同名沙箱也不短路', () => {
+    window.location.hash = '#/sandboxes';
+    router.resetRouteHistory();
+    render(<MobileSandboxesPage sandboxes={sandboxes} loading={false} />);
+
+    fireEvent.click(screen.getAllByTestId('page-sandbox-list-item')[0]);
+
+    expect(window.location.hash).toBe('#/sandboxes/current-box');
+    expect(screen.queryByTestId('page-sandbox-detail-dialog')).toBeNull();
+  });
+
+  it('关闭按钮调用全屏路由返回', () => {
+    const close = vi.spyOn(router, 'closeMobileFullscreenRoute');
+    render(<MobileSandboxesPage sandboxes={sandboxes} loading={false} />);
+
+    fireEvent.click(screen.getByTestId('mobile-sandboxes-page-close'));
+
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('设置按钮导航到设置全屏页', () => {
+    window.location.hash = '#/sandboxes';
+    router.resetRouteHistory();
+    render(<MobileSandboxesPage sandboxes={sandboxes} loading={false} />);
+
+    fireEvent.click(screen.getByTestId('mobile-sandboxes-settings'));
+
+    expect(window.location.hash).toBe('#/settings');
+  });
+});

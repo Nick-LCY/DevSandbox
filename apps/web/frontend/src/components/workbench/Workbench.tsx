@@ -34,6 +34,8 @@ import { DeleteSandboxDialog } from './DeleteSandboxDialog';
 import { StopSandboxDialog } from './StopSandboxDialog';
 import { WorkspaceHeader } from './WorkspaceHeader';
 import { MobileWorkbenchShell } from './MobileWorkbenchShell';
+import { MobileSandboxesPage } from './MobileSandboxesPage';
+import { MobileSettingsPage } from './MobileSettingsPage';
 
 const LazyCreateSandboxDialog = () =>
   import('./CreateSandboxDialog').then(({ CreateSandboxDialog }) => ({
@@ -687,34 +689,41 @@ function WorkbenchView({
   const running = detail?.state === 'running';
 
   if (viewportMode === 'mobile') {
-    const mobileRoutePage =
-      route.name === 'sandboxes' || route.name === 'settings' ? (
-        <div
-          className="max-desktop:flex max-desktop:min-h-0 max-desktop:flex-1"
-          data-mobile-route-outlet={route.name}
-          data-testid="mobile-route-outlet"
-        />
-      ) : selectedName ? (
-        <TerminalPanel
-          sandboxName={selectedName}
-          sandboxRunning={running}
-          activeSessionId={activeSessionId}
-          onActiveSessionChange={selectSession}
-          sandboxWorkdir={detail?.workdir ?? ''}
-          desktop={desktop}
-          mobile
+    if (route.name === 'sandboxes') {
+      return <MobileSandboxesPage sandboxes={sandboxes} loading={loading} />;
+    }
+    if (route.name === 'settings') {
+      return (
+        <MobileSettingsPage
+          connection={connection}
+          onConnectionChange={onConnectionChange}
           terminalPreferences={terminalPreferences}
-          voicePreferences={voicePreferences}
-          onVoicePreferencesChange={updateVoicePreferences}
+          onTerminalPreferencesChange={handleTerminalPreferencesChange}
         />
-      ) : (
-        <div
-          className="max-desktop:flex max-desktop:min-h-0 max-desktop:flex-1 max-desktop:items-center max-desktop:justify-center max-desktop:p-6"
-          data-testid="mobile-workbench-empty"
-        >
-          还没有选中沙箱
-        </div>
       );
+    }
+
+    const mobileRoutePage = selectedName ? (
+      <TerminalPanel
+        sandboxName={selectedName}
+        sandboxRunning={running}
+        activeSessionId={activeSessionId}
+        onActiveSessionChange={selectSession}
+        sandboxWorkdir={detail?.workdir ?? ''}
+        desktop={desktop}
+        mobile
+        terminalPreferences={terminalPreferences}
+        voicePreferences={voicePreferences}
+        onVoicePreferencesChange={updateVoicePreferences}
+      />
+    ) : (
+      <div
+        className="max-desktop:flex max-desktop:min-h-0 max-desktop:flex-1 max-desktop:items-center max-desktop:justify-center max-desktop:p-6"
+        data-testid="mobile-workbench-empty"
+      >
+        还没有选中沙箱
+      </div>
+    );
 
     return (
       <MobileWorkbenchShell onMenuClick={() => navigate({ name: 'sandboxes' })}>
