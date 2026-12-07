@@ -7,8 +7,29 @@ import {
   encodePcm16WavBase64,
   isRecordingLongEnough,
   measurePcmLoudness,
+  Pcm16Resampler,
   resampleToPcm16,
 } from './audio-capture';
+
+function resampleInChunks(
+  input: Float32Array,
+  inputSampleRate: number,
+  chunkSize: number,
+): Int16Array {
+  const resampler = new Pcm16Resampler(inputSampleRate);
+  const parts: Int16Array[] = [];
+  for (let offset = 0; offset < input.length; offset += chunkSize) {
+    parts.push(resampler.process(input.subarray(offset, offset + chunkSize)));
+  }
+  parts.push(resampler.flush());
+  const output = new Int16Array(parts.reduce((length, part) => length + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    output.set(part, offset);
+    offset += part.length;
+  }
+  return output;
+}
 
 describe('voice audio pure functions', () => {
   it('resamples 48 kHz mono input to 16 kHz PCM', () => {
@@ -20,6 +41,65 @@ describe('voice audio pure functions', () => {
     expect(output[1]).toBe(16_384);
   });
 
+  it('resamples 48 kHz chunks at the target rate without per-chunk rounding', () => {
+    const input = new Float32Array(48_000);
+    const output = resampleInChunks(input, 48_000, 128);
+
+    expect(output.length).toBeGreaterThanOrEqual(15_999);
+    expect(output.length).toBeLessThanOrEqual(16_001);
+    expect(output).toHaveLength(16_000);
+  });
+
+  it('resamples 44.1 kHz chunks at the target rate', () => {
+    const input = new Float32Array(44_100);
+    const output = resampleInChunks(input, 44_100, 128);
+
+    expect(output.length).toBeGreaterThanOrEqual(15_999);
+    expect(output.length).toBeLessThanOrEqual(16_001);
+    expect(output).toHaveLength(16_000);
+  });
+
+  it('keeps a 440 Hz sine wave near 440 Hz after resampling', () => {
+    const input = new Float32Array(48_000);
+    for (let index = 0; index < input.length; index += 1) {
+      input[index] = Math.sin((2 * Math.PI * 440 * index) / 48_000);
+    }
+    const output = resampleInChunks(input, 48_000, 128);
+    let positiveCrossings = 0;
+    for (let index = 1; index < output.length; index += 1) {
+      if (output[index - 1] <= 0 && output[index] > 0) {
+        positiveCrossings += 1;
+      }
+    }
+
+    expect(positiveCrossings).toBeGreaterThanOrEqual(440 * 0.95);
+    expect(positiveCrossings).toBeLessThanOrEqual(440 * 1.05);
+  });
+
+  it('produces the same sequence when the input is split across chunk boundaries', () => {
+    const input = new Float32Array(48_000);
+    for (let index = 0; index < input.length; index += 1) {
+      input[index] = Math.sin((2 * Math.PI * 311 * index) / 48_000) * 0.8;
+    }
+    const oneChunk = resampleToPcm16(input, 48_000);
+    const manyChunks = resampleInChunks(input, 48_000, 128);
+    const commonLength = Math.min(oneChunk.length, manyChunks.length);
+
+    expect(Math.abs(oneChunk.length - manyChunks.length)).toBeLessThanOrEqual(2);
+    expect(Array.from(manyChunks.subarray(0, commonLength))).toEqual(
+      Array.from(oneChunk.subarray(0, commonLength)),
+    );
+  });
+
+  it('flushes the final sample after a single input chunk', () => {
+    const resampler = new Pcm16Resampler(48_000);
+    const processed = resampler.process(new Float32Array([-1, -0.5, 0, 0.5]));
+    const tail = resampler.flush();
+
+    expect(Array.from(processed)).toEqual([-32_768]);
+    expect(Array.from(tail)).toEqual([16_384]);
+    expect(resampler.flush()).toHaveLength(0);
+  });
   it('writes a PCM RIFF header with the correct byte fields', () => {
     const wav = encodePcm16Wav(new Int16Array([1, -2]), 16_000, 1);
     const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);

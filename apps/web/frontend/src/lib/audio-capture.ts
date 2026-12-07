@@ -41,43 +41,101 @@ function floatToPcm16(value: number): number {
 }
 
 /**
- * Resample mono Float32 audio to 16 kHz signed PCM.
- * Linear interpolation keeps the function deterministic and handles devices
- * whose native sample rate is not an integer multiple of 16 kHz.
+ * Stateful mono Float32-to-PCM16 resampler.
+ *
+ * The source position is kept as a fractional phase between calls. Samples
+ * that are needed as the right side of the next interpolation are retained
+ * until the next chunk arrives; flush() emits the final positions using the
+ * last source sample as the clamped right side.
+ */
+export class Pcm16Resampler {
+  private readonly ratio: number;
+  private pending = new Float32Array(0);
+  private phase = 0;
+  private flushed = false;
+
+  constructor(inputSampleRate: number, targetSampleRate = TARGET_SAMPLE_RATE) {
+    if (!Number.isFinite(inputSampleRate) || inputSampleRate <= 0) {
+      throw new RangeError('inputSampleRate must be positive');
+    }
+    if (!Number.isFinite(targetSampleRate) || targetSampleRate <= 0) {
+      throw new RangeError('targetSampleRate must be positive');
+    }
+    this.ratio = inputSampleRate / targetSampleRate;
+  }
+
+  process(input: Float32Array): Int16Array {
+    if (this.flushed) {
+      throw new Error('Cannot process audio after flush');
+    }
+    if (input.length === 0) {
+      return new Int16Array(0);
+    }
+
+    const samples = new Float32Array(this.pending.length + input.length);
+    samples.set(this.pending);
+    samples.set(input, this.pending.length);
+
+    const output: number[] = [];
+    while (this.phase + 1 < samples.length) {
+      const left = Math.floor(this.phase);
+      const fraction = this.phase - left;
+      output.push(floatToPcm16(samples[left] + (samples[left + 1] - samples[left]) * fraction));
+      this.phase += this.ratio;
+    }
+
+    // Keep the final available sample. It may be the left or right side of an
+    // interpolation once the next chunk arrives. Never consume beyond it.
+    const consumed = Math.min(Math.floor(this.phase), samples.length - 1);
+    if (consumed > 0) {
+      this.pending = samples.slice(consumed);
+      this.phase -= consumed;
+    } else {
+      this.pending = samples;
+    }
+    return Int16Array.from(output);
+  }
+
+  flush(): Int16Array {
+    if (this.flushed) {
+      return new Int16Array(0);
+    }
+    this.flushed = true;
+    if (this.pending.length === 0) {
+      return new Int16Array(0);
+    }
+
+    const output: number[] = [];
+    const lastSourcePosition = this.pending.length - 1;
+    const phaseEpsilon = 1e-9;
+    while (this.phase <= lastSourcePosition + phaseEpsilon) {
+      const left = Math.min(Math.floor(this.phase), this.pending.length - 1);
+      const right = Math.min(left + 1, this.pending.length - 1);
+      const fraction = this.phase - left;
+      output.push(floatToPcm16(this.pending[left] + (this.pending[right] - this.pending[left]) * fraction));
+      this.phase += this.ratio;
+    }
+    this.pending = new Float32Array(0);
+    return Int16Array.from(output);
+  }
+}
+
+/**
+ * Resample one complete mono Float32 buffer to signed PCM.
+ * Linear interpolation is continuous within the buffer and flushes its tail.
  */
 export function resampleToPcm16(
   input: Float32Array,
   inputSampleRate: number,
   targetSampleRate = TARGET_SAMPLE_RATE,
 ): Int16Array {
-  if (!Number.isFinite(inputSampleRate) || inputSampleRate <= 0) {
-    throw new RangeError('inputSampleRate must be positive');
-  }
-  if (!Number.isFinite(targetSampleRate) || targetSampleRate <= 0) {
-    throw new RangeError('targetSampleRate must be positive');
-  }
-  if (input.length === 0) {
-    return new Int16Array(0);
-  }
-  if (inputSampleRate === targetSampleRate) {
-    const output = new Int16Array(input.length);
-    for (let index = 0; index < input.length; index += 1) {
-      output[index] = floatToPcm16(input[index]);
-    }
-    return output;
-  }
-
-  const outputLength = Math.max(1, Math.round((input.length * targetSampleRate) / inputSampleRate));
-  const output = new Int16Array(outputLength);
-  const ratio = inputSampleRate / targetSampleRate;
-  for (let index = 0; index < output.length; index += 1) {
-    const sourcePosition = index * ratio;
-    const left = Math.min(Math.floor(sourcePosition), input.length - 1);
-    const right = Math.min(left + 1, input.length - 1);
-    const fraction = sourcePosition - left;
-    output[index] = floatToPcm16(input[left] + (input[right] - input[left]) * fraction);
-  }
-  return output;
+  const resampler = new Pcm16Resampler(inputSampleRate, targetSampleRate);
+  const output = resampler.process(input);
+  const tail = resampler.flush();
+  const result = new Int16Array(output.length + tail.length);
+  result.set(output);
+  result.set(tail, output.length);
+  return result;
 }
 
 function writeAscii(view: DataView, offset: number, value: string): void {
@@ -250,6 +308,15 @@ export async function startAudioCapture(): Promise<AudioCaptureSession> {
   let sampleCount = 0;
   let resources: AudioCaptureResources | null = null;
   let settled = false;
+  let flushResampler: (() => Int16Array) | null = null;
+  const appendPcm = (pcm: Int16Array): void => {
+    if (pcm.length > 0) {
+      sampleCount += pcm.length;
+      // Each callback becomes an independent Blob, as required by the
+      // capture contract. Raw samples are never accumulated in a JS array.
+      parts.push(pcmBlobFromChunk(pcm));
+    }
+  };
 
   try {
     const AudioContextConstructor =
@@ -261,14 +328,10 @@ export async function startAudioCapture(): Promise<AudioCaptureSession> {
     context = new AudioContextConstructor();
     const source = context.createMediaStreamSource(stream);
     const sampleRate = context.sampleRate;
+    const resampler = new Pcm16Resampler(sampleRate);
+    flushResampler = () => resampler.flush();
     const appendChunk = (chunk: Float32Array): void => {
-      const pcm = resampleToPcm16(chunk, sampleRate);
-      if (pcm.length > 0) {
-        sampleCount += pcm.length;
-        // Each callback becomes an independent Blob, as required by the
-        // capture contract. Raw samples are never accumulated in a JS array.
-        parts.push(pcmBlobFromChunk(pcm));
-      }
+      appendPcm(resampler.process(chunk));
     };
 
     const attachScriptProcessor = (processor: ScriptProcessorNode): ScriptProcessorNode => {
@@ -335,6 +398,9 @@ export async function startAudioCapture(): Promise<AudioCaptureSession> {
     if (discard) {
       parts.length = 0;
       return undefined;
+    }
+    if (flushResampler) {
+      appendPcm(flushResampler());
     }
     const pcmBlob = new Blob(parts, { type: 'audio/pcm' });
     const pcmBytes = new Uint8Array(await pcmBlob.arrayBuffer());
