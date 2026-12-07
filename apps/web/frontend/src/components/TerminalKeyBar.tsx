@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { COARSE_POINTER_QUERY } from '../lib/device-branch';
 import { useKeyboardOpen } from '../lib/mobile-keyboard';
+import { TERMINAL_KEY_BAR_TEST_ID } from '../lib/terminal-touch-scroll';
 import {
   type StickyTerminalModifier,
   type StickyTerminalModifiers,
@@ -193,7 +194,7 @@ export function TerminalKeyBar({
   return createPortal(
     <div
       className="fixed left-0 top-[var(--console-keyboard-top)] z-50 grid w-full -translate-y-full grid-cols-4 gap-1 border-t border-border bg-card/95 p-1 shadow-lg backdrop-blur min-[480px]:grid-cols-8"
-      data-testid="terminal-key-bar"
+      data-testid={TERMINAL_KEY_BAR_TEST_ID}
       role="toolbar"
       aria-label="终端功能键"
     >

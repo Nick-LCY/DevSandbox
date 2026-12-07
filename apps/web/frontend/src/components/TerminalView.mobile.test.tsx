@@ -61,6 +61,28 @@ function binaryFrames(socket: MobileFakeWebSocket): Uint8Array[] {
     .map((frame) => Uint8Array.from(frame.split(',').map(Number)));
 }
 
+function touch(identifier: number, clientX: number, clientY: number): {
+  identifier: number;
+  clientX: number;
+  clientY: number;
+} {
+  return { identifier, clientX, clientY };
+}
+
+function dispatchTouch(
+  target: EventTarget,
+  type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel',
+  touches: Array<{ identifier: number; clientX: number; clientY: number }>,
+  beforeDispatch?: (event: Event) => void,
+): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'touches', { configurable: true, value: touches });
+  Object.defineProperty(event, 'changedTouches', { configurable: true, value: touches });
+  beforeDispatch?.(event);
+  target.dispatchEvent(event);
+  return event;
+}
+
 describe('TerminalView：手机虚拟键与软键盘输入', () => {
   beforeEach(() => {
     MobileFakeWebSocket.instances = [];
@@ -173,6 +195,57 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
     );
   });
 
+  it('手机纵向手势在确认后阻断 xterm 并派发逐行 wheel，卸载后清理监听', async () => {
+    await connectedSocket();
+    const surface = screen.getByTestId('page-sandbox-detail-terminal-surface');
+    const xterm = surface.querySelector('.xterm');
+    expect(xterm).toBeTruthy();
+    if (!xterm) {
+      return;
+    }
+    const wheelEvents: WheelEvent[] = [];
+    xterm.addEventListener('wheel', (event) => wheelEvents.push(event as WheelEvent));
+    const originalDispatchEvent = xterm.dispatchEvent.bind(xterm);
+    const dispatchSpy = vi.spyOn(xterm, 'dispatchEvent').mockImplementation((event) =>
+      originalDispatchEvent(event),
+    );
+
+    dispatchTouch(xterm, 'touchstart', [touch(1, 100, 100)]);
+    const shortMove = dispatchTouch(xterm, 'touchmove', [touch(1, 100, 95)]);
+    expect(shortMove.defaultPrevented).toBe(false);
+
+    let thresholdStop: ReturnType<typeof vi.spyOn> | undefined;
+    const thresholdMove = dispatchTouch(
+      xterm,
+      'touchmove',
+      [touch(1, 100, 92)],
+      (event) => {
+        thresholdStop = vi.spyOn(event, 'stopPropagation');
+      },
+    );
+    expect(thresholdMove.defaultPrevented).toBe(true);
+    expect(thresholdStop).toHaveBeenCalledTimes(1);
+
+    const scrollingMove = dispatchTouch(xterm, 'touchmove', [touch(1, 101, 76)]);
+    expect(scrollingMove.defaultPrevented).toBe(true);
+    expect(dispatchSpy.mock.calls.map(([event]) => event.type)).toContain('wheel');
+    expect(wheelEvents).toHaveLength(1);
+    expect(wheelEvents[0]).toMatchObject({
+      deltaMode: WheelEvent.DOM_DELTA_LINE,
+      deltaX: 0,
+      deltaY: 1,
+      clientX: 101,
+      clientY: 76,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    dispatchTouch(xterm, 'touchend', []);
+    cleanup();
+    dispatchTouch(xterm, 'touchstart', [touch(2, 100, 100)]);
+    dispatchTouch(xterm, 'touchmove', [touch(2, 100, 84)]);
+    expect(wheelEvents).toHaveLength(1);
+  });
   it('mobile=false 时不渲染功能键条', async () => {
     await connectedSocket(false);
     expect(screen.queryByTestId('terminal-key-bar')).toBeNull();

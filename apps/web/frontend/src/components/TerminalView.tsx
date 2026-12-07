@@ -60,6 +60,17 @@ import {
   type StickyTerminalModifiers,
 } from '../lib/terminal-sticky-modifiers';
 import { classifyTerminalShortcut } from '../lib/terminal-shortcuts';
+import {
+  createTerminalTouchState,
+  createTerminalWheelEventInit,
+  terminalLineHeightPx,
+  terminalTouchPathIsEligible,
+  TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS,
+  TERMINAL_TOUCH_END_LISTENER_OPTIONS,
+  transitionTerminalTouch,
+  type TerminalTouchPoint,
+  type TerminalTouchState,
+} from '../lib/terminal-touch-scroll';
 import { TerminalKeyBar } from './TerminalKeyBar';
 import { useToast } from './Toast';
 
@@ -181,6 +192,7 @@ export function TerminalView({
   onStateChange,
 }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const terminalPreferencesRef = useRef<TerminalPreferences>(
     terminalPreferences ?? DEFAULT_TERMINAL_PREFERENCES,
   );
@@ -1064,6 +1076,110 @@ export function TerminalView({
   }, [sessionId, retryToken]);
 
   /**
+   * Mobile touch scrolling deliberately lives on the visual surface, outside
+   * xterm's `.xterm` element. Capturing there lets short and horizontal
+   * gestures continue through xterm while stopping its native touch path only
+   * after a vertical gesture is confirmed.
+   */
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!mobile || !surface) {
+      return undefined;
+    }
+
+    let touchState: TerminalTouchState = createTerminalTouchState();
+
+    const eventPath = (event: TouchEvent): EventTarget[] => {
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+      if (path.length > 0) {
+        return path;
+      }
+      return event.target ? [event.target] : [];
+    };
+
+    const touchPoints = (touches: TouchList): TerminalTouchPoint[] =>
+      Array.from(touches, (touch) => ({
+        identifier: touch.identifier,
+        clientX: touch.clientX,
+        clientY: touch.clientY,
+      }));
+
+    const eligibleForTerminal = (event: TouchEvent, terminalElement: EventTarget | null): boolean => {
+      if (!terminalElement) {
+        return false;
+      }
+      const path = eventPath(event);
+      const target = event.target;
+      if (
+        !path.includes(terminalElement) &&
+        !(target instanceof Node && terminalElement instanceof Node && terminalElement.contains(target))
+      ) {
+        return false;
+      }
+      return terminalTouchPathIsEligible(
+        path.includes(terminalElement) ? path : [...path, terminalElement],
+        terminalElement,
+      );
+    };
+
+    const handleTouchStart = (event: TouchEvent): void => {
+      const term = termRef.current;
+      if (!eligibleForTerminal(event, term?.element ?? null)) {
+        touchState = createTerminalTouchState();
+        return;
+      }
+      touchState = transitionTerminalTouch(touchState, {
+        type: 'start',
+        touches: touchPoints(event.touches),
+      }).state;
+    };
+
+    const handleTouchMove = (event: TouchEvent): void => {
+      const term = termRef.current;
+      if (!eligibleForTerminal(event, term?.element ?? null)) {
+        touchState = createTerminalTouchState();
+        return;
+      }
+      const transition = transitionTerminalTouch(
+        touchState,
+        { type: 'move', touches: touchPoints(event.touches) },
+        terminalLineHeightPx(term?.element ?? null, term?.rows ?? 0),
+      );
+      touchState = transition.state;
+      if (transition.action !== 'scroll' || !transition.point) {
+        return;
+      }
+
+      // Once vertical scrolling is confirmed, every later move is custom,
+      // including moves which have not accumulated a complete row yet.
+      event.preventDefault();
+      event.stopPropagation();
+      if (transition.deltaYRows === 0 || !term?.element) {
+        return;
+      }
+      term.element.dispatchEvent(
+        new WheelEvent('wheel', createTerminalWheelEventInit(transition.point, transition.deltaYRows)),
+      );
+    };
+
+    const clearTouchState = (): void => {
+      touchState = createTerminalTouchState();
+    };
+
+    surface.addEventListener('touchstart', handleTouchStart, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
+    surface.addEventListener('touchmove', handleTouchMove, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
+    surface.addEventListener('touchend', clearTouchState, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
+    surface.addEventListener('touchcancel', clearTouchState, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
+    return () => {
+      surface.removeEventListener('touchstart', handleTouchStart, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
+      surface.removeEventListener('touchmove', handleTouchMove, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
+      surface.removeEventListener('touchend', clearTouchState, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
+      surface.removeEventListener('touchcancel', clearTouchState, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
+      touchState = createTerminalTouchState();
+    };
+  }, [mobile]);
+
+  /**
    * 可见性切换：变可见时补一次尺寸自适应，变隐藏时记下滚动位置。
    *
    * **变可见必须 refit**：隐藏态是 `display:none`，xterm 量不到尺寸
@@ -1163,6 +1279,7 @@ export function TerminalView({
       className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-terminal-bg p-3"
       data-testid="page-sandbox-detail-terminal-surface"
       data-session-id={sessionId}
+      ref={surfaceRef}
     >
       <div
         className="h-full w-full min-h-0 flex-1 overflow-hidden"

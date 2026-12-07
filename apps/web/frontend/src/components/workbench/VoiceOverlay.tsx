@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Poin
 import { useVoiceInput, type VoiceInputStatus, type VoiceResultMeta } from '../../hooks/useVoiceInput';
 import type { VoiceOverlayPosition, VoicePreferences } from '../../lib/voice-preferences';
 import type { TerminalStackHandle } from '../TerminalStack';
+import { TERMINAL_VOICE_OVERLAY_TEST_ID } from '../../lib/terminal-touch-scroll';
 
 export const VOICE_BUTTON_SIZE_PX = 56;
 export const VOICE_OVERLAY_EDGE_OFFSET_PX = 24;
@@ -474,7 +475,7 @@ export function VoiceOverlay({
     <div
       ref={containerRef}
       className="pointer-events-none absolute inset-0 z-30 overflow-hidden"
-      data-testid="page-terminal-voice-overlay"
+      data-testid={TERMINAL_VOICE_OVERLAY_TEST_ID}
     >
       <div
         className="pointer-events-none absolute"
