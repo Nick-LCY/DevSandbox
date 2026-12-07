@@ -1,6 +1,6 @@
 ---
 prd: prds/mobile-support.md
-status: todo
+status: done
 ---
 # 任务：终端功能键条与统一按键编码
 
@@ -62,12 +62,12 @@ pnpm exec vitest run \
 
 ## 完成标准
 
-- [ ] 八键顺序、显示条件、portal 定位、32px 触控目标和 375px 两行四列布局成立，未增加额外直键。
-- [ ] 真实键盘与虚拟键复用同一编码模块；组件无散落转义序列、不伪造 `KeyboardEvent`。
-- [ ] Ctrl / Shift 粘滞激活、取消、组合与一次输入后复位成立。
-- [ ] 方向键普通 / 应用模式编码与约 100ms 长按清理成立。
-- [ ] `pointerdown` 阻止默认，虚拟按键不会导致 helper textarea 失焦收键盘。
-- [ ] 定向单测通过，未执行全量回归与 e2e。
+- [x] 八键顺序、显示条件、portal 定位、32px 触控目标和 375px 两行四列布局成立，未增加额外直键。
+- [x] 真实键盘与虚拟键复用同一编码模块；组件无散落转义序列、不伪造 `KeyboardEvent`。
+- [x] Ctrl / Shift 粘滞激活、取消、组合与一次输入后复位成立。
+- [x] 方向键普通 / 应用模式编码与约 100ms 长按清理成立。
+- [x] `pointerdown` 阻止默认，虚拟按键不会导致 helper textarea 失焦收键盘。
+- [x] 定向单测通过，未执行全量回归与 e2e。
 
 ## 风险
 
@@ -75,3 +75,39 @@ pnpm exec vitest run \
 - `term.onData`、真实键盘 handler 和虚拟键回调可能存在重复发送或粘滞复位时序冲突，需要用发送 spy 钉住“一次输入一次复位”。
 - `pointerdown` 的默认行为与 portal / helper textarea 焦点关系是阻塞级风险，单测之外必须由 07 在 Android Chrome 真机逐键确认。
 - 375px 布局在安全区和字体变化下可能挤压按键；不能以增加第三行或新增快捷键解决。
+
+## 完成记录
+
+- 日期：2026-12-07（提交前已用 `date` 核对）。
+- 实现提交：`c72ce80`（`feat(web): 手机终端功能键条与统一按键编码`）。
+- 改动文件：
+  - `apps/web/frontend/src/components/TerminalView.tsx`
+  - `apps/web/frontend/src/components/TerminalPanel.tsx`
+  - `apps/web/frontend/src/components/TerminalStack.tsx`
+  - `apps/web/frontend/src/components/TerminalKeyBar.tsx`
+  - `apps/web/frontend/src/components/TerminalKeyBar.test.tsx`
+  - `apps/web/frontend/src/components/TerminalView.mobile.test.tsx`
+  - `apps/web/frontend/src/lib/terminal-key-encoding.ts`
+  - `apps/web/frontend/src/lib/terminal-key-encoding.test.ts`
+  - `apps/web/frontend/src/lib/terminal-sticky-modifiers.ts`
+  - `apps/web/frontend/src/lib/terminal-sticky-modifiers.test.ts`
+  - `apps/web/frontend/src/lib/mobile-keyboard.ts`
+  - `apps/web/frontend/src/lib/mobile-keyboard.test.ts`
+- 编码矩阵：
+
+  | 模式 | 修饰 | ↑ | ↓ | ← | → |
+  |---|---|---|---|---|---|
+  | 普通 | 无 | `ESC[A` | `ESC[B` | `ESC[D` | `ESC[C` |
+  | 应用光标 | 无 | `ESCOA` | `ESCOB` | `ESCOD` | `ESCOC` |
+  | 普通 / 应用光标 | Shift | `ESC[1;2A` | `ESC[1;2B` | `ESC[1;2D` | `ESC[1;2C` |
+  | 普通 / 应用光标 | Ctrl | `ESC[1;5A` | `ESC[1;5B` | `ESC[1;5D` | `ESC[1;5C` |
+  | 普通 / 应用光标 | Ctrl+Shift | `ESC[1;6A` | `ESC[1;6B` | `ESC[1;6D` | `ESC[1;6C` |
+
+  Esc 无修饰为 `ESC`，带 Shift / Ctrl / Ctrl+Shift 分别为 `ESC[27;2~` / `ESC[27;5~` / `ESC[27;6~`；Tab 无修饰与 Ctrl 为 HT，Shift（含 Ctrl+Shift）为 `ESC[Z`。打印字符采用 Shift 大写与 Ctrl C0 映射；Shift+Enter 固定为 `ESC[13;2u`。
+- 验证结果：
+  - `cd apps/web/frontend && nvm use 22 && pnpm exec vitest run src/lib/terminal-key-encoding.test.ts src/lib/terminal-sticky-modifiers.test.ts src/lib/mobile-keyboard.test.ts src/components/TerminalKeyBar.test.tsx src/components/TerminalView.mobile.test.tsx src/components/TerminalView.test.tsx src/components/TerminalStack.test.tsx src/components/TerminalPanel.test.tsx`：8 个文件、130 个测试通过。
+  - `cd apps/web/frontend && nvm use 22 && pnpm run typecheck`：通过。
+  - `cd apps/web/frontend && nvm use 22 && pnpm run typecheck:tests`：通过。
+  - `git diff --check`：通过。
+  - 未运行全量 Vitest、Playwright 或 build，符合本任务门禁；未提交 `scratch/`。
+- 偏差：无设计偏差。为保持任务 02 `useVisualViewport` 语义不变，新增 `mobile-keyboard.ts` 从 `visualViewport` 派生键盘状态（遮挡达到 100px 判定为弹起），并将粘滞状态机抽成纯模块；二者均有单测。Android Chrome 真机逐键、长按和软键盘不收起仍留给任务 07 / 真机收口验证。
