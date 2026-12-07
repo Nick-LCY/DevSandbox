@@ -7,7 +7,7 @@
 ## 活跃需求
 
 - **控制台首屏加载与连接页打磨（console-polish）**：代码已合入 `origin/main`，用户手工验收已于 2026-12-06 通过；剩余事项仅为打 tag 与发布（远端最新 tag 仍为 `v0.3.0`）。详见 [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]]。
-- **控制台终端语音输入（voice-input）**：任务集已拆分、待执行（**6 个任务，全部 todo；01 打样为硬前置；05 网页验收 / 文档与 06 桌面实机验证并列收口，06 可独立失败收口**）。详见 [[tasks/voice-input/README.md|控制台终端语音输入任务集]]。
+- **控制台终端语音输入（voice-input）**：已收尾（代码已在 `origin/main`，未打 tag、未部署；06 的 Windows 打包验证未闭合）。01~05 已完成，06 保持 todo；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
 - **手机端支持（mobile-support）**：已立项，待拆任务。详见 [[prds/mobile-support.md|手机端支持 PRD]]。
 
 ## 规划
@@ -20,9 +20,12 @@
 **待发布**
 
 - [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]] — 代码已合入 `origin/main`，用户手工验收已于 2026-12-06 通过；剩余事项仅为打 tag 与发布（远端最新 tag 仍为 `v0.3.0`）。
+- [[tasks/voice-input/README.md|控制台终端语音输入任务集]] — 代码已在 `origin/main`，01~05 已收口；未打 tag、未部署；06 的 Windows 打包验证尚未闭合。
 
 ## TODO / 阻塞
 
+- [ ] **root 套件依赖宿主 `busybox` 镜像（不阻断代码结论）**：root 专属收尾复跑在 `test_sandbox_without_mounts_only_has_socket` 处停滞并超时；`docker image inspect busybox` 返回 1，宿主缺镜像。
+- [ ] **`08-file-injection` 全量并发下终端退出码 137 偶发（不阻断）**：本轮全量 e2e 该项失败，独立复跑通过；疑似并发资源问题，后续可降低并发或补资源隔离。
 - [ ] **12-file-transfer 面包屑根 crumb 瞬时断言脆化（不阻断）**：本轮全量再现一次，独立重跑通过；建议后续加固目录响应稳定等待或改用更稳健断言。
 - [ ] **文件行嵌套交互控件 ARIA 重构（不阻断）**：文件行现有 `div role="button"` 内嵌原生 `button`，屏幕阅读器语义存在风险；旧眼睛按钮路径同样如此，本轮仅登记，不做结构重构。
 - [ ] **文件行键盘路径 e2e 最小用例（视需要）**：单测已覆盖文件行 Enter / Space 与 hover 下载按钮的冒泡隔离；后续按覆盖需要补真机 e2e。

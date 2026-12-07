@@ -116,13 +116,13 @@ status: todo        # todo | doing | done | blocked
 - [[tasks/syntax-highlight/README.md]] — 文件预览语法高亮轮任务集（**2026-11-28 收口**，01~04 全部 **done**；自动化验收：单测 **64 文件 / 1139 / 1139**、定向 e2e **16 / 16**、最终全量 e2e **90 / 90**；5 个代码提交与 2 个文档提交已在 `origin/main`；用户真机验收通过；已随 `v0.3.0` 发布（Actions run `46151835072`、GitHub Release 与 Cloudflare Worker 均成功）；全轮留档见 [[tasks/syntax-highlight/RESULTS.md|RESULTS]]）
 - [[tasks/file-row-action-swap/README.md]] — 文件行交互反转小轮任务集（**2026-11-28 收口**，01 **done**；单击预览、hover 下载；自动化验收通过，用户验收通过；交付提交 `833b2d2`，已随 `v0.3.0` 发布，Actions run `46151835072`、GitHub Release 与 Cloudflare Worker 均成功）。
 - [[tasks/console-polish/README.md]] — 控制台首屏加载与连接页打磨任务集（**代码与自动化验收已完成**，01 **done**；主 chunk **440,739** 字节；最终审查零 Critical / 零 Warning；**代码已合入 `origin/main`、用户验收 2026-12-06 通过、未打 tag 未发布**）。
-- [[tasks/voice-input/README.md|控制台终端语音输入任务集]] — 控制台终端语音输入轮，**6 个任务，全部 todo**；依赖顺序 `01（硬前置）→ 02 → 03 → 04 → {05 网页验收 / 文档、06 桌面实机验证并列收口}`，01 打样确认上游音频体与 WebView2 麦克风权限后才能进入后续任务；06 可独立失败收口，桌面验证失败不阻塞网页侧验收与文档收口；官方构建使用绝对 Worker 端点，自托管 / 换域名语音不可用。
-- [[tasks/voice-input/01-prototype-and-contract.md|voice-input 01]] — 语音链路打样与平台前置验证：上游二进制音频体 / 鉴权 / Batch 参数、Worker 缓冲与容量边界、WebView2 麦克风权限与安全上下文（**todo，硬前置**）。
-- [[tasks/voice-input/02-worker-endpoint-and-route.md|voice-input 02]] — Worker 端点与构建期路由：`/edge/stt`、绝对端点常量、两次调用组合密钥测试、CORS / CSP、静态资产路由与 Terraform 所有权（**todo，依赖 01**）。
-- [[tasks/voice-input/03-config-and-capture.md|voice-input 03]] — BYOK 配置与录音采集：localStorage、语言参数、Blob 分段、WAV / base64、按住说话；切终端会话 / 切沙箱才中断，切 Obsidian 全宽标签或浏览器标签 / 窗口不中断（**todo，依赖 01 / 02**）。
-- [[tasks/voice-input/04-terminal-binding-and-lifecycle.md|voice-input 04]] — 终端绑定与悬浮框生命周期：按下瞬间捕获并钉住粘贴句柄、bracketed paste、实例失效静默丢弃（**todo，依赖 02 / 03**）。
-- [[tasks/voice-input/05-acceptance-and-docs.md|voice-input 05]] — 网页验收回归与文档收口：e2e / 单测 / Worker route / PRD 逐条核销、文档同步与边界留档（**todo，依赖 01~04**）。
-- [[tasks/voice-input/06-desktop-verification.md|voice-input 06]] — 桌面自定义协议形态实机验证包：Windows 安装启动、`tauri://localhost` 安全上下文与四种权限表现、CORS / CSP 证据、bracketed paste 真机观察与失败留档（**todo，依赖 02 / 03 / 04；可独立失败收口**）。
+- [[tasks/voice-input/README.md|控制台终端语音输入任务集]] — 控制台终端语音输入轮，**01~05 done、06 todo**；依赖顺序 `01（上游音频体已闭合）→ 02 → 03 → 04 → {05 网页验收 / 文档已收口、06 桌面实机验证待 Windows 真机}`；官方构建使用绝对 Worker 端点，自托管 / 换域名语音不可用；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
+- [[tasks/voice-input/01-prototype-and-contract.md|voice-input 01]] — 语音链路打样与平台前置验证：上游 JSON + base64 WAV 已实测返回 200 与文本；桌面 dev 形态用户自测通过，Windows 打包权限验证待 06（**done**）。
+- [[tasks/voice-input/02-worker-endpoint-and-route.md|voice-input 02]] — Worker 端点与构建期路由：`/edge/stt`、绝对端点常量、两次调用组合密钥测试、CORS / CSP、静态资产路由与 Terraform 所有权（**done**）。
+- [[tasks/voice-input/03-config-and-capture.md|voice-input 03]] — BYOK 配置与录音采集：localStorage、语言参数、Blob 分段、跨块连续重采样、WAV / base64、本地静音过滤与切换语义（**done**）。
+- [[tasks/voice-input/04-terminal-binding-and-lifecycle.md|voice-input 04]] — 终端绑定与悬浮框生命周期：56px 圆形按钮、8px / 120ms 拖拽取消、捕获并钉住粘贴句柄、bracketed paste、实例失效静默丢弃（**done**）。
+- [[tasks/voice-input/05-acceptance-and-docs.md|voice-input 05]] — 网页验收回归与文档收口：门禁、PRD 核销、RESULTS、看板与 ADR 0022 / 0023 已同步（**done**）。
+- [[tasks/voice-input/06-desktop-verification.md|voice-input 06]] — 桌面自定义协议形态实机验证包：Windows 安装启动、`tauri://localhost` 安全上下文与四种权限表现、CORS / CSP 证据、bracketed paste 真机观察与失败留档；当前卡在 Windows 真机（**todo，依赖 02 / 03 / 04；可独立失败收口**）。
 - [[tasks/file-row-action-swap/01-file-row-action-swap.md]] — 文件行交互语义反转与验收留档（done；含门禁、审查结论与遗留 TODO）。
 - [[tasks/syntax-highlight/01-syntax-infrastructure.md]] — 语法基础设施：Shiki 4.6.0 core + JavaScript regex engine、语言映射、Worker 客户端与 Worker、主题订阅、Vite 分包、有界缓存与生命周期控制（**done**）
 - [[tasks/syntax-highlight/02-file-pane-preview.md]] — 文件窗格预览高亮：`FileBrowserPanel` + `SyntaxHighlightedLines`、`.md` Markdown grammar 但不渲染 Markdown DOM、统一 `preview-lines.ts` 行语义与主题回归（**done**）

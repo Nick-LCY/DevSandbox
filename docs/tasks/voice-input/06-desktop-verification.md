@@ -22,3 +22,9 @@ status: todo
 - [[tasks/voice-input/02-worker-endpoint-and-route.md|02 Worker 端点与构建期路由]]。
 - [[tasks/voice-input/03-config-and-capture.md|03 BYOK 配置与录音采集]]。
 - [[tasks/voice-input/04-terminal-binding-and-lifecycle.md|04 终端绑定与悬浮框生命周期]]。
+
+## 进展（2026-12-07）
+
+- 当前证据：用户在桌面 dev 形态自测通过；未记录操作系统，也未记录是否为打包安装形态。
+- 未闭合项：Windows 打包安装形态尚未验证，尚无 Windows 真机上的 `tauri://localhost` 安全上下文、四种权限表现、CORS / CSP 对照与 bracketed paste 证据。
+- 当前阻塞：需要 Windows 真机执行安装启动和完整桌面验证；本任务保持 `status: todo`，不把桌面 dev 自测写成打包形态完成。

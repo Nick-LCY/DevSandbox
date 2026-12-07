@@ -31,6 +31,8 @@
 | 0019 | [[architecture/decisions/0019-控制台前端托管到CloudflareWorkers.md\|控制台前端托管到 Cloudflare Workers]] | 已接受 |
 | 0020 | [[architecture/decisions/0020-控制台终端采用后端模拟器与快照接入.md\|控制台终端采用后端模拟器与快照接入]] | 已接受 |
 | 0021 | [[architecture/decisions/0021-文件注入副本刷新采用显式触发与原位写.md\|文件注入副本刷新采用显式触发与原位写]] | 已接受 |
+| 0022 | [[architecture/decisions/0022-控制台语音输入采用构建期绝对端点与BYOK代发.md\|控制台语音输入采用构建期绝对端点与 BYOK 代发]] | 已接受 |
+| 0023 | [[architecture/decisions/0023-控制台语音插入采用捕获粘贴句柄与转写期钉住.md\|控制台语音插入采用捕获粘贴句柄与转写期钉住]] | 已接受 |
 
 结论摘要见 [[architecture/overview.md#关键决策]]，决策背景与代价见 [[architecture/decisions/README.md|ADR 清单]]。
 
