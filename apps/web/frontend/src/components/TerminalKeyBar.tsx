@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
-import { COARSE_POINTER_QUERY } from '../lib/device-branch';
+import { isTouchDevice } from '../lib/device-branch';
 import { useKeyboardOpen } from '../lib/mobile-keyboard';
 import { TERMINAL_KEY_BAR_TEST_ID } from '../lib/terminal-touch-scroll';
 import {
@@ -41,40 +41,17 @@ interface TerminalKeyBarProps {
   mobile: boolean;
   modifiers: StickyTerminalModifiers;
   onToggleModifier: (modifier: StickyTerminalModifier) => void;
-  onVirtualKey: (key: VirtualTerminalKey) => void;
+  onVirtualKey: (key: VirtualTerminalKey, modifiers?: StickyTerminalModifiers) => void;
+  onVirtualKeySequenceEnd: () => void;
 }
 
 interface RepeatState {
   key: VirtualTerminalKey;
+  modifiers: StickyTerminalModifiers;
   pointerId: number;
   timeout: number | null;
   interval: number | null;
   target: HTMLElement;
-}
-
-function useCoarsePointer(): boolean {
-  const [coarse, setCoarse] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia(COARSE_POINTER_QUERY).matches
-      : false,
-  );
-
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') {
-      return undefined;
-    }
-    const query = window.matchMedia(COARSE_POINTER_QUERY);
-    const update = (): void => setCoarse(query.matches);
-    update();
-    if (typeof query.addEventListener === 'function') {
-      query.addEventListener('change', update);
-      return () => query.removeEventListener?.('change', update);
-    }
-    query.addListener?.(update);
-    return () => query.removeListener?.(update);
-  }, []);
-
-  return coarse;
 }
 
 /** 固定在软键盘上沿的八键终端功能键条。 */
@@ -83,9 +60,9 @@ export function TerminalKeyBar({
   modifiers,
   onToggleModifier,
   onVirtualKey,
+  onVirtualKeySequenceEnd,
 }: TerminalKeyBarProps) {
-  const keyboardOpen = useKeyboardOpen();
-  const coarsePointer = useCoarsePointer();
+  const keyboardOpen = useKeyboardOpen(mobile);
   const repeatRef = useRef<RepeatState | null>(null);
   /**
    * 已经由 pointerdown 处理过的按键（按键 → 处理时刻）。
@@ -103,6 +80,7 @@ export function TerminalKeyBar({
     if (!repeat) {
       return;
     }
+    repeatRef.current = null;
     if (repeat.timeout !== null) {
       window.clearTimeout(repeat.timeout);
     }
@@ -115,16 +93,16 @@ export function TerminalKeyBar({
     ) {
       repeat.target.releasePointerCapture(repeat.pointerId);
     }
-    repeatRef.current = null;
-  }, []);
+    onVirtualKeySequenceEnd();
+  }, [onVirtualKeySequenceEnd]);
 
   useEffect(() => stopRepeat, [stopRepeat]);
 
   useEffect(() => {
-    if (!mobile || !keyboardOpen || !coarsePointer) {
+    if (!mobile || !keyboardOpen || !isTouchDevice()) {
       stopRepeat();
     }
-  }, [coarsePointer, keyboardOpen, mobile, stopRepeat]);
+  }, [keyboardOpen, mobile, stopRepeat]);
 
   const handlePointerDown = useCallback(
     (
@@ -141,26 +119,27 @@ export function TerminalKeyBar({
       }
 
       const virtualKey = key as VirtualTerminalKey;
-      onVirtualKey(virtualKey);
-      if (!ARROW_KEYS.has(virtualKey)) {
-        return;
-      }
+      const modifiersSnapshot = { ...modifiers };
+      onVirtualKey(virtualKey, modifiersSnapshot);
       const target = event.currentTarget;
       target.setPointerCapture?.(event.pointerId);
       const repeat: RepeatState = {
         key: virtualKey,
+        modifiers: modifiersSnapshot,
         pointerId: event.pointerId,
         timeout: null,
         interval: null,
         target,
       };
-      repeat.timeout = window.setTimeout(() => {
-        repeat.timeout = null;
-        onVirtualKey(repeat.key);
-        repeat.interval = window.setInterval(() => {
-          onVirtualKey(repeat.key);
-        }, REPEAT_INTERVAL_MS);
-      }, REPEAT_DELAY_MS);
+      if (ARROW_KEYS.has(virtualKey)) {
+        repeat.timeout = window.setTimeout(() => {
+          repeat.timeout = null;
+          onVirtualKey(repeat.key, repeat.modifiers);
+          repeat.interval = window.setInterval(() => {
+            onVirtualKey(repeat.key, repeat.modifiers);
+          }, REPEAT_INTERVAL_MS);
+        }, REPEAT_DELAY_MS);
+      }
       repeatRef.current = repeat;
     },
     [onToggleModifier, onVirtualKey, stopRepeat],
@@ -181,13 +160,14 @@ export function TerminalKeyBar({
       if (kind === 'modifier') {
         onToggleModifier(key as StickyTerminalModifier);
       } else {
-        onVirtualKey(key as VirtualTerminalKey);
+        onVirtualKey(key as VirtualTerminalKey, { ...modifiers });
+        onVirtualKeySequenceEnd();
       }
     },
-    [onToggleModifier, onVirtualKey],
+    [modifiers, onToggleModifier, onVirtualKey, onVirtualKeySequenceEnd],
   );
 
-  if (!mobile || !keyboardOpen || !coarsePointer || typeof document === 'undefined') {
+  if (!mobile || !keyboardOpen || !isTouchDevice() || typeof document === 'undefined') {
     return null;
   }
 

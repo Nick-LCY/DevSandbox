@@ -1,3 +1,4 @@
+// JS 结构分叉与 CSS `--breakpoint-desktop` 必须同步：两处都以 1024px 为断点。
 export const MOBILE_VIEWPORT_QUERY = '(width < 1024px)';
 export const COARSE_POINTER_QUERY = '(pointer: coarse)';
 
@@ -24,6 +25,9 @@ export function isMobileViewport(): boolean {
  * 这里不参与 `getViewportMode()`，避免触屏桌面和窄窗口鼠标设备被混为一类。
  */
 export function isTouchDevice(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
   const coarsePointer = mediaQuery(COARSE_POINTER_QUERY)?.matches === true;
   const maxTouchPoints =
     typeof navigator === 'undefined' || typeof navigator.maxTouchPoints !== 'number'

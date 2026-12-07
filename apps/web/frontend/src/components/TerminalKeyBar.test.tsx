@@ -49,20 +49,23 @@ describe('TerminalKeyBar', () => {
       mobile: boolean;
       modifiers: StickyTerminalModifiers;
       onToggleModifier: (modifier: 'ctrl' | 'shift') => void;
-      onVirtualKey: (key: VirtualTerminalKey) => void;
+      onVirtualKey: (key: VirtualTerminalKey, modifiers?: StickyTerminalModifiers) => void;
+      onVirtualKeySequenceEnd: () => void;
     }> = {},
   ) {
     const onToggleModifier = overrides.onToggleModifier ?? vi.fn();
     const onVirtualKey = overrides.onVirtualKey ?? vi.fn();
+    const onVirtualKeySequenceEnd = overrides.onVirtualKeySequenceEnd ?? vi.fn();
     render(
       <TerminalKeyBar
         mobile={overrides.mobile ?? true}
         modifiers={overrides.modifiers ?? resetStickyTerminalModifiers()}
         onToggleModifier={onToggleModifier}
         onVirtualKey={onVirtualKey}
+        onVirtualKeySequenceEnd={onVirtualKeySequenceEnd}
       />,
     );
-    return { onToggleModifier, onVirtualKey };
+    return { onToggleModifier, onVirtualKey, onVirtualKeySequenceEnd };
   }
 
   it('移动触屏键盘弹起时只渲染八键，375px 采用四列两行估算', () => {
@@ -82,6 +85,23 @@ describe('TerminalKeyBar', () => {
     expect(bar.className).toContain('-translate-y-full');
   });
 
+  it('pointer: fine 但存在触点时仍显示键条', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => false),
+    }));
+    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 5 });
+
+    renderBar();
+    expect(screen.getByTestId('terminal-key-bar')).toBeTruthy();
+  });
+
   it('mobile=false 时不渲染键条，即使触屏软键盘已弹起', () => {
     renderBar({ mobile: false });
     expect(screen.queryByTestId('terminal-key-bar')).toBeNull();
@@ -98,6 +118,7 @@ describe('TerminalKeyBar', () => {
             setModifiers((previous) => toggleStickyTerminalModifier(previous, modifier))
           }
           onVirtualKey={vi.fn()}
+          onVirtualKeySequenceEnd={vi.fn()}
         />
       );
     }
@@ -126,6 +147,29 @@ describe('TerminalKeyBar', () => {
     fireEvent.pointerUp(up, { pointerId: 1 });
     vi.advanceTimersByTime(500);
     expect(onVirtualKey).toHaveBeenCalledTimes(4);
+  });
+
+  it('一次长按快照粘滞修饰键，连续 5 次方向输入全部带 Ctrl，松开后才复位', () => {
+    const encoded: string[] = [];
+    const onVirtualKey = vi.fn((_key: VirtualTerminalKey, modifiers?: StickyTerminalModifiers) => {
+      encoded.push(modifiers?.ctrl ? '\x1b[1;5A' : '\x1b[A');
+    });
+    const onVirtualKeySequenceEnd = vi.fn();
+    renderBar({
+      modifiers: { ctrl: true, shift: false },
+      onVirtualKey,
+      onVirtualKeySequenceEnd,
+    });
+    const up = screen.getByTestId('terminal-key-ArrowUp');
+
+    fireEvent.pointerDown(up, { pointerId: 9 });
+    vi.advanceTimersByTime(400);
+    expect(onVirtualKey).toHaveBeenCalledTimes(5);
+    expect(encoded).toEqual(Array.from({ length: 5 }, () => '\x1b[1;5A'));
+    expect(onVirtualKeySequenceEnd).not.toHaveBeenCalled();
+
+    fireEvent.pointerUp(up, { pointerId: 9 });
+    expect(onVirtualKeySequenceEnd).toHaveBeenCalledTimes(1);
   });
 
   it('pointerdown 后的 click 不重复发送；别的按键的 click 不被误吞', () => {

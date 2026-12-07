@@ -159,6 +159,8 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
     const up = screen.getByTestId('terminal-key-ArrowUp');
     fireEvent.pointerDown(up, { pointerId: 2 });
     expect(binaryFrames(socket)).toContainEqual(new Uint8Array([0x1b, 0x5b, 0x31, 0x3b, 0x35, 0x41]));
+    expect(ctrl.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.pointerUp(up, { pointerId: 2 });
     expect(ctrl.getAttribute('aria-pressed')).toBe('false');
 
     // xterm 的实时模式切换后，下一次点击走 SS3，而不是缓存的 CSI。
@@ -166,6 +168,51 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     fireEvent.pointerDown(up, { pointerId: 3 });
     expect(binaryFrames(socket)).toContainEqual(new Uint8Array([0x1b, 0x4f, 0x41]));
+    fireEvent.pointerUp(up, { pointerId: 3 });
+  });
+
+  it('连接重建时复位粘滞修饰键，下一次输入不带旧 Ctrl', async () => {
+    const view = render(
+      <ToastProvider>
+        <TerminalView
+          sessionId="sess-mobile"
+          mobile
+          terminalPreferences={{ shiftEnterEscape: false, rightClickClipboard: false }}
+          onStateChange={() => {}}
+        />
+      </ToastProvider>,
+    );
+    await waitFor(() => expect(MobileFakeWebSocket.instances).toHaveLength(1));
+    const first = MobileFakeWebSocket.instances[0];
+    first.emitOpen();
+    first.emitText(HELLO_FRAME);
+    fireEvent.click(screen.getByTestId('terminal-key-ctrl'));
+    expect(screen.getByTestId('terminal-key-ctrl').getAttribute('aria-pressed')).toBe('true');
+
+    view.rerender(
+      <ToastProvider>
+        <TerminalView
+          sessionId="sess-mobile"
+          retryToken={1}
+          mobile
+          terminalPreferences={{ shiftEnterEscape: false, rightClickClipboard: false }}
+          onStateChange={() => {}}
+        />
+      </ToastProvider>,
+    );
+    await waitFor(() => expect(MobileFakeWebSocket.instances).toHaveLength(2));
+    expect(screen.getByTestId('terminal-key-ctrl').getAttribute('aria-pressed')).toBe('false');
+
+    const second = MobileFakeWebSocket.instances[1];
+    second.emitOpen();
+    second.emitText(HELLO_FRAME);
+    const up = screen.getByTestId('terminal-key-ArrowUp');
+    fireEvent.pointerDown(up, { pointerId: 4 });
+    fireEvent.pointerUp(up, { pointerId: 4 });
+    expect(binaryFrames(second)).toContainEqual(new Uint8Array([0x1b, 0x5b, 0x41]));
+    expect(binaryFrames(second)).not.toContainEqual(
+      new Uint8Array([0x1b, 0x5b, 0x31, 0x3b, 0x35, 0x41]),
+    );
   });
 
   it('term.onData 在粘滞态只发一次并自动复位，之后字符恢复原样', async () => {

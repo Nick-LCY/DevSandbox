@@ -121,4 +121,45 @@ describe('SettingsContent', () => {
       ).toBeTruthy();
     }
   });
+
+  it('手机 stacked 布局的缓存表格可横向滚动且保持最小可读宽度，桌面不加 min-width', async () => {
+    mocks.cacheImages.mockResolvedValue({
+      generated_at: '2026-01-01T00:00:00+00:00',
+      images: [{
+        repo: 'library/nginx',
+        tags: ['latest'],
+        digest: 'sha256:aa27bb3390799fefbf6b0ea27ff75b6b44d21beb6f8be93919fedcb0e60b3ea2',
+        total_size_bytes: 1000,
+        cached_at: '2026-01-01T00:00:00+00:00',
+      }],
+      total_files: 1,
+      blob_files: 1,
+      skipped_files: 0,
+    });
+    const common = {
+      open: true,
+      connection: { backendBaseUrl: DEFAULT_BACKEND_BASE_URL, token: 'sbx_test' },
+      onConnectionChange: vi.fn(),
+      terminalPreferences: DEFAULT_TERMINAL_PREFERENCES,
+      onTerminalPreferencesChange: vi.fn(),
+    } as const;
+
+    const mobile = render(
+      <ToastProvider>
+        <SettingsContent {...common} layout="stacked" />
+      </ToastProvider>,
+    );
+    await screen.findByTestId('page-settings-cache-images-row');
+    expect(screen.getByTestId('page-settings-cache-images-scroll').className).toContain('overflow-auto');
+    expect(screen.getByTestId('page-settings-cache-images-table').className).toContain('min-w-[560px]');
+
+    mobile.unmount();
+    render(
+      <ToastProvider>
+        <SettingsContent {...common} layout="tabs" />
+      </ToastProvider>,
+    );
+    await screen.findByTestId('page-settings-cache-images-row');
+    expect(screen.getByTestId('page-settings-cache-images-table').className).not.toContain('min-w-[560px]');
+  });
 });

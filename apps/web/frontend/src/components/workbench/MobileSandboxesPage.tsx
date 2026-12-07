@@ -9,10 +9,17 @@ import { SandboxList } from './SandboxList';
 interface MobileSandboxesPageProps {
   sandboxes: SandboxSummary[];
   loading: boolean;
+  selectedName?: string | null;
+  sessionId?: string | null;
 }
 
 /** `#/sandboxes` 手机全屏页：只展示复用的沙箱列表，不打开桌面详情抽屉。 */
-export function MobileSandboxesPage({ sandboxes, loading }: MobileSandboxesPageProps) {
+export function MobileSandboxesPage({
+  sandboxes,
+  loading,
+  selectedName = null,
+  sessionId = null,
+}: MobileSandboxesPageProps) {
   const navigate = useNavigate();
   const { theme, toggle } = useTheme();
   const dark = theme === 'dark';
@@ -58,9 +65,13 @@ export function MobileSandboxesPage({ sandboxes, loading }: MobileSandboxesPageP
         )}
         <SandboxList
           sandboxes={sandboxes}
-          selectedName={null}
+          selectedName={selectedName}
           onSelect={(name) =>
-            navigate({ name: 'workbench-sandbox', sandboxName: name, sessionId: null })
+            navigate({
+              name: 'workbench-sandbox',
+              sandboxName: name,
+              sessionId: name === selectedName ? sessionId : null,
+            })
           }
         />
       </nav>

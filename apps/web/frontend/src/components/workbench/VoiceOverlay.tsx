@@ -110,7 +110,7 @@ export function VoiceOverlay({
   onPreferencesChange,
 }: VoiceOverlayProps) {
   const enabled = preferences.enabled && preferences.lastTestPassed;
-  const keyboardOpen = useKeyboardOpen();
+  const keyboardOpen = useKeyboardOpen(mobile);
   const hiddenByKeyboard = mobile && keyboardOpen;
   const [position, setPosition] = useState<VoiceOverlayPosition>(
     () => preferences.overlayPosition ?? DEFAULT_VOICE_OVERLAY_POSITION,

@@ -67,7 +67,7 @@ function renderOverlay(overrides: Partial<typeof preferences> = {}, mobile = fal
   return { ...view, paste, pin, unpin, stackRef, alive, onPreferencesChange };
 }
 
-function installKeyboardViewport(height = 480) {
+function installKeyboardViewport(height = 480, coarsePointer = true, maxTouchPoints = 0) {
   const listeners = new Map<string, Set<() => void>>();
   const viewport = {
     height,
@@ -87,7 +87,7 @@ function installKeyboardViewport(height = 480) {
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
   Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
   vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: query === '(pointer: coarse)',
+    matches: coarsePointer && query === '(pointer: coarse)',
     media: query,
     onchange: null,
     addEventListener: vi.fn(),
@@ -96,6 +96,7 @@ function installKeyboardViewport(height = 480) {
     removeListener: vi.fn(),
     dispatchEvent: vi.fn(() => false),
   }));
+  Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: maxTouchPoints });
   return viewport;
 }
 
@@ -156,6 +157,18 @@ describe('VoiceOverlay', () => {
     });
     expect(screen.getByTestId('page-terminal-voice-overlay')).toBeTruthy();
     expect(voiceMock.options).not.toBeNull();
+  });
+
+  it('pointer: fine 但存在触点时与功能键条使用同一触屏判定', () => {
+    const viewport = installKeyboardViewport(480, false, 5);
+    renderOverlay({}, true);
+    expect(screen.queryByTestId('page-terminal-voice-overlay')).toBeNull();
+
+    act(() => {
+      viewport.height = 800;
+      viewport.emit('resize');
+    });
+    expect(screen.getByTestId('page-terminal-voice-overlay')).toBeTruthy();
   });
 
   it('桌面即使视口高度缩减也永不因键盘态隐藏', () => {

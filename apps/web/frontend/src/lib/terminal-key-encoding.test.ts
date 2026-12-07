@@ -61,12 +61,19 @@ describe('encodeVirtualKey：Esc / Tab', () => {
 });
 
 describe('encodePrintableCharacter：粘滞修饰键', () => {
-  it('没有修饰时保持字符，Shift 将字母大写', () => {
-    expect(encodePrintableCharacter('a')).toBe('a');
-    expect(encodePrintableCharacter('a', { shift: true })).toBe('A');
-    expect(encodePrintableCharacter('A', { shift: true })).toBe('A');
-    expect(encodePrintableCharacter('1!', { shift: true })).toBe('1!');
+  it('Shift 按 US 布局映射符号键，未命中字符原样发送', () => {
+    const cases = [
+      ['1', '!'], ['2', '@'], ['3', '#'], ['4', '$'], ['5', '%'], ['6', '^'], ['7', '&'],
+      ['8', '*'], ['9', '('], ['0', ')'], ['-', '_'], ['=', '+'], ['[', '{'], [']', '}'],
+      ['\\', '|'], [';', ':'], ["'", '"'], [',', '<'], ['.', '>'], ['/', '?'], ['`', '~'],
+      ['a', 'A'], ['Z', 'Z'], ['中', '中'],
+    ] as const;
+    for (const [input, expected] of cases) {
+      expect(encodePrintableCharacter(input, { shift: true }), input).toBe(expected);
+    }
   });
+
+
 
   it('Ctrl / Ctrl+Shift 走 xterm C0 映射并支持多字符软键盘输入', () => {
     expect(encodePrintableCharacter('c', { ctrl: true })).toBe('\x03');

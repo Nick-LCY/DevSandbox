@@ -489,7 +489,7 @@ export function SettingsContent({
           </section>
 
           {/* 缓存镜像清单（打开加载 + 手动刷新，零轮询）：撑满剩余高度，表格内部滚。 */}
-          <CacheImagesTable open={open} />
+          <CacheImagesTable open={open} layout={layout} />
     </>
   );
 

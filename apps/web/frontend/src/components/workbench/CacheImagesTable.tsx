@@ -37,7 +37,13 @@ import { Input } from '../ui/input';
  * 失败口径对齐模板管理区：失败 toast + 就地一行 role=status 说明，
  * 已拿到的旧清单保留展示（不白屏、不清空既有内容）。
  */
-export function CacheImagesTable({ open }: { open: boolean }) {
+export function CacheImagesTable({
+  open,
+  layout = 'tabs',
+}: {
+  open: boolean;
+  layout?: 'tabs' | 'stacked';
+}) {
   const { show } = useToast();
   const [manifest, setManifest] = useState<CacheImagesResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -160,7 +166,9 @@ export function CacheImagesTable({ open }: { open: boolean }) {
             // border-separate（不是 border-collapse）：Chromium 下 collapse 模式
             // 里 sticky 表头的底边会随内容滚走；分离模式 + 边框挂在 th/td 上，
             // 表头与其底边一起吸顶。
-            className="w-full table-fixed border-separate border-spacing-0 text-[12px]"
+            className={`w-full table-fixed border-separate border-spacing-0 text-[12px] ${
+              layout === 'stacked' ? 'min-w-[560px]' : ''
+            }`}
             data-testid="page-settings-cache-images-table"
           >
             {/* 表头吸顶：滚动时固定在表格区顶部（底色用令牌，不透视）。 */}

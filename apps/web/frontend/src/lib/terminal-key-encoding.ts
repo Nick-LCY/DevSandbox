@@ -32,6 +32,38 @@ const ARROW_FINALS: Record<Extract<VirtualTerminalKey, `Arrow${string}`>, string
   ArrowLeft: 'D',
 };
 
+/** US 键盘布局下 Shift 对可打印字符的映射。未命中的字符保持原样。 */
+const US_SHIFT_PRINTABLE_MAP: Record<string, string> = {
+  '1': '!',
+  '2': '@',
+  '3': '#',
+  '4': '$',
+  '5': '%',
+  '6': '^',
+  '7': '&',
+  '8': '*',
+  '9': '(',
+  '0': ')',
+  '-': '_',
+  '=': '+',
+  '[': '{',
+  ']': '}',
+  '\\': '|',
+  ';': ':',
+  "'": '"',
+  ',': '<',
+  '.': '>',
+  '/': '?',
+  '`': '~',
+};
+
+function applyShiftToPrintableCharacter(character: string, shift: boolean): string {
+  if (!shift) {
+    return character;
+  }
+  return US_SHIFT_PRINTABLE_MAP[character] ?? (/^[a-z]$/.test(character) ? character.toUpperCase() : character);
+}
+
 function csiModifier({ ctrl = false, shift = false }: TerminalKeyModifiers): number {
   return 1 + (shift ? 1 : 0) + (ctrl ? 4 : 0);
 }
@@ -84,12 +116,12 @@ export function encodePrintableCharacter(
   { ctrl = false, shift = false }: TerminalKeyModifiers = {},
 ): string {
   if (!ctrl) {
-    return shift ? text.replace(/[a-z]/g, (character) => character.toUpperCase()) : text;
+    return [...text].map((character) => applyShiftToPrintableCharacter(character, shift)).join('');
   }
 
   return [...text]
     .map((character) => {
-      const shifted = shift && /[a-z]/.test(character) ? character.toUpperCase() : character;
+      const shifted = applyShiftToPrintableCharacter(character, shift);
       const code = shifted.toUpperCase().charCodeAt(0);
       if (shifted === ' ' || shifted === '@') {
         return '\x00';

@@ -58,6 +58,31 @@ describe('MobileSandboxesPage', () => {
     expect(screen.queryByTestId('page-sandbox-detail-dialog')).toBeNull();
   });
 
+  it('列表高亮当前沙箱，同名点击保留会话、异名点击清空会话', () => {
+    window.location.hash = '#/sandboxes';
+    router.resetRouteHistory();
+    render(
+      <MobileSandboxesPage
+        sandboxes={sandboxes}
+        loading={false}
+        selectedName="current-box"
+        sessionId="session-42"
+      />,
+    );
+
+    const items = screen.getAllByTestId('page-sandbox-list-item');
+    expect(items[0].getAttribute('aria-current')).toBe('true');
+    expect(items[1].getAttribute('aria-current')).toBeNull();
+
+    fireEvent.click(items[0]);
+    expect(window.location.hash).toBe('#/sandboxes/current-box/session-42');
+
+    window.location.hash = '#/sandboxes';
+    router.resetRouteHistory();
+    fireEvent.click(screen.getAllByTestId('page-sandbox-list-item')[1]);
+    expect(window.location.hash).toBe('#/sandboxes/other-box');
+  });
+
   it('关闭按钮调用全屏路由返回', () => {
     const close = vi.spyOn(router, 'closeMobileFullscreenRoute');
     render(<MobileSandboxesPage sandboxes={sandboxes} loading={false} />);

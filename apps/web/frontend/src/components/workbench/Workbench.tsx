@@ -291,10 +291,19 @@ function WorkbenchView({
   /** 详情抽屉上一次是否打开（用来抓「从关到开」的那一瞬间）。 */
   const detailOpenRef = useRef(false);
 
+  /** 最近一次终端路由：进入手机沙箱列表后仍用于恢复当前会话上下文。 */
+  const lastSandboxRouteRef = useRef<{ sandboxName: string; sessionId: string | null } | null>(null);
   /** 当前选中的沙箱名（没选中时为 null）。 */
   const selectedName = route.name === 'workbench-sandbox' ? route.sandboxName : null;
   /** 当前选中的终端会话标识。 */
   const activeSessionId = route.name === 'workbench-sandbox' ? route.sessionId : null;
+  if (route.name === 'workbench-sandbox') {
+    lastSandboxRouteRef.current = {
+      sandboxName: route.sandboxName,
+      sessionId: route.sessionId,
+    };
+  }
+  const mobileListRoute = lastSandboxRouteRef.current;
 
   /* ------------------------------------------------------------------ 列表 */
 
@@ -690,7 +699,14 @@ function WorkbenchView({
 
   if (viewportMode === 'mobile') {
     if (route.name === 'sandboxes') {
-      return <MobileSandboxesPage sandboxes={sandboxes} loading={loading} />;
+      return (
+        <MobileSandboxesPage
+          sandboxes={sandboxes}
+          loading={loading}
+          selectedName={mobileListRoute?.sandboxName ?? null}
+          sessionId={mobileListRoute?.sessionId ?? null}
+        />
+      );
     }
     if (route.name === 'settings') {
       return (

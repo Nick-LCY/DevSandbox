@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -207,7 +207,9 @@ export function TerminalView({
    */
   const termRef = useRef<Terminal | null>(null);
   /** 当前终端的虚拟按键入口；键条直接调用，不伪造 KeyboardEvent。 */
-  const virtualKeyHandlerRef = useRef<((key: VirtualTerminalKey) => void) | null>(null);
+  const virtualKeyHandlerRef = useRef<
+    ((key: VirtualTerminalKey, modifiers?: StickyTerminalModifiers) => void) | null
+  >(null);
   const stickyModifiersRef = useRef<StickyTerminalModifiers>(resetStickyTerminalModifiers());
   const [stickyModifiers, setStickyModifiers] = useState<StickyTerminalModifiers>(() =>
     resetStickyTerminalModifiers(),
@@ -231,6 +233,12 @@ export function TerminalView({
   /** 反馈接口走引用：换身份时不重建终端连接。 */
   const showRef = useRef(show);
   showRef.current = show;
+
+  const resetStickyModifiers = useCallback((): void => {
+    const next = resetStickyTerminalModifiers();
+    stickyModifiersRef.current = next;
+    setStickyModifiers(next);
+  }, []);
 
   const toggleStickyModifier = (modifier: StickyTerminalModifier): void => {
     setStickyModifiers((previous) => {
@@ -326,13 +334,12 @@ export function TerminalView({
     // 实例入口：可见性切换（refit）与焦点回填（focus）都在 effect 之外发生，
     // 通过这三个引用拿到连接闭包里的能力。
     termRef.current = term;
-    const resetStickyModifiers = (): void => {
-      const next = resetStickyTerminalModifiers();
-      stickyModifiersRef.current = next;
-      setStickyModifiers(next);
-    };
-    virtualKeyHandlerRef.current = (key: VirtualTerminalKey): void => {
-      const modifiers = stickyModifiersRef.current;
+    // 连接生命周期外也复用组件级 reset：按键序列结束时只在 pointerup / cancel / capture 丢失处复位。
+    virtualKeyHandlerRef.current = (
+      key: VirtualTerminalKey,
+      modifiersSnapshot?: StickyTerminalModifiers,
+    ): void => {
+      const modifiers = modifiersSnapshot ?? stickyModifiersRef.current;
       sendInput(
         encodeVirtualKey(key, {
           ctrl: modifiers.ctrl,
@@ -341,9 +348,6 @@ export function TerminalView({
           applicationCursorKeysMode: term.modes.applicationCursorKeysMode,
         }),
       );
-      if (hasStickyTerminalModifiers(modifiers)) {
-        resetStickyModifiers();
-      }
     };
     focusRef.current = (): void => {
       term.focus();
@@ -1070,10 +1074,11 @@ export function TerminalView({
       // 入口随连接一起失效：别把焦点塞进一个已经拆掉的终端。
       termRef.current = null;
       virtualKeyHandlerRef.current = null;
+      resetStickyModifiers();
       refitRef.current = null;
       focusRef.current = null;
     };
-  }, [sessionId, retryToken]);
+  }, [resetStickyModifiers, sessionId, retryToken]);
 
   /**
    * CSS 变量变化通常会触发终端挂载盒的 ResizeObserver；这里再直接订阅
@@ -1345,7 +1350,10 @@ export function TerminalView({
         mobile={mobile && active}
         modifiers={stickyModifiers}
         onToggleModifier={toggleStickyModifier}
-        onVirtualKey={(key) => virtualKeyHandlerRef.current?.(key)}
+        onVirtualKey={(key, modifiersSnapshot) =>
+          virtualKeyHandlerRef.current?.(key, modifiersSnapshot)
+        }
+        onVirtualKeySequenceEnd={resetStickyModifiers}
       />
     )}
     </>
