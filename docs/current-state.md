@@ -8,6 +8,7 @@
 
 - **控制台首屏加载与连接页打磨（console-polish）**：代码已合入 `origin/main`，用户手工验收已于 2026-12-06 通过；剩余事项仅为打 tag 与发布（远端最新 tag 仍为 `v0.3.0`）。详见 [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]]。
 - **控制台终端语音输入（voice-input）**：已立项，待拆任务。详见 [[prds/voice-input.md|控制台终端语音输入 PRD]]。
+- **手机端支持（mobile-support）**：已立项，待拆任务。详见 [[prds/mobile-support.md|手机端支持 PRD]]。
 
 ## 规划
 
