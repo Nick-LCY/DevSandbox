@@ -25,9 +25,22 @@ const ERROR_CODES = Object.freeze({
 });
 
 class WorkerError extends Error {
-  constructor(code) {
+  constructor(code, details = {}) {
     super(code);
     this.code = code;
+    Object.assign(this, details);
+  }
+}
+
+class UpstreamFailure extends WorkerError {
+  constructor(code, details = {}) {
+    super(code, {
+      step: details.step,
+      status: details.status ?? null,
+      cfErrors: details.cfErrors ?? [],
+      upstreamMessage: details.upstreamMessage ?? null,
+      networkFailure: details.networkFailure === true,
+    });
   }
 }
 
@@ -85,7 +98,7 @@ async function readJsonBody(request) {
   try {
     bytes = await request.arrayBuffer();
   } catch {
-    throw new WorkerError(ERROR_CODES.NETWORK_ERROR);
+    throw new WorkerError(ERROR_CODES.UNCLASSIFIED);
   }
   if (bytes.byteLength > MAX_REQUEST_BODY_BYTES) {
     throw new WorkerError(ERROR_CODES.PAYLOAD_TOO_LARGE);
@@ -132,9 +145,9 @@ function parseVerifyInput(body) {
   return { accountId: body.accountId.trim(), token: body.token.trim() };
 }
 
-function buildAccountRequest(accountId, token) {
+function buildAiModelsSearchRequest(accountId, token) {
   return new Request(
-    `${DEFAULT_UPSTREAM_BASE}/accounts/${encodeURIComponent(accountId)}`,
+    `${DEFAULT_UPSTREAM_BASE}/accounts/${encodeURIComponent(accountId)}/ai/models/search`,
     {
       method: 'GET',
       headers: { Authorization: `Bearer ${token}` },
@@ -168,7 +181,8 @@ function responseTextSuggestsTokenFailure(text) {
     lower.includes('token') ||
     lower.includes('authentication') ||
     lower.includes('unauthorized') ||
-    lower.includes('invalid credential')
+    lower.includes('invalid credential') ||
+    lower.includes('invalid request')
   );
 }
 
@@ -180,29 +194,51 @@ function classifyCloudflareFailure(status, responseBody, stage) {
   if (status === 429 || status === 402 || responseTextSuggestsQuota(bodyText)) {
     return ERROR_CODES.QUOTA_EXCEEDED;
   }
-  if (stage === 'account' && (status === 403 || status === 404)) {
+
+  if (stage === 'token_verify' && (status === 401 || status === 403)) {
+    return ERROR_CODES.TOKEN_INVALID;
+  }
+  if (stage === 'ai_models_search' && status === 401) {
+    return ERROR_CODES.TOKEN_INVALID;
+  }
+  if (stage === 'ai_models_search' && (status === 403 || status === 404)) {
     return ERROR_CODES.ACCOUNT_MISMATCH;
   }
-  if (status === 401 || (status === 403 && stage === 'token')) {
+
+  if (stage === 'token_verify' && responseTextSuggestsTokenFailure(bodyText)) {
     return ERROR_CODES.TOKEN_INVALID;
   }
-  if (status === 403 && responseTextSuggestsTokenFailure(bodyText)) {
+
+  if (status === 401 || (status === 403 && responseTextSuggestsTokenFailure(bodyText))) {
     return ERROR_CODES.TOKEN_INVALID;
   }
-  if (status === 403) {
-    // A generic forbidden response from the AI route means the token cannot
-    // use this account/model; only explicit token wording is TOKEN_INVALID.
+  if (status === 403 || (stage === 'ai_run' && status === 404)) {
     return ERROR_CODES.ACCOUNT_MISMATCH;
   }
   return ERROR_CODES.UNCLASSIFIED;
 }
 
-async function readUpstreamBody(response) {
+function upstreamErrors(value) {
+  return value !== null && typeof value === 'object' && Array.isArray(value.errors) ? value.errors : [];
+}
+
+function upstreamErrorCodes(value) {
+  return upstreamErrors(value)
+    .map(error => error?.code)
+    .filter(code => typeof code === 'number' || typeof code === 'string');
+}
+
+function upstreamErrorMessage(value) {
+  const message = upstreamErrors(value).find(error => typeof error?.message === 'string')?.message;
+  return message ?? null;
+}
+
+async function readUpstreamBody(response, step) {
   let text;
   try {
     text = await response.text();
   } catch {
-    throw new WorkerError(ERROR_CODES.NETWORK_ERROR);
+    throw new UpstreamFailure(ERROR_CODES.UNCLASSIFIED, { step, status: response.status });
   }
   if (!text) {
     return { text, value: null };
@@ -218,18 +254,69 @@ function apiEnvelopeFailed(value) {
   return value !== null && typeof value === 'object' && value.success === false;
 }
 
-async function fetchCloudflare(request, stage) {
+async function fetchCloudflare(request, step) {
   let response;
   try {
     response = await fetch(request);
   } catch {
-    throw new WorkerError(ERROR_CODES.NETWORK_ERROR);
+    throw new UpstreamFailure(ERROR_CODES.NETWORK_ERROR, {
+      step,
+      networkFailure: true,
+    });
   }
-  const body = await readUpstreamBody(response);
+  const body = await readUpstreamBody(response, step);
   if (!response.ok || apiEnvelopeFailed(body.value)) {
-    throw new WorkerError(classifyCloudflareFailure(response.status, body.text, stage));
+    throw new UpstreamFailure(classifyCloudflareFailure(response.status, body.text, step), {
+      step,
+      status: response.status,
+      cfErrors: upstreamErrorCodes(body.value),
+      upstreamMessage: upstreamErrorMessage(body.value),
+    });
   }
   return body.value;
+}
+
+function redactDiagnostic(value, input) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  return [input?.accountId, input?.token]
+    .filter(valueToRedact => typeof valueToRedact === 'string' && valueToRedact.length > 0)
+    .sort((left, right) => right.length - left.length)
+    .reduce((message, valueToRedact) => message.split(valueToRedact).join('[redacted]'), value);
+}
+
+function warnUpstreamFailure(endpoint, error, input, fallbackStep) {
+  if (!(error instanceof UpstreamFailure)) {
+    return;
+  }
+  console.warn(JSON.stringify({
+    endpoint,
+    step: error.step ?? fallbackStep,
+    status: error.status,
+    cfErrors: error.cfErrors,
+    message: redactDiagnostic(error.upstreamMessage, input),
+  }));
+}
+
+function errorHttpStatus(error) {
+  if (error instanceof UpstreamFailure && error.networkFailure) {
+    return 502;
+  }
+  switch (error?.code) {
+    case ERROR_CODES.TOKEN_INVALID:
+      return 401;
+    case ERROR_CODES.ACCOUNT_MISMATCH:
+      return 403;
+    case ERROR_CODES.QUOTA_EXCEEDED:
+      return 429;
+    case ERROR_CODES.PAYLOAD_TOO_LARGE:
+      return 413;
+    case ERROR_CODES.BAD_REQUEST:
+      return 400;
+    default:
+      return 500;
+  }
 }
 
 async function handleTranscription(request) {
@@ -244,16 +331,16 @@ async function handleTranscription(request) {
   }
 
   try {
-    const upstream = await fetchCloudflare(buildUpstreamRequest(input), 'transcription');
+    const upstream = await fetchCloudflare(buildUpstreamRequest(input), 'ai_run');
     const text = upstream?.result?.text ?? upstream?.text;
     if (typeof text !== 'string') {
       throw new WorkerError(ERROR_CODES.UNCLASSIFIED);
     }
     return jsonResponse(request, { ok: true, text });
   } catch (error) {
-    const code = error instanceof WorkerError ? error.code : ERROR_CODES.NETWORK_ERROR;
-    const status = code === ERROR_CODES.PAYLOAD_TOO_LARGE ? 413 : 502;
-    return errorResponse(request, code, status);
+    const code = error instanceof WorkerError ? error.code : ERROR_CODES.UNCLASSIFIED;
+    warnUpstreamFailure('stt', error, input, 'ai_run');
+    return errorResponse(request, code, errorHttpStatus(error));
   }
 }
 
@@ -269,14 +356,15 @@ async function handleVerify(request) {
   }
 
   try {
-    // First validate the token itself, then validate that it can read the target
-    // account.  Credentials are passed only to these in-flight requests.
-    await fetchCloudflare(buildTokenVerifyRequest(input.token), 'token');
-    await fetchCloudflare(buildAccountRequest(input.accountId, input.token), 'account');
+    // First validate the token itself, then validate Workers AI access to the
+    // target account. Credentials are passed only to these in-flight requests.
+    await fetchCloudflare(buildTokenVerifyRequest(input.token), 'token_verify');
+    await fetchCloudflare(buildAiModelsSearchRequest(input.accountId, input.token), 'ai_models_search');
     return jsonResponse(request, { ok: true });
   } catch (error) {
-    const code = error instanceof WorkerError ? error.code : ERROR_CODES.NETWORK_ERROR;
-    return errorResponse(request, code, 502);
+    const code = error instanceof WorkerError ? error.code : ERROR_CODES.UNCLASSIFIED;
+    warnUpstreamFailure('verify', error, input, 'token_verify');
+    return errorResponse(request, code, errorHttpStatus(error));
   }
 }
 

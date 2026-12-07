@@ -61,7 +61,7 @@ test('routes verify through token validation then account access', async () => {
   assert.deepEqual(await json(response), { ok: true });
   assert.deepEqual(calls.map(call => [call.method, new URL(call.url).pathname]), [
     ['GET', '/client/v4/user/tokens/verify'],
-    ['GET', '/client/v4/accounts/account'],
+    ['GET', '/client/v4/accounts/account/ai/models/search'],
   ]);
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'tauri://localhost');
 });
@@ -84,7 +84,7 @@ test('maps account access 403 to ACCOUNT_MISMATCH without exposing credentials',
     }),
   );
 
-  assert.equal(response.status, 502);
+  assert.equal(response.status, 403);
   assert.deepEqual(await json(response), { ok: false, code: 'ACCOUNT_MISMATCH' });
 });
 
