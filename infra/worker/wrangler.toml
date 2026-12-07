@@ -29,8 +29,9 @@ directory = "../../apps/web/frontend/dist"
 # 绑定名——脚本内经 `env.ASSETS` 访问（当前脚本不用它：资产请求不经 Worker）。
 binding = "ASSETS"
 
-# 资产请求**不经** Worker 函数（平台直出静态文件）。
-run_worker_first = false
+# 只有两个端点进入 Worker；静态资产仍由平台直出。
+# 使用显式路径数组后，命中路径的 OPTIONS 预检也会进入 Worker。
+run_worker_first = ["/edge/stt", "/edge/verify"]
 
 # 哈希路由（前端用 `#/sandboxes/...`）**不需要** SPA 回退规则 ⇒ none。
 not_found_handling = "none"

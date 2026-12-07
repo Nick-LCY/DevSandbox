@@ -2,12 +2,12 @@
 //!
 //! 三条口径（依据：ADR 0015 第 6 节 + 三期 PRD「工作包五」+ 任务 03 的完成标准）：
 //!
-//! 1. **`connect-src` 只放行「当前后端主机」**（host 级，不是 scheme 级）。
-//!    形态是 `http(s)://<后端host>:*` 与 `ws(s)://<后端host>:*`（端口用通配：
-//!    连的是「这台主机上的后端」，端口由用户自己填）。
+//! 1. **`connect-src` 只放行「当前后端主机」和构建期语音 Worker 主机**（均为 host 级）。
+//!    后端形态是 `http(s)://<后端host>:*` 与 `ws(s)://<后端host>:*`；语音端点是
+//!    构建期注入的具体 `https://<worker-host>` 来源。
 //!    **不放行 `http:` / `https:` / `ws:` / `wss:` 这类 scheme 通配**——
 //!    那等于「页面能往任意主机连」，CSP 就失去意义了。
-//!    真正的准入边界是**令牌与一次性票据**（后端侧校验），CSP 只管「页面能往哪台主机连」。
+//!    真正的准入边界是**令牌与一次性票据**（后端 / Worker 侧校验），CSP 只管页面能往哪台主机连。
 //!
 //! 2. **`script-src` 不放行 `unsafe-inline`**。
 //!    前端产物里有一段内联的防闪烁脚本（`index.html` 的主题脚本），它靠
@@ -49,6 +49,13 @@
 //! 别写成通用断言。
 
 use tauri::Url;
+
+/// 官方构建期语音端点。自托管 / 换域名构建可在编译时注入 VOICE_ENDPOINT。
+pub const DEFAULT_VOICE_ENDPOINT: &str = "https://dev.sankabox.com/edge/stt";
+const VOICE_ENDPOINT: &str = match option_env!("VOICE_ENDPOINT") {
+    Some(value) => value,
+    None => DEFAULT_VOICE_ENDPOINT,
+};
 
 /// 基线策略。
 ///
@@ -136,6 +143,31 @@ pub fn connect_sources(backend_base_url: Option<&str>) -> Vec<String> {
         format!("{scheme}://{host}:*"),
         format!("{ws_scheme}://{host}:*"),
     ]
+}
+
+/// 把构建期语音端点收敛为具体 HTTPS host 来源。
+///
+/// 不把路径写入 CSP，也不接受任意 scheme；缺省或非法注入值退回官方域名。
+pub fn voice_connect_sources() -> Vec<String> {
+    let raw = if Url::parse(VOICE_ENDPOINT)
+        .ok()
+        .is_some_and(|url| url.scheme() == "https" && url.host_str().is_some())
+    {
+        VOICE_ENDPOINT
+    } else {
+        DEFAULT_VOICE_ENDPOINT
+    };
+    let Ok(parsed) = Url::parse(raw) else {
+        return Vec::new();
+    };
+    let Some(host) = parsed.host_str() else {
+        return Vec::new();
+    };
+    let authority = match parsed.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    };
+    vec![format!("https://{authority}")]
 }
 
 /// 改写策略里的 `connect-src`。
@@ -248,6 +280,25 @@ mod tests {
     fn 没有后端基址时不补来源() {
         assert!(connect_sources(None).is_empty());
         assert!(connect_sources(Some("  ")).is_empty());
+    }
+
+    #[test]
+    fn 构建期语音来源是具体官方_https_host() {
+        let sources = voice_connect_sources();
+        assert_eq!(sources, vec!["https://dev.sankabox.com"]);
+        assert!(sources.iter().all(|source| source != "https:"));
+        assert!(sources.iter().all(|source| !source.contains("/edge")));
+    }
+
+    #[test]
+    fn 语音来源能与后端来源一起写入_connect_src() {
+        let mut sources = connect_sources(Some("http://10.0.0.5:8000"));
+        sources.extend(voice_connect_sources());
+        let policy = apply_dynamic_csp(BASE_CSP, &sources);
+        let connect_sources = connect_src_sources(&policy);
+        assert!(connect_sources.contains(&"https://dev.sankabox.com".to_string()));
+        assert!(connect_sources.contains(&"http://10.0.0.5:*".to_string()));
+        assert!(!connect_sources.iter().any(|source| source == "https:"));
     }
 
     #[test]

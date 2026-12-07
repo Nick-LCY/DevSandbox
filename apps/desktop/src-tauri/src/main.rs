@@ -26,7 +26,8 @@ use tauri::webview::WebviewWindowBuilder;
 use tauri::WebviewUrl;
 
 use csp::{
-    apply_dynamic_csp, connect_sources, needs_csp_reload, normalize_base_url, BASE_CSP,
+    apply_dynamic_csp, connect_sources, needs_csp_reload, normalize_base_url,
+    voice_connect_sources, BASE_CSP,
 };
 use download::DownloadManager;
 use forward::ForwardManager;
@@ -150,7 +151,11 @@ fn main() {
                         let mut guard = lock_state(&csp_state);
                         let desired = guard.desired.clone();
                         guard.loaded = desired.clone();
-                        connect_sources(desired.as_deref())
+                        let mut sources = connect_sources(desired.as_deref());
+                        // The voice Worker is a build-time absolute HTTPS host,
+                        // independent from the user-configured backend host.
+                        sources.extend(voice_connect_sources());
+                        sources
                     };
                     let headers = response.headers_mut();
                     match headers.get_mut("Content-Security-Policy") {
