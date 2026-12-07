@@ -187,6 +187,7 @@ test.describe('终端交互增强', () => {
       'page-settings-tab-general',
       'page-settings-tab-proxy',
       'page-settings-tab-templates',
+      'page-settings-tab-voice',
     ]);
     await expect(page.getByTestId('page-settings-tab-general')).toHaveText('通用设置');
     await expect(page.getByTestId('page-settings-tab-general')).toHaveAttribute('data-active', '');

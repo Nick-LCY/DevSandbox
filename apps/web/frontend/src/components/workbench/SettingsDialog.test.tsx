@@ -1169,15 +1169,18 @@ describe('设置抽屉的连接配置区', () => {
     );
 
     fireEvent.change(screen.getByTestId('page-settings-voice-account-id-input'), {
-      target: { value: 'account' },
+      target: { value: '0123456789abcdef0123456789abcdef' },
     });
     fireEvent.change(screen.getByTestId('page-settings-voice-token-input'), {
-      target: { value: 'token' },
+      target: { value: 'voice-test-token-123456' },
     });
     fireEvent.click(screen.getByTestId('page-settings-voice-test-button'));
 
     await waitFor(() =>
-      expect(mocks.verifyVoiceCredentials).toHaveBeenCalledWith({ accountId: 'account', token: 'token' }),
+      expect(mocks.verifyVoiceCredentials).toHaveBeenCalledWith({
+        accountId: '0123456789abcdef0123456789abcdef',
+        token: 'voice-test-token-123456',
+      }),
     );
     await waitFor(() => expect((voiceSwitch as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(voiceSwitch);
@@ -1188,6 +1191,33 @@ describe('设置抽屉的连接配置区', () => {
     });
     expect((voiceSwitch as HTMLButtonElement).disabled).toBe(true);
     expect((voiceSwitch as HTMLButtonElement).getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('语音 tab：非法 Account ID 或过短 Token 只显示本地格式提示，不发请求', async () => {
+    window.localStorage.removeItem('sandbox-console-voice-preferences-v1');
+    renderDialog();
+    switchTab('page-settings-tab-voice');
+
+    fireEvent.change(screen.getByTestId('page-settings-voice-account-id-input'), {
+      target: { value: 'not-an-account-id' },
+    });
+    fireEvent.change(screen.getByTestId('page-settings-voice-token-input'), {
+      target: { value: 'short-token' },
+    });
+    fireEvent.click(screen.getByTestId('page-settings-voice-test-button'));
+
+    expect(mocks.verifyVoiceCredentials).not.toHaveBeenCalled();
+    const toast = await screen.findByTestId('page-toast-item');
+    expect(toast.getAttribute('data-toast-kind')).toBe('error');
+    expect(toast.getAttribute('data-toast-source')).toBe('voice-settings');
+    expect(toast.textContent).toContain('Account ID 应为 32 位十六进制字符');
+
+    fireEvent.change(screen.getByTestId('page-settings-voice-account-id-input'), {
+      target: { value: '0123456789abcdef0123456789abcdef' },
+    });
+    fireEvent.click(screen.getByTestId('page-settings-voice-test-button'));
+    await waitFor(() => expect(toast.textContent).toContain('API Token 包含空白字符或长度异常'));
+    expect(mocks.verifyVoiceCredentials).not.toHaveBeenCalled();
   });
 
   it('语音 tab：Token 输入默认隐藏且可切换显隐', () => {
