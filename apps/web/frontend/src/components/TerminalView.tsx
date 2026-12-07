@@ -535,8 +535,24 @@ export function TerminalView({
     //   （Ctrl+C 必须能到 pty，Ctrl+V 仍然是字面量 0x16）；
     // - Ctrl+Shift+C / Ctrl+Shift+V：走系统剪贴板，不进容器。
     term.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
+      const action = classifyTerminalShortcut({
+        key: event.key,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+      }, {
+        shiftEnterEnabled: terminalPreferencesRef.current.shiftEnterEscape,
+      });
       const sticky = stickyModifiersRef.current;
-      if (hasStickyTerminalModifiers(sticky)) {
+      if (
+        hasStickyTerminalModifiers(sticky) &&
+        !event.altKey &&
+        !event.metaKey &&
+        action !== 'reserved' &&
+        action !== 'copy' &&
+        action !== 'paste'
+      ) {
         if (event.key === 'Control' || event.key === 'Shift' || event.key === 'Alt' || event.key === 'Meta') {
           return true;
         }
@@ -582,15 +598,6 @@ export function TerminalView({
         return false;
       }
 
-      const action = classifyTerminalShortcut({
-        key: event.key,
-        ctrlKey: event.ctrlKey,
-        metaKey: event.metaKey,
-        altKey: event.altKey,
-        shiftKey: event.shiftKey,
-      }, {
-        shiftEnterEnabled: terminalPreferencesRef.current.shiftEnterEscape,
-      });
       if (action === 'reserved' || action === 'plain') {
         return true;
       }

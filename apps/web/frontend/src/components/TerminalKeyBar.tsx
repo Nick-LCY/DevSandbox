@@ -11,6 +11,8 @@ import type { VirtualTerminalKey } from '../lib/terminal-key-encoding';
 
 const REPEAT_DELAY_MS = 100;
 const REPEAT_INTERVAL_MS = 100;
+/** pointerdown 之后到达的 click 在这个窗口内视为同一次点击，不重复发送。 */
+const POINTER_CLICK_SUPPRESS_MS = 1000;
 
 const KEY_DEFINITIONS: Array<{
   key: VirtualTerminalKey | StickyTerminalModifier;
@@ -84,7 +86,16 @@ export function TerminalKeyBar({
   const keyboardOpen = useKeyboardOpen();
   const coarsePointer = useCoarsePointer();
   const repeatRef = useRef<RepeatState | null>(null);
-  const pointerActionRef = useRef(false);
+  /**
+   * 已经由 pointerdown 处理过的按键（按键 → 处理时刻）。
+   *
+   * pointerdown 里已经发过字节 / 切过修饰键，随后到达的 click 不能再做一遍
+   * （否则一次点击会发两份）。**按键级记录**：先点方向键再点 Ctrl 时，两个
+   * click 各自抑制自己的那一次，不会互相吞掉。
+   *
+   * 记录带时刻：键盘 / 辅助技术触发的 click（没有对应的 pointerdown）不受影响。
+   */
+  const pointerHandledRef = useRef(new Map<string, number>());
 
   const stopRepeat = useCallback(() => {
     const repeat = repeatRef.current;
@@ -121,7 +132,7 @@ export function TerminalKeyBar({
       event: React.PointerEvent<HTMLButtonElement>,
     ) => {
       event.preventDefault();
-      pointerActionRef.current = true;
+      pointerHandledRef.current.set(String(key), Date.now());
       stopRepeat();
       if (kind === 'modifier') {
         onToggleModifier(key as StickyTerminalModifier);
@@ -161,8 +172,9 @@ export function TerminalKeyBar({
     ) => {
       // Pointer activation already happened in pointerdown. Keep click as a keyboard /
       // assistive-technology fallback without sending a second byte sequence.
-      if (pointerActionRef.current) {
-        pointerActionRef.current = false;
+      const handledAt = pointerHandledRef.current.get(String(key));
+      pointerHandledRef.current.delete(String(key));
+      if (handledAt !== undefined && Date.now() - handledAt < POINTER_CLICK_SUPPRESS_MS) {
         return;
       }
       if (kind === 'modifier') {

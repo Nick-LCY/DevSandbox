@@ -128,6 +128,19 @@ describe('TerminalKeyBar', () => {
     expect(onVirtualKey).toHaveBeenCalledTimes(4);
   });
 
+  it('pointerdown 后的 click 不重复发送；别的按键的 click 不被误吞', () => {
+    const { onVirtualKey, onToggleModifier } = renderBar();
+    const up = screen.getByTestId('terminal-key-ArrowUp');
+
+    fireEvent.pointerDown(up, { pointerId: 1 });
+    fireEvent.click(up);
+    expect(onVirtualKey).toHaveBeenCalledTimes(1);
+
+    // 先按方向键、再点 Ctrl：Ctrl 的 click 不能被方向键的 pointerdown 吞掉。
+    fireEvent.click(screen.getByTestId('terminal-key-ctrl'));
+    expect(onToggleModifier).toHaveBeenCalledWith('ctrl');
+  });
+
   it('pointercancel / lostpointercapture 与卸载都会清理连发定时器', () => {
     const { onVirtualKey } = renderBar();
     const down = screen.getByTestId('terminal-key-ArrowDown');
