@@ -11,6 +11,7 @@ import { defineConfig } from 'vite';
 // 「连接配置」的后端地址，不是改这个环境变量。
 // 生产构建产物由独立静态源提供（后端只提供 /api，不托管前端）。
 const backend = process.env.BACKEND_URL ?? 'http://127.0.0.1:8000';
+const voiceProxyTarget = process.env.VOICE_PROXY_TARGET ?? 'http://127.0.0.1:8787';
 
 export default defineConfig({
   // 相对路径基址：产物里的资源引用是 `./assets/...` 而不是 `/assets/...`。
@@ -38,6 +39,11 @@ export default defineConfig({
         target: backend,
         changeOrigin: true,
         ws: true,
+      },
+      // 本地语音请求经 Vite 转发到 wrangler dev，保持页面同源并绕过开发态 CORS。
+      '/edge': {
+        target: voiceProxyTarget,
+        changeOrigin: true,
       },
     },
   },
