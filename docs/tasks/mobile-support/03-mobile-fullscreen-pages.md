@@ -77,7 +77,7 @@ pnpm exec vitest run \
 
 ## 完成记录
 
-- 提交哈希：`9bdbd39`（`feat(web): 手机沙箱列表与设置全屏页`；本记录随后作为文档收尾提交）
+- 提交哈希：`9bdbd39`（`feat(web): 手机沙箱列表与设置全屏页`）及 `7f8d77b`（`test(web): 补齐手机沙箱列表测试数据`）；本记录所在文档提交为后续收尾提交。
 - 改动文件：
   - `apps/web/frontend/src/components/workbench/Workbench.tsx`
   - `apps/web/frontend/src/components/workbench/SettingsDialog.tsx`
