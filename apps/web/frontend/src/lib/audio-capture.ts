@@ -7,6 +7,33 @@ export const VOICE_MIN_RECORDING_MS = MIN_RECORDING_MS;
 export const MICROPHONE_ERROR_MESSAGE =
   '无法访问麦克风，这是浏览器或系统权限问题，请允许本页面使用麦克风后重试。';
 
+export interface PcmLoudness {
+  rmsDbfs: number;
+  peakDbfs: number;
+}
+
+function dbfs(value: number): number {
+  return value === 0 ? Number.NEGATIVE_INFINITY : 20 * Math.log10(value);
+}
+
+/** Measure the final signed 16-bit PCM without retaining or logging the samples. */
+export function measurePcmLoudness(pcm: Int16Array): PcmLoudness {
+  if (pcm.length === 0) {
+    return { rmsDbfs: Number.NEGATIVE_INFINITY, peakDbfs: Number.NEGATIVE_INFINITY };
+  }
+  let sumSquares = 0;
+  let peak = 0;
+  for (const sample of pcm) {
+    const normalized = Math.abs(sample) / 0x8000;
+    sumSquares += normalized * normalized;
+    peak = Math.max(peak, normalized);
+  }
+  return {
+    rmsDbfs: dbfs(Math.sqrt(sumSquares / pcm.length)),
+    peakDbfs: dbfs(peak),
+  };
+}
+
 /** Convert a normalized audio sample to signed 16-bit PCM. */
 function floatToPcm16(value: number): number {
   const sample = Math.max(-1, Math.min(1, value));
@@ -157,6 +184,8 @@ export interface AudioCaptureResult {
   audioBase64: string;
   durationMs: number;
   sampleCount: number;
+  rmsDbfs: number;
+  peakDbfs: number;
 }
 
 export interface AudioCaptureSession {
@@ -310,6 +339,7 @@ export async function startAudioCapture(): Promise<AudioCaptureSession> {
     const pcmBlob = new Blob(parts, { type: 'audio/pcm' });
     const pcmBytes = new Uint8Array(await pcmBlob.arrayBuffer());
     const pcm = new Int16Array(pcmBytes.buffer, pcmBytes.byteOffset, Math.floor(pcmBytes.byteLength / 2));
+    const { rmsDbfs, peakDbfs } = measurePcmLoudness(pcm);
     const wavBytes = encodePcm16Wav(pcm);
     const wavBuffer = new ArrayBuffer(wavBytes.byteLength);
     new Uint8Array(wavBuffer).set(wavBytes);
@@ -319,6 +349,8 @@ export async function startAudioCapture(): Promise<AudioCaptureSession> {
       audioBase64: encodeBase64(wavBytes),
       durationMs: durationMsFromSampleCount(sampleCount),
       sampleCount,
+      rmsDbfs,
+      peakDbfs,
     };
   };
 

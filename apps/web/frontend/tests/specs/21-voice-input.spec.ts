@@ -72,6 +72,8 @@ async function pressAndRelease(page: Page, durationMs = 650): Promise<void> {
   await button.dispatchEvent('pointerdown', { pointerId: 1, clientX: 100, clientY: 100 });
   await page.waitForTimeout(150);
   await expect(button).toHaveAttribute('aria-label', '语音输入：松开结束录音', { timeout: 10_000 });
+  await expect(button).toHaveClass(/voice-recording-ripple/);
+  await expect(button).not.toHaveClass(/bg-status-failed/);
   await page.waitForTimeout(durationMs);
   await button.dispatchEvent('pointerup', { pointerId: 1, clientX: 100, clientY: 100 });
 }
@@ -161,7 +163,8 @@ test.describe('控制台终端语音输入', () => {
 
     await pressAndRelease(page);
     const button = page.getByTestId('page-terminal-voice-button');
-    await expect(button).toBeDisabled();
+    await expect(button).toHaveAttribute('aria-disabled', 'true');
+    await expect(button).not.toBeDisabled();
     await selectTerminal(page, secondSessionId);
     await waitForSttRequest();
     await selectTerminal(page, firstSessionId);
@@ -309,6 +312,20 @@ test.describe('控制台终端语音输入', () => {
     await expectTerminalText(page, sessionId, 'AFTER_DRAG');
   });
 
+  test.describe('静音假麦克风', () => {
+    test('全零 WAV 不产生转写请求且静默结束', async ({ page }) => {
+      const sessionId = await prepareVoiceSession(page);
+      await configureVoiceServer({ text: 'SILENCE_SHOULD_NOT_APPEAR' });
+
+      await pressAndRelease(page);
+      await page.waitForTimeout(800);
+
+      expect(await sttRequests()).toHaveLength(0);
+      await expect(page.getByTestId('page-terminal-voice-error')).toHaveCount(0);
+      await expectTerminalTextAbsent(page, sessionId, 'SILENCE_SHOULD_NOT_APPEAR', 2_000);
+    });
+  });
+
   test('悬浮框视觉覆盖区域仍把交互交给终端，按钮可点击', async ({ page }) => {
     const sessionId = await prepareVoiceSession(page);
     await typeInTerminalWithoutClick(page, sessionId, 'seq 1 100');
@@ -336,7 +353,7 @@ test.describe('控制台终端语音输入', () => {
 
     const viewport = surfaceOf(page, sessionId).locator('.xterm-viewport');
     await expect(viewport).toHaveCount(1);
-    await page.mouse.move(point!.x, point!.y);
+    await page.mouse.move(point.x, point.y);
     await page.mouse.wheel(0, -400);
     await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 

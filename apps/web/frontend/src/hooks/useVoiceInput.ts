@@ -5,6 +5,7 @@ import {
   MICROPHONE_ERROR_MESSAGE,
   isRecordingLongEnough,
   startAudioCapture,
+  type AudioCaptureResult,
   type AudioCaptureSession,
 } from '../lib/audio-capture';
 import {
@@ -47,6 +48,13 @@ export interface UseVoiceInputOptions {
 export interface VoiceStartOptions {
   /** Monotonic time of the user's pointerdown, used for duration semantics. */
   startedAt?: number;
+}
+
+export const SILENCE_RMS_DBFS = -45;
+export const SILENCE_PEAK_DBFS = -38;
+
+function isSilentRecording(result: Pick<AudioCaptureResult, 'rmsDbfs' | 'peakDbfs'>): boolean {
+  return result.rmsDbfs < SILENCE_RMS_DBFS && result.peakDbfs < SILENCE_PEAK_DBFS;
 }
 
 function contextEquals(left: VoiceRecordingContext, right: VoiceRecordingContext): boolean {
@@ -191,6 +199,12 @@ export function useVoiceInput({
       const durationMs = Math.max(result.durationMs, pointerDurationMs);
       recordingStartedAtRef.current = null;
       if (!isRecordingLongEnough(durationMs)) {
+        recordingContextRef.current = null;
+        setVoiceStatus('idle');
+        onFinishRef.current?.();
+        return;
+      }
+      if (isSilentRecording(result)) {
         recordingContextRef.current = null;
         setVoiceStatus('idle');
         onFinishRef.current?.();

@@ -174,6 +174,23 @@ describe('VoiceOverlay', () => {
     expect(unpin).toHaveBeenCalledWith('session-a');
   });
 
+  it('录音态保持成功绿并显示水波类名，转写态不显示水波', () => {
+    voiceMock.status = 'recording';
+    renderOverlay();
+    const recordingButton = screen.getByTestId('page-terminal-voice-button');
+    expect(recordingButton.className).toContain('bg-success');
+    expect(recordingButton.className).toContain('voice-recording-ripple');
+    expect(recordingButton.className).not.toContain('bg-status-failed');
+
+    cleanup();
+    voiceMock.status = 'transcribing';
+    renderOverlay();
+    const transcribingButton = screen.getByTestId('page-terminal-voice-button');
+    expect(transcribingButton.className).toContain('bg-success');
+    expect(transcribingButton.className).not.toContain('voice-recording-ripple');
+    expect(transcribingButton.getAttribute('aria-disabled')).toBe('true');
+  });
+
   it('转写期间不触发录音，但仍可拖拽并持久化位置', () => {
     voiceMock.status = 'transcribing';
     const { onPreferencesChange } = renderOverlay();

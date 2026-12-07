@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 import { defineConfig, devices } from '@playwright/test';
 
-import { STORAGE_STATE_FILE } from './helpers/paths';
+import { STORAGE_STATE_FILE, VOICE_SILENCE_WAV_FILE } from './helpers/paths';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ARTIFACTS = path.join(HERE, 'artifacts');
@@ -89,6 +89,22 @@ export default defineConfig({
         launchOptions: {
           // 只对验收浏览器启用 Chromium 假麦克风，不影响开发浏览器或桌面形态。
           args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+        },
+      },
+      grepInvert: /全零 WAV/,
+    },
+    {
+      name: 'voice-silent',
+      testMatch: '**/21-voice-input.spec.ts',
+      grep: /全零 WAV/,
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: {
+          args: [
+            '--use-fake-device-for-media-stream',
+            '--use-fake-ui-for-media-stream',
+            `--use-file-for-fake-audio-capture=${VOICE_SILENCE_WAV_FILE}`,
+          ],
         },
       },
     },

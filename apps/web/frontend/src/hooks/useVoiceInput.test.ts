@@ -4,13 +4,19 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { useVoiceInput } from './useVoiceInput';
 
-function captureResult(durationMs: number, audioBase64 = 'd2F2'): {
+function captureResult(
+  durationMs: number,
+  audioBase64 = 'd2F2',
+  loudness: { rmsDbfs: number; peakDbfs: number } = { rmsDbfs: -25, peakDbfs: -20 },
+): {
   wav: Blob;
   audioBase64: string;
   durationMs: number;
   sampleCount: number;
+  rmsDbfs: number;
+  peakDbfs: number;
 } {
-  return { wav: new Blob(), audioBase64, durationMs, sampleCount: 1 };
+  return { wav: new Blob(), audioBase64, durationMs, sampleCount: 1, ...loudness };
 }
 
 describe('useVoiceInput', () => {
@@ -35,6 +41,33 @@ describe('useVoiceInput', () => {
     expect(stop).toHaveBeenCalledTimes(1);
     expect(transcribe).not.toHaveBeenCalled();
     expect(onResult).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('idle');
+  });
+
+  it.each([
+    ['全零 PCM', -Infinity, -Infinity, false],
+    ['约 -70 dBFS 极低噪声', -70, -70, false],
+    ['约 -25 dBFS 正常语音', -25, -25, true],
+    ['RMS -50 dBFS 但峰值 -20 dBFS 的瞬态', -50, -20, true],
+  ])('%s 在请求边界按双条件过滤', async (_label, rmsDbfs, peakDbfs, shouldUpload) => {
+    const transcribe = vi.fn().mockResolvedValue('transcribed');
+    const { result } = renderHook(() =>
+      useVoiceInput({
+        accountId: 'account',
+        token: 'token',
+        enabled: true,
+        capture: vi.fn().mockResolvedValue({
+          stop: vi.fn().mockResolvedValue(captureResult(400, 'pcm-wav', { rmsDbfs, peakDbfs })),
+          discard: vi.fn(),
+        }),
+        transcribe,
+      }),
+    );
+
+    await act(async () => result.current.start());
+    await act(async () => result.current.stop());
+
+    expect(transcribe).toHaveBeenCalledTimes(shouldUpload ? 1 : 0);
     expect(result.current.status).toBe('idle');
   });
 

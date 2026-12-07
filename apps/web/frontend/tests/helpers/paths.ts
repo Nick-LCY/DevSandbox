@@ -30,6 +30,9 @@ export const RUNTIME_DIR = path.join(TESTS_DIR, '.runtime');
  */
 export const STORAGE_STATE_FILE = path.join(RUNTIME_DIR, 'storage-state.json');
 
+/** 静音 WAV：由 global setup 生成，供单条假麦克风静音验收覆盖使用。 */
+export const VOICE_SILENCE_WAV_FILE = path.join(RUNTIME_DIR, 'voice-silence.wav');
+
 /** 命令行入口（apps/cli/sandboxctl.py，单文件薄壳）。 */
 export const CLI_PATH = path.join(APPS_DIR, 'cli', 'sandboxctl.py');
 /** 核心包所在的 uv 项目（apps/core）：命令行用它的环境跑。 */

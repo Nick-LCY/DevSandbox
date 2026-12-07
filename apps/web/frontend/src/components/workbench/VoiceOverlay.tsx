@@ -473,7 +473,7 @@ export function VoiceOverlay({
   return (
     <div
       ref={containerRef}
-      className="pointer-events-none absolute inset-0 z-30"
+      className="pointer-events-none absolute inset-0 z-30 overflow-hidden"
       data-testid="page-terminal-voice-overlay"
     >
       <div
@@ -493,10 +493,8 @@ export function VoiceOverlay({
         <button
           ref={buttonRef}
           type="button"
-          className={`pointer-events-auto relative flex size-14 items-center justify-center rounded-full shadow-lg transition-[background-color,opacity,transform] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none ${
-            recording
-              ? 'bg-status-failed text-white'
-              : 'bg-muted text-foreground hover:bg-accent'
+          className={`pointer-events-auto relative flex size-14 items-center justify-center rounded-full bg-success text-primary-foreground shadow-lg transition-[background-color,opacity,transform] hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none ${
+            recording ? 'voice-recording-ripple' : ''
           } ${transcribing ? 'cursor-move opacity-60' : ''}`}
           aria-label={statusLabel(voice.status)}
           aria-disabled={transcribing}
@@ -510,12 +508,6 @@ export function VoiceOverlay({
           onKeyDown={handleKeyDown}
           onKeyUp={handleKeyUp}
         >
-          {recording && (
-            <span
-              className="pointer-events-none absolute -inset-1 rounded-full border-2 border-status-failed/50 animate-status-pulse"
-              aria-hidden="true"
-            />
-          )}
           {transcribing ? (
             <Loader2 className="size-5 animate-spin" aria-hidden="true" />
           ) : (

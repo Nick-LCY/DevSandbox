@@ -6,6 +6,7 @@ import {
   encodePcm16Wav,
   encodePcm16WavBase64,
   isRecordingLongEnough,
+  measurePcmLoudness,
   resampleToPcm16,
 } from './audio-capture';
 
@@ -39,6 +40,20 @@ describe('voice audio pure functions', () => {
     expect(isRecordingLongEnough(399.99)).toBe(false);
     expect(isRecordingLongEnough(400)).toBe(true);
   });
+
+  it('measures final Int16 PCM loudness in dBFS', () => {
+    expect(measurePcmLoudness(new Int16Array([0, 0]))).toEqual({
+      rmsDbfs: Number.NEGATIVE_INFINITY,
+      peakDbfs: Number.NEGATIVE_INFINITY,
+    });
+    expect(measurePcmLoudness(new Int16Array([Math.round(0x8000 * 10 ** (-70 / 20))]))).toEqual(
+      expect.objectContaining({ rmsDbfs: expect.closeTo(-70, 0.1), peakDbfs: expect.closeTo(-70, 0.1) }),
+    );
+    expect(measurePcmLoudness(new Int16Array([Math.round(0x8000 * 10 ** (-25 / 20))]))).toEqual(
+      expect.objectContaining({ rmsDbfs: expect.closeTo(-25, 0.1), peakDbfs: expect.closeTo(-25, 0.1) }),
+    );
+  });
+
 
   it('encodes WAV bytes as base64', () => {
     const pcm = new Int16Array([0]);
