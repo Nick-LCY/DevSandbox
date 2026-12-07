@@ -130,7 +130,7 @@ export function TemplateManager() {
           onClick={() => void load()}
           disabled={loading}
           data-testid="page-settings-template-refresh-button"
-          className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+          className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8"
         >
           {loading ? (
             <>
@@ -205,7 +205,7 @@ export function TemplateManager() {
                       // 空名禁提交：按钮直接禁用。
                       disabled={renaming || renameDraft.trim() === ''}
                       data-testid="page-settings-template-rename-save-button"
-                      className="inline-flex h-7 items-center justify-center rounded-lg border border-transparent bg-primary px-2 text-[12.5px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                      className="inline-flex h-7 items-center justify-center rounded-lg border border-transparent bg-primary px-2 text-[12.5px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8"
                     >
                       {renaming ? (
                         <>
@@ -221,7 +221,7 @@ export function TemplateManager() {
                       onClick={cancelRename}
                       disabled={renaming}
                       data-testid="page-settings-template-rename-cancel-button"
-                      className="inline-flex h-7 items-center justify-center rounded-lg border border-border bg-background px-2 text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                      className="inline-flex h-7 items-center justify-center rounded-lg border border-border bg-background px-2 text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8"
                     >
                       取消
                     </button>
@@ -244,7 +244,7 @@ export function TemplateManager() {
                       type="button"
                       onClick={() => startRename(template)}
                       data-testid="page-settings-template-rename-button"
-                      className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                      className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-desktop:min-h-8"
                     >
                       <Pencil className="size-3.5" aria-hidden="true" />
                       重命名
@@ -253,7 +253,7 @@ export function TemplateManager() {
                       type="button"
                       onClick={() => setDeleteTarget(template)}
                       data-testid="page-settings-template-delete-button"
-                      className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-destructive/40 px-2 text-[12.5px] text-destructive transition-colors hover:bg-destructive-soft focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                      className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-destructive/40 px-2 text-[12.5px] text-destructive transition-colors hover:bg-destructive-soft focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-desktop:min-h-8"
                     >
                       <Trash2 className="size-3.5" aria-hidden="true" />
                       删除

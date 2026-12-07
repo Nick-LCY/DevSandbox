@@ -185,6 +185,8 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
               id="connection-base-url"
               value={baseUrl}
               autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
               spellCheck={false}
               placeholder={DEFAULT_BACKEND_BASE_URL}
               onChange={(event) => setBaseUrl(event.target.value)}
@@ -204,6 +206,8 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
               type="password"
               value={token}
               autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
               spellCheck={false}
               placeholder="粘贴后端部署处的访问令牌"
               onChange={(event) => setToken(event.target.value)}

@@ -517,6 +517,8 @@ export function SettingsContent({
                   id="settings-voice-account-id"
                   value={voicePreferences.accountId}
                   autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
                   spellCheck={false}
                   onChange={(event) =>
                     invalidateVoiceTest({ accountId: normalizeVoiceAccountId(event.target.value) })
@@ -537,6 +539,8 @@ export function SettingsContent({
                     type={voiceTokenVisible ? 'text' : 'password'}
                     value={voicePreferences.token}
                     autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
                     spellCheck={false}
                     className="pr-10"
                     onChange={(event) =>
@@ -548,7 +552,7 @@ export function SettingsContent({
                     type="button"
                     aria-label={voiceTokenVisible ? '隐藏 API Token' : '显示 API Token'}
                     onClick={() => setVoiceTokenVisible((visible) => !visible)}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-desktop:size-8 max-desktop:p-0"
                     data-testid="page-settings-voice-token-visibility-button"
                   >
                     {voiceTokenVisible ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
@@ -679,6 +683,8 @@ export function SettingsContent({
                   id="settings-connection-base-url"
                   value={baseUrl}
                   autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
                   spellCheck={false}
                   placeholder={DEFAULT_BACKEND_BASE_URL}
                   onChange={(event) => setBaseUrl(event.target.value)}
@@ -698,6 +704,8 @@ export function SettingsContent({
                   type="password"
                   value={token}
                   autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
                   spellCheck={false}
                   placeholder="粘贴后端部署处的访问令牌"
                   onChange={(event) => setToken(event.target.value)}

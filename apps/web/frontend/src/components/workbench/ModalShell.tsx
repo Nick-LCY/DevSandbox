@@ -97,7 +97,7 @@ export function ModalShell({
           <DialogClose
             disabled={closeDisabled}
             aria-label="关闭"
-            className="grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+            className="grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:size-8"
           >
             <X className="size-4" aria-hidden="true" />
           </DialogClose>

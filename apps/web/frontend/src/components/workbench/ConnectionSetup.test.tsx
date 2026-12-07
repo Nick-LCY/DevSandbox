@@ -86,6 +86,21 @@ afterEach(() => {
 });
 
 describe('引导面板的连接配置', () => {
+  it('连接凭据关闭手机输入法自动改写，并保留 autocomplete=off', async () => {
+    renderSetup();
+
+    const inputs = [
+      await screen.findByTestId('page-connection-base-url-input'),
+      screen.getByTestId('page-connection-token-input'),
+    ];
+    for (const input of inputs) {
+      expect(input.getAttribute('autocomplete')).toBe('off');
+      expect(input.getAttribute('autocapitalize')).toBe('none');
+      expect(input.getAttribute('autocorrect')).toBe('off');
+      expect(input.getAttribute('spellcheck')).toBe('false');
+    }
+  });
+
   it('网页形态：后端地址可编辑（不再是只读）', async () => {
     renderSetup();
 

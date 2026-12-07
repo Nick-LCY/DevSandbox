@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+
+import { render, screen, cleanup } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { TerminalTabs, type TerminalTabItem } from './TerminalTabs';
+
+const tabs: TerminalTabItem[] = [
+  { id: 'session-1', title: '终端 1', state: 'running' },
+];
+
+afterEach(cleanup);
+
+function renderTabs(mobile: boolean) {
+  return render(
+    <TerminalTabs
+      tabs={tabs}
+      activeId="session-1"
+      statusLabel="已连接"
+      busy={false}
+      sandboxRunning
+      fullscreen={false}
+      activeTabKind="terminal"
+      mobile={mobile}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+      onNew={vi.fn()}
+      onSelectTabKind={vi.fn()}
+      onToggleFullscreen={vi.fn()}
+    />,
+  );
+}
+
+describe('TerminalTabs', () => {
+  it('手机标签高 36px，关闭、新建、全屏入口有 32px 触控目标', () => {
+    renderTabs(true);
+
+    const tab = screen.getByTestId('page-sandbox-detail-terminal-tab');
+    expect(tab.className).toContain('max-desktop:h-9');
+    expect(screen.getByTestId('page-sandbox-detail-terminal-tab-select').className).toContain(
+      'max-desktop:min-h-8',
+    );
+    expect(screen.getByTestId('page-sandbox-detail-terminal-tab-close').className).toContain(
+      'max-desktop:size-8',
+    );
+    expect(screen.getByTestId('page-sandbox-detail-terminal-new-button').className).toContain(
+      'max-desktop:size-8',
+    );
+    expect(screen.getByTestId('page-sandbox-detail-terminal-fullscreen-button').className).toContain(
+      'max-desktop:size-8',
+    );
+  });
+
+  it('桌面标签尺寸仍使用原有尺寸，不带手机覆盖类', () => {
+    renderTabs(false);
+
+    expect(screen.getByTestId('page-sandbox-detail-terminal-tab').className).toContain('h-8');
+    expect(screen.getByTestId('page-sandbox-detail-terminal-tab-close').className).toContain(
+      'size-[18px]',
+    );
+    expect(screen.getByTestId('page-sandbox-detail-terminal-new-button').className).toContain(
+      'size-7',
+    );
+    expect(screen.getByTestId('page-sandbox-detail-terminal-fullscreen-button').className).toContain(
+      'size-6',
+    );
+  });
+});
