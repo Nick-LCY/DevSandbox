@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import worker, { buildUpstreamRequest } from './index.js';
+import worker from './index.js';
+import { buildUpstreamRequest } from './helpers.js';
 
 const originalFetch = globalThis.fetch;
 
