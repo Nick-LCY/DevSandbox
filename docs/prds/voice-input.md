@@ -89,7 +89,7 @@
 ### 7.1 Worker 端点与静态资产
 
 - 新增 Worker 端点 `/edge/stt`，与后端既有 `/api` 前缀区分；前端语音请求走构建期注入的绝对 HTTPS 常量 `VOICE_INPUT_EDGE_STT_URL`（官方值为 `https://dev.sankabox.com/edge/stt`），不从 `window.location` 推导、不使用相对路径，也不把 Cloudflare API 当作浏览器直连后端。
-- `wrangler.toml` 的 `assets.run_worker_first` 改为只拦截 `/edge/stt` 的路径数组；静态资产继续由 Workers assets 直出，不能因为新增端点而改变静态资产分发路径。
+- `wrangler.toml` 的 `assets.run_worker_first` 改为只拦截 `/edge/stt` 与 `/edge/verify` 两条具体路径；静态资产继续由 Workers assets 直出，不能因为新增端点而改变静态资产分发路径。`/edge/verify` 承载「测试密钥」的两次调用组合，浏览器不能直连 Cloudflare 校验接口，所以必须同样经 Worker 代发。
 - Worker 使用用户提供的 Account ID 与 Token，代发到 `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/openai/whisper-large-v3-turbo`。
 - 模型固定为 `@cf/openai/whisper-large-v3-turbo`，采用 Batch 转写。
 - Worker 的 CORS 必须明确覆盖网页官方域名以外的桌面自定义协议来源，包括现有桌面运行形态涉及的 `tauri://localhost` 与 `http://tauri.localhost` 来源；网页官方域名的同源请求不依赖 CORS 白名单，不能把“同源也必须走 CORS”写成实现要求；不得只允许网页域名。
@@ -168,7 +168,7 @@
 - [ ] Chromium e2e 使用假音频设备，并配合可替换的假上游完成稳定验证；测试不依赖真实 Cloudflare Token、真实麦克风或真实模型结果。
 - [ ] 前端单测 mock 录音采集与请求，覆盖短录音丢弃、按钮忙状态、会话绑定、语言参数、错误文案和 bracketed paste 插入。
 - [ ] 桌面自定义协议形态完成 WebView2 麦克风权限与安全上下文验证；CORS 与 CSP 均有可核查的自动化或实机证据。该条目的失败按独立验证包留档，不回滚网页侧交付。
-- [ ] `wrangler.toml` 的 `assets.run_worker_first` 只拦截 `/edge/stt`，静态资产仍直出；已有静态资产分发、哈希路由和页面加载验收不回归。
+- [ ] `wrangler.toml` 的 `assets.run_worker_first` 只拦截 `/edge/stt` 与 `/edge/verify` 两条具体路径，静态资产仍直出；已有静态资产分发、哈希路由和页面加载验收不回归。
 - [ ] Terraform 资源中不出现 `workers_script`；Worker 脚本与静态资产继续由 `wrangler` 单一所有者管理。
 - [ ] 自托管或换域名构建时不提供语音输入，且验收能明确证明这是构建期绝对端点常量的既定边界，不引入运行时域名推导或隐式代理。
 

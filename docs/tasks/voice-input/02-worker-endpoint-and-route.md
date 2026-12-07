@@ -15,7 +15,7 @@ status: todo
 - [ ] 「测试密钥」由 Worker 侧两次调用组合完成：先做 Cloudflare Token 校验，再做目标 Account 的 Workers AI 可用性校验；只有两次调用都成功才提示成功，并能分别映射 Token、Account ID / 权限、配额或限流、网络失败文案。
 - [ ] Worker CORS 明确允许现有桌面运行形态的 `tauri://localhost` 与 `http://tauri.localhost` 来源，并保持网页官方域名可用；不再以“网页同源请求也必须走 CORS 白名单”作为实现要求。
 - [ ] 桌面端 host 级 CSP 的 `connect-src` 加入该构建期 Worker 绝对来源，同时保留既有 host 级收敛，不使用任意 scheme 通配。
-- [ ] `wrangler.toml` 的 `assets.run_worker_first` 只拦截 `/edge/stt`；静态资产、哈希路由与页面加载分发路径不回归。
+- [ ] `wrangler.toml` 的 `assets.run_worker_first` 只拦截 `/edge/stt` 与 `/edge/verify` 两条具体路径；静态资产、哈希路由与页面加载分发路径不回归。
 - [ ] Terraform 继续不声明 `workers_script`，Worker 脚本与静态资产仍由 `wrangler` 单一所有者管理。
 - [ ] 明确官方域名构建与自托管 / 换域名构建的边界：后者因绝对端点常量不随部署域名改写而不提供语音能力，不增加运行时猜测或降级代理。
 
