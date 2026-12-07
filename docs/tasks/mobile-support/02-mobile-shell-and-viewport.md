@@ -1,6 +1,6 @@
 ---
 prd: prds/mobile-support.md
-status: todo
+status: done
 ---
 # 任务：手机工作台骨架与视口
 
@@ -80,3 +80,32 @@ pnpm exec vitest run \
 - `visualViewport` 不存在或事件模型不完整时需要安全降级到 `100dvh`，不能阻塞桌面或非支持浏览器。
 - rAF 与 settle 定时器若清理不完整，可能在组件卸载后写 CSS 变量或产生测试中的悬挂计时器。
 - `overflow-hidden` 与终端实例尺寸测量的先后顺序可能造成首次 fit 错误；必须保留现有 ResizeObserver / fit 路径。
+
+## 完成记录
+
+- 日期：2026-12-07
+- 实现提交：`f6de59faf379de289ca9f859858203628033d200`（`feat(web): 手机工作台骨架与可视视口`）
+- 改动文件：
+  - `apps/web/frontend/src/components/workbench/Workbench.tsx`
+  - `apps/web/frontend/src/components/workbench/TerminalTabs.tsx`
+  - `apps/web/frontend/src/components/workbench/MobileWorkbenchShell.tsx`
+  - `apps/web/frontend/src/components/workbench/MobileWorkbenchShell.test.tsx`
+  - `apps/web/frontend/src/components/workbench/MobileTopBar.tsx`
+  - `apps/web/frontend/src/components/workbench/MobileTopBar.test.tsx`
+  - `apps/web/frontend/src/components/TerminalPanel.tsx`
+  - `apps/web/frontend/src/hooks/useVisualViewport.ts`
+  - `apps/web/frontend/src/hooks/useVisualViewport.test.tsx`
+  - `apps/web/frontend/src/lib/mobile-viewport.ts`
+  - `apps/web/frontend/src/lib/mobile-viewport.test.ts`
+  - `apps/web/frontend/src/styles/globals.css`
+- 验证命令与结果：
+  - `cd apps/web/frontend && nvm use 22 && pnpm exec vitest run src/components/workbench/MobileWorkbenchShell.test.tsx src/components/workbench/MobileTopBar.test.tsx src/hooks/useVisualViewport.test.tsx src/lib/mobile-viewport.test.ts`：4 个文件、8 个测试通过。
+  - `cd apps/web/frontend && nvm use 22 && pnpm exec vitest run src/components/workbench/Workbench.test.tsx src/components/TerminalPanel.test.tsx`：2 个文件、101 个测试通过，用于桌面路径定向回归。
+  - `cd apps/web/frontend && nvm use 22 && pnpm run typecheck`：通过。
+  - `git diff --check`：通过。
+- 偏差与遗留：
+  - `AppShell.tsx` 未修改，保留既有 `h-screen overflow-hidden`、Sidebar、抽屉和桌面全屏语义；这是为满足桌面零变化的有意选择。
+  - `#/sandboxes` 与 `#/settings` 在本任务只预留 `data-mobile-route-outlet` 出口，页面正文由任务 03 实现。
+  - `keyboardOpen` 尚未作为本任务 API 暴露；后续可由任务 07 基于 `visualViewport` 尺寸 / 键盘上沿变量派生并接入语音浮层。
+  - `TerminalKeyBar` 尚未实现，挂载位置与 `keyboardOpen` 联动由任务 05 / 07 接手。
+  - 未执行全量单测、Playwright、真机验证与 build，符合本任务门禁；iOS Safari、剪贴板缺口按任务集约束保留。
