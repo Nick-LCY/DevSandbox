@@ -1,0 +1,339 @@
+const TARGET_SAMPLE_RATE = 16_000;
+const CHANNEL_COUNT = 1;
+const MIN_RECORDING_MS = 400;
+
+export const VOICE_TARGET_SAMPLE_RATE = TARGET_SAMPLE_RATE;
+export const VOICE_MIN_RECORDING_MS = MIN_RECORDING_MS;
+export const MICROPHONE_ERROR_MESSAGE =
+  '无法访问麦克风，这是浏览器或系统权限问题，请允许本页面使用麦克风后重试。';
+
+/** Convert a normalized audio sample to signed 16-bit PCM. */
+function floatToPcm16(value: number): number {
+  const sample = Math.max(-1, Math.min(1, value));
+  return sample < 0 ? Math.round(sample * 0x8000) : Math.round(sample * 0x7fff);
+}
+
+/**
+ * Resample mono Float32 audio to 16 kHz signed PCM.
+ * Linear interpolation keeps the function deterministic and handles devices
+ * whose native sample rate is not an integer multiple of 16 kHz.
+ */
+export function resampleToPcm16(
+  input: Float32Array,
+  inputSampleRate: number,
+  targetSampleRate = TARGET_SAMPLE_RATE,
+): Int16Array {
+  if (!Number.isFinite(inputSampleRate) || inputSampleRate <= 0) {
+    throw new RangeError('inputSampleRate must be positive');
+  }
+  if (!Number.isFinite(targetSampleRate) || targetSampleRate <= 0) {
+    throw new RangeError('targetSampleRate must be positive');
+  }
+  if (input.length === 0) {
+    return new Int16Array(0);
+  }
+  if (inputSampleRate === targetSampleRate) {
+    const output = new Int16Array(input.length);
+    for (let index = 0; index < input.length; index += 1) {
+      output[index] = floatToPcm16(input[index]);
+    }
+    return output;
+  }
+
+  const outputLength = Math.max(1, Math.round((input.length * targetSampleRate) / inputSampleRate));
+  const output = new Int16Array(outputLength);
+  const ratio = inputSampleRate / targetSampleRate;
+  for (let index = 0; index < output.length; index += 1) {
+    const sourcePosition = index * ratio;
+    const left = Math.min(Math.floor(sourcePosition), input.length - 1);
+    const right = Math.min(left + 1, input.length - 1);
+    const fraction = sourcePosition - left;
+    output[index] = floatToPcm16(input[left] + (input[right] - input[left]) * fraction);
+  }
+  return output;
+}
+
+function writeAscii(view: DataView, offset: number, value: string): void {
+  for (let index = 0; index < value.length; index += 1) {
+    view.setUint8(offset + index, value.charCodeAt(index));
+  }
+}
+
+/** Build a RIFF/WAVE PCM header and payload without retaining raw samples. */
+export function encodePcm16Wav(
+  pcm: Int16Array,
+  sampleRate = TARGET_SAMPLE_RATE,
+  channelCount = CHANNEL_COUNT,
+): Uint8Array {
+  if (!Number.isInteger(sampleRate) || sampleRate <= 0) {
+    throw new RangeError('sampleRate must be a positive integer');
+  }
+  if (!Number.isInteger(channelCount) || channelCount <= 0) {
+    throw new RangeError('channelCount must be a positive integer');
+  }
+  const bytesPerSample = 2;
+  const dataSize = pcm.byteLength;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  writeAscii(view, 0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(view, 8, 'WAVE');
+  writeAscii(view, 12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channelCount, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * channelCount * bytesPerSample, true);
+  view.setUint16(32, channelCount * bytesPerSample, true);
+  view.setUint16(34, bytesPerSample * 8, true);
+  writeAscii(view, 36, 'data');
+  view.setUint32(40, dataSize, true);
+  new Uint8Array(buffer, 44).set(
+    new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength),
+  );
+  return new Uint8Array(buffer);
+}
+
+export function durationMsFromSampleCount(
+  sampleCount: number,
+  sampleRate = TARGET_SAMPLE_RATE,
+): number {
+  if (!Number.isFinite(sampleCount) || sampleCount < 0 || !Number.isFinite(sampleRate) || sampleRate <= 0) {
+    return 0;
+  }
+  return (sampleCount / sampleRate) * 1000;
+}
+
+export function isRecordingLongEnough(
+  durationMs: number,
+  minimumMs = MIN_RECORDING_MS,
+): boolean {
+  return Number.isFinite(durationMs) && durationMs >= minimumMs;
+}
+
+/** Encode a WAV byte sequence as base64 without leaking audio through logs. */
+export function encodeBase64(bytes: Uint8Array): string {
+  if (typeof btoa === 'function') {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+    }
+    return btoa(binary);
+  }
+  // Node's test runtime may not expose btoa; this small fallback avoids
+  // shipping a Node-only Buffer reference in the browser bundle.
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let result = '';
+  for (let index = 0; index < bytes.length; index += 3) {
+    const first = bytes[index];
+    const second = index + 1 < bytes.length ? bytes[index + 1] : 0;
+    const third = index + 2 < bytes.length ? bytes[index + 2] : 0;
+    const combined = (first << 16) | (second << 8) | third;
+    result += alphabet[(combined >> 18) & 63];
+    result += alphabet[(combined >> 12) & 63];
+    result += index + 1 < bytes.length ? alphabet[(combined >> 6) & 63] : '=';
+    result += index + 2 < bytes.length ? alphabet[combined & 63] : '=';
+  }
+  return result;
+}
+
+export function encodePcm16WavBase64(
+  pcm: Int16Array,
+  sampleRate = TARGET_SAMPLE_RATE,
+  channelCount = CHANNEL_COUNT,
+): string {
+  return encodeBase64(encodePcm16Wav(pcm, sampleRate, channelCount));
+}
+
+function pcmBlobFromChunk(pcm: Int16Array): Blob {
+  const bytes = new Uint8Array(pcm.byteLength);
+  bytes.set(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+  return new Blob([bytes], { type: 'audio/pcm' });
+}
+
+export interface AudioCaptureResult {
+  wav: Blob;
+  audioBase64: string;
+  durationMs: number;
+  sampleCount: number;
+}
+
+export interface AudioCaptureSession {
+  stop: () => Promise<AudioCaptureResult>;
+  discard: () => Promise<void>;
+}
+
+interface AudioCaptureResources {
+  stream: MediaStream;
+  context: AudioContext;
+  source: MediaStreamAudioSourceNode;
+  node: AudioNode;
+  cleanup: () => Promise<void>;
+}
+
+function stopTracks(stream: MediaStream): void {
+  for (const track of stream.getTracks()) {
+    track.stop();
+  }
+}
+
+async function releaseResources(resources: AudioCaptureResources): Promise<void> {
+  try {
+    resources.source.disconnect();
+  } finally {
+    try {
+      resources.node.disconnect();
+    } finally {
+      stopTracks(resources.stream);
+      if (resources.context.state !== 'closed') {
+        await resources.context.close().catch(() => undefined);
+      }
+    }
+  }
+}
+
+function audioConstraints(): MediaStreamConstraints {
+  return {
+    audio: {
+      channelCount: CHANNEL_COUNT,
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+    },
+  };
+}
+
+/** Create one capture session. The caller must stop or discard it exactly once. */
+export async function startAudioCapture(): Promise<AudioCaptureSession> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new DOMException('getUserMedia is unavailable', 'NotAllowedError');
+  }
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(audioConstraints());
+  } catch (error) {
+    throw error;
+  }
+
+  let context: AudioContext | null = null;
+  const parts: Blob[] = [];
+  let sampleCount = 0;
+  let resources: AudioCaptureResources | null = null;
+  let settled = false;
+
+  try {
+    const AudioContextConstructor =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextConstructor) {
+      throw new Error('AudioContext is unavailable');
+    }
+    context = new AudioContextConstructor();
+    const source = context.createMediaStreamSource(stream);
+    const sampleRate = context.sampleRate;
+    const appendChunk = (chunk: Float32Array): void => {
+      const pcm = resampleToPcm16(chunk, sampleRate);
+      if (pcm.length > 0) {
+        sampleCount += pcm.length;
+        // Each callback becomes an independent Blob, as required by the
+        // capture contract. Raw samples are never accumulated in a JS array.
+        parts.push(pcmBlobFromChunk(pcm));
+      }
+    };
+
+    const attachScriptProcessor = (processor: ScriptProcessorNode): ScriptProcessorNode => {
+      processor.onaudioprocess = (event: AudioProcessingEvent) => {
+        if (!settled) {
+          appendChunk(event.inputBuffer.getChannelData(0));
+        }
+      };
+      return processor;
+    };
+    let node: AudioNode;
+    if (context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+      try {
+        await context.audioWorklet.addModule(new URL('./audio-capture.worklet.ts', import.meta.url));
+        const worklet = new AudioWorkletNode(context, 'voice-input-processor', {
+          channelCount: CHANNEL_COUNT,
+          channelCountMode: 'explicit',
+          channelInterpretation: 'speakers',
+        });
+        worklet.port.onmessage = (event: MessageEvent<Float32Array>) => {
+          if (!settled && event.data instanceof Float32Array) {
+            appendChunk(event.data);
+          }
+        };
+        node = worklet;
+      } catch {
+        node = attachScriptProcessor(context.createScriptProcessor(4096, CHANNEL_COUNT, CHANNEL_COUNT));
+      }
+    } else {
+      node = attachScriptProcessor(context.createScriptProcessor(4096, CHANNEL_COUNT, CHANNEL_COUNT));
+    }
+
+    source.connect(node);
+    node.connect(context.destination);
+    if (context.state === 'suspended') {
+      await context.resume();
+    }
+    resources = {
+      stream,
+      context,
+      source,
+      node,
+      cleanup: async () => {
+        await releaseResources({ stream, context: context!, source, node, cleanup: async () => {} });
+      },
+    };
+  } catch (error) {
+    stopTracks(stream);
+    if (context && context.state !== 'closed') {
+      await context.close().catch(() => undefined);
+    }
+    throw error;
+  }
+
+  const finish = async (discard: boolean): Promise<AudioCaptureResult | undefined> => {
+    if (settled) {
+      return undefined;
+    }
+    settled = true;
+    if (!resources) {
+      return undefined;
+    }
+    await resources.cleanup();
+    if (discard) {
+      parts.length = 0;
+      return undefined;
+    }
+    const pcmBlob = new Blob(parts, { type: 'audio/pcm' });
+    const pcmBytes = new Uint8Array(await pcmBlob.arrayBuffer());
+    const pcm = new Int16Array(pcmBytes.buffer, pcmBytes.byteOffset, Math.floor(pcmBytes.byteLength / 2));
+    const wavBytes = encodePcm16Wav(pcm);
+    const wavBuffer = new ArrayBuffer(wavBytes.byteLength);
+    new Uint8Array(wavBuffer).set(wavBytes);
+    const wav = new Blob([wavBuffer], { type: 'audio/wav' });
+    return {
+      wav,
+      audioBase64: encodeBase64(wavBytes),
+      durationMs: durationMsFromSampleCount(sampleCount),
+      sampleCount,
+    };
+  };
+
+  return {
+    stop: async () => {
+      const result = await finish(false);
+      if (!result) {
+        throw new Error('Audio capture session was already closed');
+      }
+      return result;
+    },
+    discard: async () => {
+      await finish(true);
+    },
+  };
+}
+
+export const createAudioCapture = startAudioCapture;

@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import { act, renderHook } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+import { useVoiceInput } from './useVoiceInput';
+
+function captureResult(durationMs: number, audioBase64 = 'd2F2'): {
+  wav: Blob;
+  audioBase64: string;
+  durationMs: number;
+  sampleCount: number;
+} {
+  return { wav: new Blob(), audioBase64, durationMs, sampleCount: 1 };
+}
+
+describe('useVoiceInput', () => {
+  it('drops recordings shorter than 0.4 seconds without transcribing', async () => {
+    const stop = vi.fn().mockResolvedValue(captureResult(399));
+    const transcribe = vi.fn();
+    const onResult = vi.fn();
+    const { result } = renderHook(() =>
+      useVoiceInput({
+        accountId: 'account',
+        token: 'token',
+        enabled: true,
+        capture: vi.fn().mockResolvedValue({ stop, discard: vi.fn() }),
+        transcribe,
+        onResult,
+      }),
+    );
+
+    await act(async () => result.current.start());
+    await act(async () => result.current.stop());
+
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(onResult).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('idle');
+  });
+
+  it('omits language for automatic detection and ignores blank results', async () => {
+    const transcribe = vi.fn().mockResolvedValue('   ');
+    const onResult = vi.fn();
+    const { result } = renderHook(() =>
+      useVoiceInput({
+        accountId: 'account',
+        token: 'token',
+        enabled: true,
+        language: 'auto',
+        capture: vi.fn().mockResolvedValue({
+          stop: vi.fn().mockResolvedValue(captureResult(400)),
+          discard: vi.fn(),
+        }),
+        transcribe,
+        onResult,
+      }),
+    );
+
+    await act(async () => result.current.start());
+    await act(async () => result.current.stop());
+
+    expect(transcribe).toHaveBeenCalledWith({
+      accountId: 'account',
+      token: 'token',
+      audioBase64: 'd2F2',
+    });
+    expect(onResult).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('idle');
+  });
+
+  it('discards an active recording when the session changes', async () => {
+    const discard = vi.fn().mockResolvedValue(undefined);
+    const capture = vi.fn().mockResolvedValue({
+      stop: vi.fn(),
+      discard,
+    });
+    const transcribe = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ sessionId, sandboxName }) =>
+        useVoiceInput({
+          accountId: 'account',
+          token: 'token',
+          enabled: true,
+          sessionId,
+          sandboxName,
+          capture,
+          transcribe,
+        }),
+      { initialProps: { sessionId: 'session-a', sandboxName: 'sandbox-a' } },
+    );
+
+    await act(async () => result.current.start());
+    expect(result.current.status).toBe('recording');
+    rerender({ sessionId: 'session-b', sandboxName: 'sandbox-a' });
+    await act(async () => {});
+
+    expect(discard).toHaveBeenCalledTimes(1);
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('idle');
+  });
+});

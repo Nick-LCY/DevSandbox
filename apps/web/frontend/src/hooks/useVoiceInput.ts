@@ -1,0 +1,234 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { transcribeVoice, VoiceApiError, VOICE_ERROR_MESSAGES } from '../api/voice';
+import {
+  MICROPHONE_ERROR_MESSAGE,
+  isRecordingLongEnough,
+  startAudioCapture,
+  type AudioCaptureSession,
+} from '../lib/audio-capture';
+import type { VoiceLanguage } from '../lib/voice-preferences';
+
+export type VoiceInputStatus = 'idle' | 'recording' | 'transcribing' | 'error';
+
+export interface VoiceRecordingContext {
+  sessionId: string | null;
+  sandboxName: string | null;
+}
+
+export interface VoiceResultMeta {
+  durationMs: number;
+  language: VoiceLanguage;
+  sessionId: string | null;
+  sandboxName: string | null;
+}
+
+export interface UseVoiceInputOptions {
+  accountId: string;
+  token: string;
+  language?: VoiceLanguage;
+  /** The settings switch. A disabled voice input never requests a microphone. */
+  enabled?: boolean;
+  /** Current route identity. Changes during recording discard the capture. */
+  sessionId?: string | null;
+  sandboxName?: string | null;
+  onResult?: (text: string, meta: VoiceResultMeta) => void;
+  onError?: (message: string) => void;
+  capture?: () => Promise<AudioCaptureSession>;
+  transcribe?: typeof transcribeVoice;
+}
+
+function contextEquals(left: VoiceRecordingContext, right: VoiceRecordingContext): boolean {
+  return left.sessionId === right.sessionId && left.sandboxName === right.sandboxName;
+}
+
+function isMicrophoneFailure(error: unknown): boolean {
+  const name =
+    error !== null && typeof error === 'object' && 'name' in error
+      ? (error as { name?: unknown }).name
+      : undefined;
+  return (
+    name === 'NotAllowedError' ||
+    name === 'PermissionDeniedError' ||
+    name === 'NotFoundError' ||
+    name === 'DevicesNotFoundError' ||
+    name === 'SecurityError'
+  );
+}
+
+function describeVoiceFailure(error: unknown): string {
+  if (isMicrophoneFailure(error)) {
+    return MICROPHONE_ERROR_MESSAGE;
+  }
+  if (error instanceof VoiceApiError) {
+    return error.message;
+  }
+  return VOICE_ERROR_MESSAGES.UNCLASSIFIED;
+}
+
+/**
+ * Coordinates one press-and-release voice capture. It deliberately has no UI;
+ * the floating button in the next task can wire pointer down/up to start/stop.
+ */
+export function useVoiceInput({
+  accountId,
+  token,
+  language = 'zh',
+  enabled = false,
+  sessionId = null,
+  sandboxName = null,
+  onResult,
+  onError,
+  capture = startAudioCapture,
+  transcribe = transcribeVoice,
+}: UseVoiceInputOptions): {
+  start: () => Promise<void>;
+  stop: () => Promise<void>;
+  status: VoiceInputStatus;
+} {
+  const [status, setStatus] = useState<VoiceInputStatus>('idle');
+  const statusRef = useRef<VoiceInputStatus>('idle');
+  const captureRef = useRef<AudioCaptureSession | null>(null);
+  const operationRef = useRef(0);
+  const contextRef = useRef<VoiceRecordingContext>({ sessionId, sandboxName });
+  const recordingContextRef = useRef<VoiceRecordingContext | null>(null);
+  const onResultRef = useRef(onResult);
+  const onErrorRef = useRef(onError);
+  onResultRef.current = onResult;
+  onErrorRef.current = onError;
+  contextRef.current = { sessionId, sandboxName };
+
+  const setVoiceStatus = useCallback((next: VoiceInputStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
+
+  const reportError = useCallback(
+    (error: unknown) => {
+      const message = describeVoiceFailure(error);
+      setVoiceStatus('error');
+      onErrorRef.current?.(message);
+    },
+    [setVoiceStatus],
+  );
+
+  const start = useCallback(async () => {
+    if (!enabled || statusRef.current !== 'idle') {
+      return;
+    }
+    if (accountId.trim() === '' || token.trim() === '') {
+      reportError(new VoiceApiError('BAD_REQUEST'));
+      return;
+    }
+
+    const operation = operationRef.current + 1;
+    operationRef.current = operation;
+    const recordingContext = { ...contextRef.current };
+    recordingContextRef.current = recordingContext;
+    try {
+      const nextCapture = await capture();
+      if (
+        operation !== operationRef.current ||
+        !contextEquals(recordingContext, contextRef.current)
+      ) {
+        await nextCapture.discard();
+        recordingContextRef.current = null;
+        return;
+      }
+      captureRef.current = nextCapture;
+      setVoiceStatus('recording');
+    } catch (error) {
+      recordingContextRef.current = null;
+      if (operation === operationRef.current) {
+        reportError(error);
+      }
+    }
+  }, [accountId, capture, enabled, reportError, setVoiceStatus, token]);
+
+  const stop = useCallback(async () => {
+    if (statusRef.current !== 'recording' || !captureRef.current) {
+      return;
+    }
+    const operation = operationRef.current;
+    const activeCapture = captureRef.current;
+    captureRef.current = null;
+    setVoiceStatus('transcribing');
+    try {
+      const result = await activeCapture.stop();
+      if (operation !== operationRef.current) {
+        return;
+      }
+      if (!isRecordingLongEnough(result.durationMs)) {
+        recordingContextRef.current = null;
+        setVoiceStatus('idle');
+        return;
+      }
+      const audioBase64 = result.audioBase64;
+      const text = await transcribe({
+        accountId,
+        token,
+        audioBase64,
+        ...(language !== 'auto' ? { language } : {}),
+      });
+      if (operation !== operationRef.current) {
+        return;
+      }
+      const meta: VoiceResultMeta = {
+        durationMs: result.durationMs,
+        language,
+        sessionId: recordingContextRef.current?.sessionId ?? null,
+        sandboxName: recordingContextRef.current?.sandboxName ?? null,
+      };
+      recordingContextRef.current = null;
+      setVoiceStatus('idle');
+      if (text.trim() !== '') {
+        onResultRef.current?.(text, meta);
+      }
+    } catch (error) {
+      recordingContextRef.current = null;
+      if (operation === operationRef.current) {
+        reportError(error);
+      }
+    }
+  }, [accountId, language, reportError, setVoiceStatus, token, transcribe]);
+
+  const discardRecording = useCallback(async () => {
+    operationRef.current += 1;
+    const activeCapture = captureRef.current;
+    captureRef.current = null;
+    recordingContextRef.current = null;
+    if (activeCapture) {
+      await activeCapture.discard();
+    }
+    if (statusRef.current === 'recording') {
+      setVoiceStatus('idle');
+    }
+  }, [setVoiceStatus]);
+
+  useEffect(() => {
+    const recordingContext = recordingContextRef.current;
+    if (
+      recordingContext &&
+      statusRef.current === 'recording' &&
+      !contextEquals(recordingContext, contextRef.current)
+    ) {
+      void discardRecording();
+    }
+  }, [discardRecording, sandboxName, sessionId]);
+
+  useEffect(
+    () => () => {
+      operationRef.current += 1;
+      const activeCapture = captureRef.current;
+      captureRef.current = null;
+      if (activeCapture) {
+        void activeCapture.discard();
+      }
+    },
+    [],
+  );
+
+  return { start, stop, status };
+}
+
+export { describeVoiceFailure };

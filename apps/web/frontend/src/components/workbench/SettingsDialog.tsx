@@ -1,4 +1,4 @@
-import { Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '../../api/client';
@@ -15,6 +15,12 @@ import {
 } from '../../lib/connection';
 import { DESKTOP_RELEASES_URL } from '../../lib/desktop-releases';
 import { restartForwardListeners } from '../../lib/desktop-forward';
+import { verifyVoiceCredentials, VoiceApiError } from '../../api/voice';
+import {
+  readVoicePreferences,
+  writeVoicePreferences,
+  type VoicePreferences,
+} from '../../lib/voice-preferences';
 import type { TerminalPreferences } from '../../lib/terminal-preferences';
 import {
   describeCaOutcome,
@@ -131,8 +137,52 @@ export function SettingsDialog({
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const [voicePreferences, setVoicePreferences] = useState<VoicePreferences>(() =>
+    readVoicePreferences(),
+  );
+  const voicePreferencesRef = useRef(voicePreferences);
+  const [voiceTokenVisible, setVoiceTokenVisible] = useState(false);
+  const [voiceTesting, setVoiceTesting] = useState(false);
   /** 桌面形态（只有桌面壳里才需要走 CSP 同步那一步）。 */
   const desktop = useMemo(() => isDesktopRuntime(), []);
+
+  const updateVoicePreferences = useCallback((patch: Partial<VoicePreferences>) => {
+    const next = {
+      ...voicePreferencesRef.current,
+      ...patch,
+    };
+    voicePreferencesRef.current = next;
+    writeVoicePreferences(next);
+    setVoicePreferences(next);
+  }, []);
+
+  const invalidateVoiceTest = useCallback(
+    (patch: Partial<VoicePreferences>) => {
+      updateVoicePreferences({ ...patch, enabled: false, lastTestPassed: false });
+    },
+    [updateVoicePreferences],
+  );
+
+  const testVoiceCredentials = useCallback(async () => {
+    const accountId = voicePreferencesRef.current.accountId.trim();
+    const voiceToken = voicePreferencesRef.current.token.trim();
+    if (!accountId || !voiceToken) {
+      show('error', new VoiceApiError('BAD_REQUEST').message, { source: 'voice-settings' });
+      return;
+    }
+    setVoiceTesting(true);
+    try {
+      await verifyVoiceCredentials({ accountId, token: voiceToken });
+      updateVoicePreferences({ lastTestPassed: true, enabled: false });
+      show('success', '语音密钥可用，现已可以开启语音输入。', { source: 'voice-settings' });
+    } catch (error) {
+      const message = error instanceof VoiceApiError ? error.message : '语音转写失败，请稍后重试；如问题持续，请检查你的 Cloudflare 账户。';
+      updateVoicePreferences({ lastTestPassed: false, enabled: false });
+      show('error', message, { source: 'voice-settings' });
+    } finally {
+      setVoiceTesting(false);
+    }
+  }, [show, updateVoicePreferences]);
 
   // 打开抽屉时把草稿重置成生效中的配置（关闭期间改的草稿不粘到下一次）。
   useEffect(() => {
@@ -142,6 +192,10 @@ export function SettingsDialog({
     setBaseUrl(normalizeBaseUrl(connection.backendBaseUrl));
     setToken(connection.token);
     setConnectionError('');
+    const storedVoicePreferences = readVoicePreferences();
+    voicePreferencesRef.current = storedVoicePreferences;
+    setVoicePreferences(storedVoicePreferences);
+    setVoiceTokenVisible(false);
   }, [open, connection]);
 
   /** 校验草稿：返回空串表示合法。 */
@@ -317,8 +371,8 @@ export function SettingsDialog({
       </h2>
 
       {/*
-        设置抽屉的三个 tab：**通用设置**（终端交互 + 连接配置）/ **代理**
-        （状态 + 按钮 + 缓存镜像清单）/ **模板**（启动模板管理）。
+        设置抽屉的四个 tab：**通用设置**（终端交互 + 连接配置）/ **代理**
+        （状态 + 按钮 + 缓存镜像清单）/ **模板**（启动模板管理）/ **语音**（BYOK 配置与录音开关）。
 
         面板一律 `keepMounted`：隐藏的 tab **不卸载**，打开抽屉即全量加载
         （代理状态 / 缓存清单 / 模板列表都是打开抽屉那一次拉）。
@@ -333,6 +387,9 @@ export function SettingsDialog({
           </TabsTab>
           <TabsTab value="templates" data-testid="page-settings-tab-templates">
             模板
+          </TabsTab>
+          <TabsTab value="voice" data-testid="page-settings-tab-voice">
+            语音
           </TabsTab>
         </TabsList>
 
@@ -460,6 +517,119 @@ export function SettingsDialog({
         <TabsPanel value="templates" keepMounted className="min-h-0 flex-1 overflow-y-auto">
           <section aria-label="启动模板">
             <TemplateManager />
+          </section>
+        </TabsPanel>
+
+        {/* 语音 tab：BYOK 凭据、密钥测试和语音输入开关。 */}
+        <TabsPanel value="voice" keepMounted className="min-h-0 flex-1 overflow-y-auto">
+          <section aria-label="语音设置" data-testid="page-settings-voice-section">
+            <h3 className="mb-2 text-[13px] font-semibold text-foreground">语音设置</h3>
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor="settings-voice-account-id"
+                  className="mb-1.5 block text-[12.5px] font-medium text-foreground"
+                >
+                  Account ID
+                </label>
+                <Input
+                  id="settings-voice-account-id"
+                  value={voicePreferences.accountId}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => invalidateVoiceTest({ accountId: event.target.value })}
+                  data-testid="page-settings-voice-account-id-input"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="settings-voice-token"
+                  className="mb-1.5 block text-[12.5px] font-medium text-foreground"
+                >
+                  API Token
+                </label>
+                <div className="relative">
+                  <Input
+                    id="settings-voice-token"
+                    type={voiceTokenVisible ? 'text' : 'password'}
+                    value={voicePreferences.token}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="pr-10"
+                    onChange={(event) => invalidateVoiceTest({ token: event.target.value })}
+                    data-testid="page-settings-voice-token-input"
+                  />
+                  <button
+                    type="button"
+                    aria-label={voiceTokenVisible ? '隐藏 API Token' : '显示 API Token'}
+                    onClick={() => setVoiceTokenVisible((visible) => !visible)}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                    data-testid="page-settings-voice-token-visibility-button"
+                  >
+                    {voiceTokenVisible ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label
+                  htmlFor="settings-voice-language"
+                  className="mb-1.5 block text-[12.5px] font-medium text-foreground"
+                >
+                  语言
+                </label>
+                <select
+                  id="settings-voice-language"
+                  value={voicePreferences.language}
+                  onChange={(event) =>
+                    invalidateVoiceTest({ language: event.target.value as VoicePreferences['language'] })
+                  }
+                  data-testid="page-settings-voice-language-select"
+                  className="h-8 w-full rounded-lg border border-input bg-background px-2 text-[13px] text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                >
+                  <option value="zh">中文 (zh)</option>
+                  <option value="en">English (en)</option>
+                  <option value="auto">自动检测</option>
+                </select>
+              </div>
+            </div>
+            <p className="mt-3 text-[12px] text-muted-foreground" data-testid="page-settings-voice-storage-warning">
+              凭据会以明文存储在浏览器 localStorage 中，存在被同源脚本或共享设备读取的风险。建议只创建包含 Workers AI 权限的专用 Token。
+            </p>
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => void testVoiceCredentials()}
+                disabled={voiceTesting || !voicePreferences.accountId.trim() || !voicePreferences.token.trim()}
+                data-testid="page-settings-voice-test-button"
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+              >
+                {voiceTesting ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                    正在测试
+                  </>
+                ) : (
+                  '测试密钥'
+                )}
+              </button>
+            </div>
+            <div className="mt-4 border-t border-border pt-3">
+              <label className="flex min-h-10 items-center justify-between gap-4">
+                <span className="text-[13px] text-foreground">语音输入</span>
+                <Switch
+                  checked={voicePreferences.enabled}
+                  disabled={!voicePreferences.lastTestPassed || voiceTesting}
+                  onCheckedChange={(enabled) => updateVoicePreferences({ enabled })}
+                  aria-label="语音输入"
+                  data-testid="page-settings-voice-switch"
+                />
+              </label>
+              {!voicePreferences.lastTestPassed && (
+                <p className="mt-1 text-[12px] text-muted-foreground" data-testid="page-settings-voice-switch-reason">
+                  请先测试密钥成功后再开启语音输入。
+                </p>
+              )}
+            </div>
           </section>
         </TabsPanel>
 

@@ -47,6 +47,7 @@ const mocks = vi.hoisted(() => ({
   renameTemplate: vi.fn(),
   deleteTemplate: vi.fn(),
   health: vi.fn(),
+  verifyVoiceCredentials: vi.fn(),
 }));
 
 vi.mock('../../api/client', async (importOriginal) => {
@@ -63,6 +64,14 @@ vi.mock('../../api/client', async (importOriginal) => {
       deleteTemplate: mocks.deleteTemplate,
       health: mocks.health,
     },
+  };
+});
+
+vi.mock('../../api/voice', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/voice')>();
+  return {
+    ...actual,
+    verifyVoiceCredentials: mocks.verifyVoiceCredentials,
   };
 });
 
@@ -195,7 +204,11 @@ function makeTemplate(overrides: Record<string, unknown> = {}) {
 
 /** 切到某个 tab（点 tab 按钮）。 */
 function switchTab(
-  tab: 'page-settings-tab-proxy' | 'page-settings-tab-templates' | 'page-settings-tab-general',
+  tab:
+    | 'page-settings-tab-proxy'
+    | 'page-settings-tab-templates'
+    | 'page-settings-tab-general'
+    | 'page-settings-tab-voice',
 ): void {
   fireEvent.click(screen.getByTestId(tab));
 }
@@ -221,6 +234,7 @@ afterEach(() => {
   mocks.renameTemplate.mockReset();
   mocks.deleteTemplate.mockReset();
   mocks.health.mockReset();
+  mocks.verifyVoiceCredentials.mockReset();
   // 桌面形态的探测标记（模块外注入，测试之间清掉）。
   delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   resetDesktopSyncState();
@@ -1140,5 +1154,49 @@ describe('设置抽屉的连接配置区', () => {
     await waitFor(() => expect(toast.textContent).toContain('本机监听重启失败'));
     // 失败不中断：配置照样保存成功。
     await waitFor(() => expect(onConnectionChange).toHaveBeenCalled());
+  });
+
+  it('语音 tab：密钥测试成功后才允许开启，编辑配置立即失效', async () => {
+    window.localStorage.removeItem('sandbox-console-voice-preferences-v1');
+    mocks.verifyVoiceCredentials.mockResolvedValue(undefined);
+    renderDialog();
+
+    switchTab('page-settings-tab-voice');
+    const voiceSwitch = screen.getByTestId('page-settings-voice-switch');
+    expect((voiceSwitch as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('page-settings-voice-switch-reason').textContent).toContain(
+      '请先测试密钥成功',
+    );
+
+    fireEvent.change(screen.getByTestId('page-settings-voice-account-id-input'), {
+      target: { value: 'account' },
+    });
+    fireEvent.change(screen.getByTestId('page-settings-voice-token-input'), {
+      target: { value: 'token' },
+    });
+    fireEvent.click(screen.getByTestId('page-settings-voice-test-button'));
+
+    await waitFor(() =>
+      expect(mocks.verifyVoiceCredentials).toHaveBeenCalledWith({ accountId: 'account', token: 'token' }),
+    );
+    await waitFor(() => expect((voiceSwitch as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(voiceSwitch);
+    expect((voiceSwitch as HTMLButtonElement).getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.change(screen.getByTestId('page-settings-voice-language-select'), {
+      target: { value: 'en' },
+    });
+    expect((voiceSwitch as HTMLButtonElement).disabled).toBe(true);
+    expect((voiceSwitch as HTMLButtonElement).getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('语音 tab：Token 输入默认隐藏且可切换显隐', () => {
+    window.localStorage.removeItem('sandbox-console-voice-preferences-v1');
+    renderDialog();
+    switchTab('page-settings-tab-voice');
+    const token = screen.getByTestId('page-settings-voice-token-input');
+    expect(token.getAttribute('type')).toBe('password');
+    fireEvent.click(screen.getByTestId('page-settings-voice-token-visibility-button'));
+    expect(token.getAttribute('type')).toBe('text');
   });
 });
