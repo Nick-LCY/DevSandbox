@@ -1,6 +1,6 @@
 ---
 prd: prds/mobile-support.md
-status: todo
+status: done
 ---
 # 任务：触摸终端滚动
 
@@ -55,14 +55,38 @@ pnpm exec vitest run src/lib/terminal-touch-scroll.test.ts
 
 ## 完成标准
 
-- [ ] 只有纵向超过阈值且 `|dy| > |dx|` 的手势被确认并阻断 xterm touch；其它手势放行。
-- [ ] 功能键条、语音浮层和 `.xterm` 外触摸均不会触发终端滚动。
-- [ ] 合成 wheel 的 `deltaMode`、整行 `deltaY`、触点坐标、冒泡和可取消字段正确。
-- [ ] 小数余量跨 move 累计，v1 无惯性，模块不拼转义序列。
-- [ ] 捕获监听和 `passive: false` 已钉住，定向单测通过，未执行全量回归与 e2e。
+- [x] 只有纵向超过阈值且 `|dy| > |dx|` 的手势被确认并阻断 xterm touch；其它手势放行。
+- [x] 功能键条、语音浮层和 `.xterm` 外触摸均不会触发终端滚动。
+- [x] 合成 wheel 的 `deltaMode`、整行 `deltaY`、触点坐标、冒泡和可取消字段正确。
+- [x] 小数余量跨 move 累计，v1 无惯性，模块不拼转义序列。
+- [x] 捕获监听和 `passive: false` 已钉住，定向单测通过，未执行全量回归与 e2e。
 
-## 风险
+## 完成记录
 
-- `composedPath()` 在 portal 浮层与 Shadow DOM / 测试 mock 中的路径形态可能不同，需同时覆盖浮层根节点和其子节点。
-- 过早 `preventDefault()` 会破坏横向手势或文本选择，手势确认只能发生在阈值之后。
-- 行高与终端滚动速度不应由前端拼协议猜测；必须把合成 wheel 交给 xterm，以免回溯、鼠标上报和无回溯分支分叉。
+- 完成日期：2026-12-07。
+- 实现提交：`0e14678`（`feat(web): 手机终端触摸滚动合成滚轮`）。
+- 改动文件：
+  - `apps/web/frontend/src/lib/terminal-touch-scroll.ts`：触摸状态机、8px 阈值、浮层 / `.xterm` 路径过滤、像素到行换算、WheelEvent 初始化参数与监听选项常量。
+  - `apps/web/frontend/src/lib/terminal-touch-scroll.test.ts`：阈值、横向边界、多指取消、方向、余量累计、浮层排除、字段和监听选项测试。
+  - `apps/web/frontend/src/components/TerminalView.tsx`：仅手机终端在外层视觉 surface 捕获监听，确认纵向后阻断并向 `term.element` 派发 wheel，卸载清理。
+  - `apps/web/frontend/src/components/TerminalView.mobile.test.tsx`：真实 xterm DOM 的触摸阻断、wheel 字段、卸载清理测试。
+  - `apps/web/frontend/src/components/TerminalKeyBar.tsx`：使用实际键条 test id 常量 `terminal-key-bar`。
+  - `apps/web/frontend/src/components/workbench/VoiceOverlay.tsx`：使用实际语音浮层 test id 常量 `page-terminal-voice-overlay`。
+- 手势状态机：
+
+  | 状态 | 输入 | 动作 |
+  | --- | --- | --- |
+  | `idle` | 第一指 `touchstart` | 记录 identifier、起点和最近坐标，进入 `pending`；多指进入 `ignored` |
+  | `pending` | 未达 8px 的 `touchmove` | 更新最近坐标，放行；继续同一指判断 |
+  | `pending` | `|dy| >= 8px` 且 `|dy| > |dx|` | 进入 `scrolling`，本次及后续 move `preventDefault()` + `stopPropagation()`；有整行时派发 wheel |
+  | `pending` | 达阈值但横向（`|dy| <= |dx|`） | 进入 `ignored`，全程放行 |
+  | `scrolling` | 单指 `touchmove` | 按相邻 `clientY` 差值累计余量，始终阻断；整行时派发 wheel |
+  | 任意活动状态 | 多指 / identifier 不匹配 | 进入 `ignored`，放行 |
+  | 任意状态 | `touchend` / `touchcancel` | 捕获阶段清理并回到 `idle` |
+
+- 像素到行换算：`total = remainderPx + (lastClientY - currentClientY)`；`rows = total >= 0 ? floor(total / lineHeight) : ceil(total / lineHeight)`；`remainderPx = total - rows * lineHeight`。上滑为正行数、下滑为负行数；行高取 `term.element.clientHeight / term.rows`，未布局时回退 16px。
+- 合成 WheelEvent 完整参数：`{ deltaMode: WheelEvent.DOM_DELTA_LINE, deltaX: 0, deltaY: deltaYRows, clientX, clientY, bubbles: true, cancelable: true }`，目标为 `term.element`；模块不拼接终端转义序列。
+- 浮层排除：捕获事件的 `composedPath()` 必须经过当前 `term.element`，且路径不得命中 `[data-testid="terminal-key-bar"]` 或 `[data-testid="page-terminal-voice-overlay"]`；因此浮层按钮和 `.xterm` 外触摸都放行。两个 test id 由 `terminal-touch-scroll.ts` 常量统一供组件与过滤器使用。
+- 监听选项：`touchstart` / `touchmove` 使用 `{ capture: true, passive: false }`；`touchend` / `touchcancel` 使用 `{ capture: true }`。桌面 `mobile={false}` 不装配。
+- 验证结果：定向相关测试 5 个文件、65 条通过；`pnpm run typecheck` 通过；`pnpm run typecheck:tests` 通过。未运行全量 Vitest、Playwright 或全量回归。
+- 偏差 / 遗留：任务文档原先示例 test id 与任务 05 实际值不同，采用实际值 `terminal-key-bar` / `page-terminal-voice-overlay`；本轮不做 Android 真机（留给任务 07），也不承诺 iOS Safari 合成 wheel 真机表现。
