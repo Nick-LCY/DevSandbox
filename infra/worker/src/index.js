@@ -136,7 +136,7 @@ function parseCredentialInput(body) {
     /\s/.test(rawAccountId) ||
     /\s/.test(rawToken) ||
     !/^[0-9a-f]{32}$/.test(accountId) ||
-    token.length === 0
+    token.length < 20
   ) {
     throw new WorkerError(ERROR_CODES.BAD_REQUEST);
   }

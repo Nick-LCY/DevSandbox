@@ -748,7 +748,7 @@ export function TerminalPanel({
         fullscreen
           ? // 全屏：覆盖整页。**必须保留 flex 列布局**（面板内部是 flex 列：
             // 终端表面靠 flex-1 撑满剩余高度；少了它终端会缩成一小块）。
-            'fixed inset-0 z-40 relative flex min-h-0 flex-col overflow-hidden bg-background'
+            'fixed inset-0 z-40 flex min-h-0 flex-col overflow-hidden bg-background'
           : 'relative flex min-h-0 flex-1 flex-col'
       }
       data-testid="page-sandbox-detail-terminal-panel"
@@ -781,7 +781,8 @@ export function TerminalPanel({
       <div className="relative flex min-h-0 flex-1 flex-col gap-3 p-4">
       <div
         className={cn(
-          'pointer-events-auto absolute inset-y-4 left-4 z-10 flex min-h-0',
+          'pointer-events-none absolute inset-y-4 left-4 z-10 flex min-h-0',
+          activeId && activeTabKind === 'terminal' && 'pointer-events-auto',
           activeTabKind !== 'terminal' && 'hidden',
         )}
         style={{
