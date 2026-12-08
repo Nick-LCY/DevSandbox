@@ -6,7 +6,7 @@
 
 ## 活跃需求
 
-- **控制台终端语音输入（voice-input）**：未完成事项为 06：[[tasks/voice-input/06-desktop-verification.md|Windows 桌面自定义协议形态实机验证包]]；`946a09f` 的端点修复尚待 `v0.4.1` 发布；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
+- **控制台终端语音输入（voice-input）**：未完成事项为 06：[[tasks/voice-input/06-desktop-verification.md|Windows 桌面自定义协议形态实机验证包]]；端点修复已随 `v0.4.1` 发布，待桌面打包版实机复验；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
 - **手机端支持（mobile-support）**：未闭合遗留为：iOS Safari 合成 wheel 与无双倍滚动、iOS 中文输入法组合态与 xterm 5.5、iOS Safari 工具栏 / 软键盘变化下的 visualViewport 抖动，以及剪贴板（手机触屏没有右键，长按被 xterm 文本选择占用；本轮不实现长按菜单或补偿按钮）。详见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
 
 ## 规划
@@ -41,5 +41,5 @@
 - [ ] **代理 referrers 兜底残留（不阻断）**：① 兜底响应不入缓存；② 每次查询仍先撞上游；③ 缓存扫描器将 referrers 键计入 `skipped`；④ 仅覆盖 502/503/504/超时，其他失败码原样透传。
 - [ ] **前端单测固定时长等待**：`TerminalView.test.tsx` 与 `TerminalView.mobile.test.tsx` 中仍有多处 `setTimeout` 固定等待；该等待曾在 Windows runner 上放大为不稳定，后续改为条件等待。
 - [ ] **移动端 pointer 传播真实覆盖**：jsdom 无法覆盖真实的「xterm 子节点 → surface capture」传播与 pointer capture；后续需依赖 Playwright 移动用例与真机补齐真实覆盖。
-- [ ] **桌面端语音随 `v0.4.1` 实机复验**：测试密钥、麦克风四态、bracketed paste 写入按下时捕获的原终端；修复提交为 `946a09f`，待发版后验证。
+- [ ] **桌面端语音随 `v0.4.1` 实机复验**：`v0.4.1` 已发布，仍待 Windows 打包版用户实机验证测试密钥、麦克风四态、bracketed paste 写入按下时捕获的原终端；修复提交为 `946a09f`。
 - [ ] **语音错误分类缺少诊断维度**：当前无法区分“请求未到达 Worker / CSP 拦截 / 本地 404 / 非 JSON”与真实网络故障，建议补可诊断的错误码。
