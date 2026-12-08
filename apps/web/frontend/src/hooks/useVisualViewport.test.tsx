@@ -172,6 +172,21 @@ describe('useVisualViewport', () => {
     unmount();
   });
 
+  it('卸载时同时取消 timeout 帧与 settle 定时器', () => {
+    vi.stubGlobal('requestAnimationFrame', undefined);
+    const clearTimeout = vi.spyOn(window, 'clearTimeout');
+    const { unmount } = renderHook(() => useVisualViewport());
+
+    unmount();
+
+    expect(clearTimeout).toHaveBeenCalledTimes(2);
+    act(() => {
+      vi.advanceTimersByTime(120);
+    });
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_VIEWPORT_HEIGHT)).toBe('');
+    expect(document.documentElement.style.getPropertyValue(CONSOLE_KEYBOARD_TOP)).toBe('');
+  });
+
   it('卸载时移除监听并取消待处理更新', () => {
     const { unmount } = renderHook(() => useVisualViewport());
     expect(viewport.listenerCount('resize')).toBe(1);

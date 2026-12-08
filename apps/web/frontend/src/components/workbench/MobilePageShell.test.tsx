@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MobilePageShell } from './MobilePageShell';
 
 describe('MobilePageShell', () => {
+  afterEach(cleanup);
+
   it('提供全屏滚动页面和始终可见的关闭入口', () => {
     const onClose = vi.fn();
     render(

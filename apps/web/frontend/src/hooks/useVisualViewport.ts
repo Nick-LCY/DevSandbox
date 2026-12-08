@@ -40,15 +40,27 @@ export function useVisualViewport(): void {
       eventTargets.push(viewport);
     }
 
-    let frame: number | null = null;
-    let frameUsesTimeout = false;
+    let frameRequest: number | null = null;
+    let frameTimeout: number | null = null;
     let settleTimer: number | null = null;
     let previousMetrics: VisualViewportMetrics | null = null;
     let disposed = false;
     let didWriteVariables = false;
 
+    const cancelScheduledFrame = (): void => {
+      if (frameRequest !== null) {
+        window.cancelAnimationFrame(frameRequest);
+        frameRequest = null;
+      }
+      if (frameTimeout !== null) {
+        window.clearTimeout(frameTimeout);
+        frameTimeout = null;
+      }
+    };
+
     const commit = (): void => {
-      frame = null;
+      frameRequest = null;
+      frameTimeout = null;
       if (disposed) {
         return;
       }
@@ -65,16 +77,19 @@ export function useVisualViewport(): void {
     };
 
     const scheduleFrame = (): void => {
-      if (frame !== null || disposed) {
+      if (disposed || frameRequest !== null || frameTimeout !== null) {
         return;
       }
       if (typeof window.requestAnimationFrame === 'function') {
-        frameUsesTimeout = false;
-        frame = window.requestAnimationFrame(commit);
+        frameRequest = window.requestAnimationFrame(commit);
       } else {
-        frameUsesTimeout = true;
-        frame = window.setTimeout(commit, 0);
+        frameTimeout = window.setTimeout(commit, 0);
       }
+    };
+
+    const rescheduleFrame = (): void => {
+      cancelScheduledFrame();
+      scheduleFrame();
     };
 
     const schedule = (): void => {
@@ -84,7 +99,7 @@ export function useVisualViewport(): void {
       }
       settleTimer = window.setTimeout(() => {
         settleTimer = null;
-        scheduleFrame();
+        rescheduleFrame();
       }, SETTLE_DELAY_MS);
     };
 
@@ -109,15 +124,10 @@ export function useVisualViewport(): void {
       if (viewport) {
         viewport.removeEventListener('scroll', onViewportChange);
       }
-      if (frame !== null) {
-        if (frameUsesTimeout) {
-          window.clearTimeout(frame);
-        } else {
-          window.cancelAnimationFrame(frame);
-        }
-      }
+      cancelScheduledFrame();
       if (settleTimer !== null) {
         window.clearTimeout(settleTimer);
+        settleTimer = null;
       }
       if (didWriteVariables) {
         viewportVariableOwnerCount -= 1;
