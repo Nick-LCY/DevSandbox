@@ -28,3 +28,11 @@ status: done
 - `/edge/stt`、`/edge/verify` 与构建期绝对 `VOICE_INPUT_EDGE_STT_URL` 已落地；Worker 只拦截两条具体路径，静态资产路由与 Terraform 不声明 `workers_script` 的所有权边界保持。
 - 「测试密钥」已固定为 Worker 代发 `GET /user/tokens/verify` 与 `GET /accounts/{id}/ai/models/search`；原先误用要求 Account Settings 读权限的 `GET /accounts/{id}` 已移除。
 - CORS 覆盖 `tauri://localhost` 与 `http://tauri.localhost`，host 级 CSP 加入官方 Worker 来源；自托管 / 换域名构建不提供语音能力。
+
+## 实现漂移与订正（2026-12-08）
+
+本任务的目标契约仍是“构建期注入绝对 HTTPS 端点”，但 `v0.4.0` 期间的实际前端实现曾退化为 `apps/web/frontend/src/lib/voice-endpoint.ts` 默认相对路径 `/edge/stt`，并用 `window.location.origin` 解析请求地址。网页 origin 恰好是 Worker 域名 `https://dev.sankabox.com`，因此网页端碰巧正常；Windows 打包版的 origin 是 `http://tauri.localhost`，请求被送到 Tauri 本地资源服务，拿不到 JSON，最终被界面归类为“语音转写网络请求失败，请检查网络连接后重试”。桌面 dev 形态的 `http://localhost:5173` 则经 Vite 代理到 `127.0.0.1:8787`，不能证明打包产物访问生产 Worker 的路径正确。
+
+`946a09f` 将该契约落实为 `apps/web/frontend/.env.production` 单点定义的 `VITE_VOICE_ENDPOINT=https://dev.sankabox.com/edge/stt`；网页构建与 Tauri `beforeBuildCommand` 共同执行 `vite build`，因此自动继承同一绝对端点，显式配置时不再参与 origin 解析。同时新增 `scripts/verify-voice-endpoint.mjs` 的三项断言（环境变量必须是绝对 HTTPS、Rust 默认来源同源、构建产物 JS 必须实际包含该绝对地址），并接入 release workflow 的 Tauri 构建后、artifact 上传前门禁；注释掉 `.env.production` 后构建按预期被门禁拒绝。该修复尚待 `v0.4.1` 发布，不能把提交写成已发布。
+
+维护约束：改官方语音端点时，必须同步修改 `apps/web/frontend/.env.production` 与 `csp.rs` 中的 `DEFAULT_VOICE_ENDPOINT` 两处；前端 `VITE_VOICE_ENDPOINT` 与 Rust `VOICE_ENDPOINT` / CSP 来源不可再各自漂移。错误分类的诊断缺口（CSP 拦截、请求未发出、本地 404、非 JSON 响应与真实网络故障被压成同一句文案）另列为未完成 TODO。

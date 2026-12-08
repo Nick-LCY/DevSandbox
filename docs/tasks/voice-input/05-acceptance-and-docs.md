@@ -28,3 +28,7 @@ status: done
 - 网页侧回归已完成：核心包非 root **569 passed / 0 failed / 29 deselected**（收集 **598**），后端 **482 passed / 0 failed**，前端 Vitest **73 文件 / 1212 passed / 0 failed**，typecheck 双零错，build **2939 modules** 成功，Worker **7 passed**，桌面 `cargo test` **49 passed**，ruff `All checks passed`。
 - Terraform `fmt -check -recursive` 无输出、`validate` 通过；root 专属首轮 **29 passed / 1051 deselected**，收尾复跑因宿主缺 busybox 镜像在 `test_sandbox_without_mounts_only_has_socket` 处停滞并超时；e2e 全量 **103 → 101 passed / 2 failed / 0 skipped**（18.3 分钟），两条失败独立复跑通过但全量数字仍如实保留。
 - PRD 已补齐跨块连续重采样、本地静音过滤、圆形控件与拖拽取消、上游音频体闭合结论；任务状态、RESULTS、current-state、任务清单和 ADR 清单已同步。
+
+## 发布后补充（2026-12-08）
+
+本任务原验收记录中的“构建期绝对域名常量”是当时的目标契约与验收口径；`v0.4.0` 发布后确认实际 Windows 打包产物曾使用相对 `/edge/stt` 并按 origin 解析，导致设置页「测试密钥」失败。该历史验收结论不改写；缺陷现象、网页端为何未暴露、`946a09f` 修复与构建门禁，以及待 `v0.4.1` 实机复验的开口，见 [[tasks/voice-input/RESULTS.md|本轮收口留档]]。

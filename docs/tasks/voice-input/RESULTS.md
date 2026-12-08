@@ -72,3 +72,28 @@ Worker 以 JSON `{ audio: <base64 WAV> }` 调用 `@cf/openai/whisper-large-v3-tu
 - 代码已在 `origin/main`，提交链为 `e7d8024..10f9e68`，共 **15 个提交**。
 - 本轮**未打 tag、未部署**；不能以线上部署或安装包发布证明桌面形态可用。
 - 网页侧自动化与用户桌面 dev 形态自测已留档；06 的 Windows 打包验证保持 `todo`，不阻塞本轮网页侧文档核销，但会阻止把桌面自定义协议形态写成完全闭合。
+
+## 七、发布后缺陷与修复（2026-12-08）
+
+### 7.1 现象与根因
+
+`v0.4.0` 已发布（tag 指向 `b3fa42e`，Actions run `48029544318` 成功）。发布后用户用 Windows 打包版在设置页执行「测试密钥」失败，界面文案为“语音转写网络请求失败，请检查网络连接后重试”；同一组 Account ID + API Token 在网页端完全正常。
+
+根因有两个相互叠加的层面：
+
+1. `apps/web/frontend/src/lib/voice-endpoint.ts` 的语音端点默认值实际是相对路径 `/edge/stt`，再用 `window.location.origin` 解析。网页 origin 恰好是 Worker 域名 `https://dev.sankabox.com`，所以网页端碰巧访问正确；桌面打包 origin 是 `http://tauri.localhost`，请求打到 Tauri 本地资源服务，拿不到 JSON，被归类为网络失败。桌面 dev origin 是 `http://localhost:5173`，经 Vite 代理到 `127.0.0.1:8787`，属于预期的开发路径，不能代表打包产物。
+2. 前端读取 `VITE_VOICE_ENDPOINT`，Rust CSP 读取 `VOICE_ENDPOINT`，两套配置从未对齐。Rust 默认值一直是 `https://dev.sankabox.com`，因此 CSP 一直放行 Worker；但前端没有向该地址发请求，形成“CSP 已放行、请求却未到 Worker”的脱节。
+
+同时，错误分类把 CSP 拦截、请求未发出、本地 404、非 JSON 响应与真实网络故障压成同一句文案，因此现象无法提示“请求没有到达 Worker”。
+
+网页验收无法暴露此缺陷，是因为网页 origin 与 Worker 域名恰好相同；而此前桌面 dev 自测走的是 Vite 代理 + `127.0.0.1:8787` 测试服务，不是打包产物访问生产 Worker 的路径。
+
+### 7.2 修复与门禁
+
+提交 `946a09f` 新增 `apps/web/frontend/.env.production`，固定 `VITE_VOICE_ENDPOINT=https://dev.sankabox.com/edge/stt`。网页构建和 Tauri `beforeBuildCommand` 都执行 `vite build`，会自动继承该单点定义；显式配置时不再参与 origin 解析。该提交还新增 `scripts/verify-voice-endpoint.mjs` 三项断言：环境变量必须是绝对 HTTPS、Rust 默认来源与前端同源、构建产物 JS 必须真实包含该绝对地址；并把门禁接入 `.github/workflows/release.yml`，位置在 Tauri 构建之后、上传 artifact 之前。补回归单测；反向验证注释掉 `.env.production` 后构建，门禁按预期失败。
+
+该修复尚未发布；待发版本为纯修复版本 `v0.4.1`，不能写成已发布或已部署。
+
+### 7.3 待闭合开口
+
+待 `v0.4.1` 发布后进行 Windows 打包版实机复验：测试密钥、麦克风首次授权 / 重复授权 / 拒绝 / 无设备四态、CORS / host 级 CSP 证据，以及 bracketed paste 写入按下时捕获的原终端且不自动回车。语音错误分类仍需后续补可诊断错误码，以区分“请求未到达 Worker / CSP 拦截 / 本地 404 / 非 JSON”与真实网络故障。
