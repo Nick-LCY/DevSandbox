@@ -172,19 +172,28 @@ describe('useVisualViewport', () => {
     unmount();
   });
 
-  it('卸载时同时取消 timeout 帧与 settle 定时器', () => {
-    vi.stubGlobal('requestAnimationFrame', undefined);
-    const clearTimeout = vi.spyOn(window, 'clearTimeout');
+  it('settle 到期时重排待处理帧，卸载后不再执行回调或重新调度', () => {
+    const setProperty = vi.spyOn(document.documentElement.style, 'setProperty');
     const { unmount } = renderHook(() => useVisualViewport());
 
-    unmount();
-
-    expect(clearTimeout).toHaveBeenCalledTimes(2);
+    expect(requestFrame).toHaveBeenCalledTimes(1);
     act(() => {
       vi.advanceTimersByTime(120);
     });
-    expect(document.documentElement.style.getPropertyValue(CONSOLE_VIEWPORT_HEIGHT)).toBe('');
-    expect(document.documentElement.style.getPropertyValue(CONSOLE_KEYBOARD_TOP)).toBe('');
+    expect(cancelFrame).toHaveBeenCalledWith(1);
+    expect(requestFrame).toHaveBeenCalledTimes(2);
+
+    const pendingFrames = [...frames];
+    unmount();
+    const requestCountAfterUnmount = requestFrame.mock.calls.length;
+    expect(cancelFrame).toHaveBeenCalledWith(2);
+
+    act(() => {
+      pendingFrames.forEach((frame) => frame(0));
+      vi.advanceTimersByTime(120);
+    });
+    expect(setProperty).not.toHaveBeenCalled();
+    expect(requestFrame).toHaveBeenCalledTimes(requestCountAfterUnmount);
   });
 
   it('卸载时移除监听并取消待处理更新', () => {
