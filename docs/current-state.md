@@ -6,26 +6,23 @@
 
 ## 活跃需求
 
-- **控制台首屏加载与连接页打磨（console-polish）**：代码已合入 `origin/main`，用户手工验收已于 2026-12-06 通过；剩余事项仅为打 tag 与发布（远端最新 tag 仍为 `v0.3.0`）。详见 [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]]。
-- **控制台终端语音输入（voice-input）**：已收尾（代码已在 `origin/main`，未打 tag、未部署；06 的 Windows 打包验证未闭合）。01~05 已完成，06 保持 todo；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
-- **手机端支持（mobile-support）**：用户手工验收已通过（2026-12-08）；代码在 `feat/mobile-support` 分支，未合并、未打 tag、未部署；生产语音端点 `/edge/stt` 仍未部署（404）。详见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
+- **控制台终端语音输入（voice-input）**：未完成事项为 06：[[tasks/voice-input/06-desktop-verification.md|Windows 桌面自定义协议形态实机验证包]]；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
+- **手机端支持（mobile-support）**：代码已合入 `main`，待随 `v0.4.0` 发布；未闭合遗留为：iOS Safari 合成 wheel 与无双倍滚动、iOS 中文输入法组合态与 xterm 5.5、iOS Safari 工具栏 / 软键盘变化下的 visualViewport 抖动，以及剪贴板（手机触屏没有右键，长按被 xterm 文本选择占用；本轮不实现长按菜单或补偿按钮）。详见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
 
 ## 规划
 
 - **终端会话顺序与快捷键切换标签**：未立项；标签区基线沿用文件窗格轮与 [[architecture/decisions/0020-控制台终端采用后端模拟器与快照接入.md]] 的终端实例常驻口径。
-- **沙箱详情与转发记录接口合并**：未立项；后续需处理已发布 REST 契约的保留 / 废弃以及部分失败语义。
+- **沙箱详情与转发记录接口合并**：未立项；后续需处理现有 REST 契约的保留 / 废弃以及部分失败语义。
 
 ## 任务看板
 
 **在途**
 
-- （当前无 mobile-support 在途任务；任务 01～08 已全部收口。）
+- （当前无在途任务。）
 
 **待发布**
 
-- [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]] — 代码已合入 `origin/main`，用户手工验收已于 2026-12-06 通过；剩余事项仅为打 tag 与发布（远端最新 tag 仍为 `v0.3.0`）。
-- [[tasks/mobile-support/README.md|手机端支持任务集]] — 用户手工验收已通过（2026-12-08）；代码在 `feat/mobile-support` 分支，未合并、未打 tag、未部署；生产语音端点 `/edge/stt` 仍未部署（404）。全轮留档见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
-- [[tasks/voice-input/README.md|控制台终端语音输入任务集]] — 代码已在 `origin/main`，01~05 已收口；未打 tag、未部署；06 的 Windows 打包验证尚未闭合。
+- `v0.4.0` 发布准备中，涵盖手机端支持、终端语音输入、控制台首屏加载与连接页打磨三项；相关代码已合入 `main`，待打 tag 并执行发布流程。留档入口：[[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]]、[[tasks/mobile-support/README.md|手机端支持任务集]]、[[tasks/mobile-support/RESULTS.md|手机端支持 RESULTS.md]]、[[tasks/voice-input/README.md|控制台终端语音输入任务集]]、[[tasks/voice-input/RESULTS.md|终端语音输入 RESULTS.md]]。
 
 ## TODO / 阻塞
 
