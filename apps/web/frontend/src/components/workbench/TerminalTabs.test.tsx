@@ -46,6 +46,12 @@ describe('TerminalTabs', () => {
     expect(screen.getByTestId('page-sandbox-detail-terminal-new-button').className).toContain(
       'max-desktop:size-8',
     );
+    const tabSelect = screen.getByTestId('page-sandbox-detail-terminal-tab-select');
+    expect(tabSelect.className).toContain('max-desktop:border-b-2');
+    expect(tabSelect.className).toContain('max-desktop:border-primary');
+    expect(screen.getByTestId('page-sandbox-detail-terminal-status').previousElementSibling?.className).toContain(
+      'size-1.5',
+    );
     expect(screen.queryByTestId('page-sandbox-detail-terminal-fullscreen-button')).toBeNull();
   });
 
@@ -65,6 +71,11 @@ describe('TerminalTabs', () => {
     renderTabs(false);
 
     expect(screen.getByTestId('page-sandbox-detail-terminal-tab').className).toContain('h-8');
+    expect(screen.getByTestId('page-sandbox-detail-terminal-tab').className).toContain('border-b-2');
+    expect(screen.getByTestId('page-sandbox-detail-terminal-tab').className).toContain('border-primary');
+    expect(screen.getByTestId('page-sandbox-detail-terminal-tab-select').className).not.toContain(
+      'max-desktop:border-b-2',
+    );
     expect(screen.getByTestId('page-sandbox-detail-terminal-tab-close').className).toContain(
       'size-[18px]',
     );

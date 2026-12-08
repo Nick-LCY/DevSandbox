@@ -767,6 +767,13 @@ export function TerminalPanel({
         tabs={tabs}
         activeId={activeId}
         statusLabel={statusLabel}
+        statusKind={
+          activeStatus === 'failed' || activeStatus === 'invalid'
+            ? 'disconnected'
+            : activeStatus === 'connected'
+              ? 'connected'
+              : 'neutral'
+        }
         busy={busy}
         sandboxRunning={sandboxRunning}
         fullscreen={fullscreen}

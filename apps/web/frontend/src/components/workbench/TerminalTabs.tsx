@@ -23,6 +23,8 @@ interface TerminalTabsProps {
   activeId: string | null;
   /** 右侧状态文案（当前标签的连接状态）。 */
   statusLabel: string;
+  /** 状态点语义：断开 / 失效时使用 destructive，其余使用 muted。 */
+  statusKind?: 'connected' | 'disconnected' | 'neutral';
   /** 新建会话进行中。 */
   busy: boolean;
   /** 沙箱是否在运行：停止的沙箱起不了终端会话。 */
@@ -67,6 +69,7 @@ export function TerminalTabs({
   tabs,
   activeId,
   statusLabel,
+  statusKind = 'neutral',
   busy,
   sandboxRunning,
   fullscreen,
@@ -158,11 +161,14 @@ export function TerminalTabs({
                 mobile
                   ? 'max-desktop:h-9 max-desktop:font-mono max-desktop:text-[12px]'
                   : 'h-8 text-[13px]',
-                'border-b-2 transition-colors',
+                mobile ? '' : 'border-b-2',
+                'transition-colors',
                 active
-                  ? 'border-primary font-medium text-foreground'
+                  ? mobile
+                    ? 'font-medium text-foreground'
+                    : 'border-primary font-medium text-foreground'
                   : mobile
-                    ? 'border-transparent text-muted-foreground active:bg-accent'
+                    ? 'text-muted-foreground active:bg-accent'
                     : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
               )}
             >
@@ -172,6 +178,8 @@ export function TerminalTabs({
                 data-testid="page-sandbox-detail-terminal-tab-select"
                 className={cn(
                   'inline-flex items-center gap-1.5 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+                  mobile ? 'max-desktop:h-full max-desktop:border-b-2' : '',
+                  active && mobile ? 'max-desktop:border-primary' : '',
                   mobile
                     ? 'max-desktop:min-h-8 max-desktop:rounded-md max-desktop:transition-[transform,background-color] max-desktop:duration-100 max-desktop:ease-out max-desktop:active:scale-[0.99] max-desktop:active:bg-accent'
                     : '',
@@ -224,7 +232,14 @@ export function TerminalTabs({
         </button>
       </div>
 
-      <div className={cn('flex shrink-0 items-center gap-2 text-[11.5px] text-muted-foreground', mobile && 'font-mono')}>
+      <div className={cn('flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground', mobile && 'font-mono')}>
+        <span
+          aria-hidden="true"
+          className={cn(
+            'size-1.5 shrink-0 rounded-full',
+            statusKind === 'disconnected' ? 'bg-destructive' : 'bg-muted-foreground',
+          )}
+        />
         <span data-testid="page-sandbox-detail-terminal-status">{statusLabel}</span>
         {/*
           全屏开关：面板覆盖整页 / 回到常规布局。

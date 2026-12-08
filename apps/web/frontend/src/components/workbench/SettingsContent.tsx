@@ -65,14 +65,39 @@ async function collectListenerRestartFailures(config: ConnectionConfig): Promise
 }
 
 /** 详情里的一行：左标签右值。 */
-function Field({ label, value, testId }: { label: string; value: string; testId: string }) {
+function Field({
+  label,
+  value,
+  testId,
+  wide = false,
+}: {
+  label: string;
+  value: string;
+  testId: string;
+  wide?: boolean;
+}) {
   return (
-    <div className="min-w-0">
-      <div className="text-[11.5px] text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-[13px] break-all" data-testid={testId}>
+    <div className={wide ? 'min-w-0 max-desktop:col-span-2' : 'min-w-0'}>
+      <div className="text-[11.5px] text-muted-foreground max-desktop:text-[13px]">{label}</div>
+      <div
+        className="mt-0.5 break-all text-[13px] max-desktop:font-mono max-desktop:text-foreground"
+        data-testid={testId}
+      >
         {value}
       </div>
     </div>
+  );
+}
+
+/** 手机卡片标题：短横线提供稳定的视觉锚点，中文标题不使用 uppercase。 */
+function SectionHeading({ children, mobile }: { children: string; mobile: boolean }) {
+  return mobile ? (
+    <h3 className="mb-3 flex items-center gap-2 text-[12px] font-semibold text-foreground/70">
+      <span aria-hidden="true" className="h-0.5 w-4 shrink-0 bg-primary/40" />
+      {children}
+    </h3>
+  ) : (
+    <h3 className="mb-2 text-[13px] font-semibold text-foreground">{children}</h3>
   );
 }
 
@@ -118,12 +143,11 @@ export function SettingsContent({
 }: SettingsContentProps) {
   const { show } = useToast();
   const mobileLayout = layout === 'stacked';
-  const sectionHeadingClass = mobileLayout
-    ? 'mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-faint'
-    : 'mb-2 text-[13px] font-semibold text-foreground';
   const pressClass = mobileLayout
-    ? 'transition-[transform,background-color] duration-100 ease-out active:scale-[0.99] active:bg-accent'
+    ? 'transition-[transform,background-color] duration-100 ease-out active:scale-[0.99] active:bg-accent max-desktop:h-9'
     : 'transition-colors';
+  const mobileCardClass = mobileLayout ? 'rounded-xl border border-border bg-card p-4' : '';
+  const mobileStackWrapperClass = mobileLayout ? 'space-y-4' : '';
   const [status, setStatus] = useState<ProxyStatus | null>(null);
   const [restart, setRestart] = useState<ProxyRestartResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -393,9 +417,13 @@ export function SettingsContent({
           <section
             aria-label="代理设置"
             data-testid="page-settings-proxy-section"
-            className="min-h-0 max-h-[70vh] shrink overflow-y-auto mb-4"
+            className={
+              mobileLayout
+                ? `${mobileCardClass} min-h-0 max-h-[70vh] shrink overflow-y-auto`
+                : 'min-h-0 max-h-[70vh] shrink overflow-y-auto mb-4'
+            }
           >
-            <h3 className={sectionHeadingClass}>代理设置</h3>
+            <SectionHeading mobile={mobileLayout}>代理设置</SectionHeading>
 
             {loading && !status && (
               <p className="text-[12.5px] text-muted-foreground" data-testid="page-settings-loading">
@@ -423,7 +451,12 @@ export function SettingsContent({
                     value={describeCertificate(status.certificate_ready)}
                     testId="page-settings-certificate-ready"
                   />
-                  <Field label="代理访问地址" value={status.proxy_url} testId="page-settings-proxy-url" />
+                  <Field
+                    label="代理访问地址"
+                    value={status.proxy_url}
+                    testId="page-settings-proxy-url"
+                    wide
+                  />
                 </div>
               </div>
             )}
@@ -502,7 +535,7 @@ export function SettingsContent({
 
   const templatesPanel = (
     <>
-          <section aria-label="启动模板">
+          <section aria-label="启动模板" className={mobileCardClass}>
             <TemplateManager mobile={mobileLayout} />
           </section>
     </>
@@ -510,8 +543,8 @@ export function SettingsContent({
 
   const voicePanel = (
     <>
-          <section aria-label="语音设置" data-testid="page-settings-voice-section">
-            <h3 className={sectionHeadingClass}>语音设置</h3>
+          <section aria-label="语音设置" data-testid="page-settings-voice-section" className={mobileCardClass}>
+            <SectionHeading mobile={mobileLayout}>语音设置</SectionHeading>
             <div className="space-y-3">
               <div>
                 <label
@@ -636,11 +669,11 @@ export function SettingsContent({
 
   const generalPanel = (
     <>
-          <section aria-label="终端交互" data-testid="page-settings-terminal-interaction">
-            <h3 className={sectionHeadingClass}>终端交互</h3>
+          <section aria-label="终端交互" data-testid="page-settings-terminal-interaction" className={mobileCardClass}>
+            <SectionHeading mobile={mobileLayout}>终端交互</SectionHeading>
             <div className="divide-y divide-border">
-              <label className="flex min-h-10 items-center justify-between gap-4 py-2">
-                <span className="text-[13px] text-foreground">Shift+Enter 换行</span>
+              <label className={`flex items-center justify-between gap-4 py-2 ${mobileLayout ? 'min-h-12' : 'min-h-10'}`}>
+                <span className={mobileLayout ? 'text-[13px] text-muted-foreground' : 'text-[13px] text-foreground'}>Shift+Enter 换行</span>
                 <Switch
                   checked={terminalPreferences.shiftEnterEscape}
                   onCheckedChange={(enabled) =>
@@ -653,8 +686,8 @@ export function SettingsContent({
                   data-testid="page-settings-terminal-shift-enter-switch"
                 />
               </label>
-              <label className="flex min-h-10 items-center justify-between gap-4 py-2">
-                <span className="text-[13px] text-foreground">右键复制 / 粘贴</span>
+              <label className={`flex items-center justify-between gap-4 py-2 ${mobileLayout ? 'min-h-12' : 'min-h-10'}`}>
+                <span className={mobileLayout ? 'text-[13px] text-muted-foreground' : 'text-[13px] text-foreground'}>右键复制 / 粘贴</span>
                 <Switch
                   checked={terminalPreferences.rightClickClipboard}
                   onCheckedChange={(enabled) =>
@@ -670,8 +703,8 @@ export function SettingsContent({
             </div>
           </section>
 
-          <section aria-label="连接配置" className="mt-6">
-            <h3 className={sectionHeadingClass}>连接配置</h3>
+          <section aria-label="连接配置" className={`${mobileLayout ? '' : 'mt-6'} ${mobileCardClass}`}>
+            <SectionHeading mobile={mobileLayout}>连接配置</SectionHeading>
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -803,18 +836,18 @@ export function SettingsContent({
   ) : (
     <div
       data-testid="page-settings-stacked-content"
-      className="min-w-0 space-y-8 p-4 pb-8"
+      className="min-w-0 space-y-4 p-4 pb-8"
     >
-      <section data-testid="page-settings-general-section" aria-label="通用设置">
+      <section data-testid="page-settings-general-section" aria-label="通用设置" className={mobileStackWrapperClass}>
         {generalPanel}
       </section>
-      <section data-testid="page-settings-proxy-stack" aria-label="代理设置区">
+      <section data-testid="page-settings-proxy-stack" aria-label="代理设置区" className={mobileStackWrapperClass}>
         {proxyPanel}
       </section>
-      <section data-testid="page-settings-templates-section" aria-label="启动模板区">
+      <section data-testid="page-settings-templates-section" aria-label="启动模板区" className={mobileStackWrapperClass}>
         {templatesPanel}
       </section>
-      <section data-testid="page-settings-voice-stack" aria-label="语音设置区">
+      <section data-testid="page-settings-voice-stack" aria-label="语音设置区" className={mobileStackWrapperClass}>
         {voicePanel}
       </section>
     </div>
