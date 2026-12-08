@@ -192,7 +192,8 @@ test.describe('手机端支持主验收', () => {
     await assertMinimumTargetSize(page, 'mobile-top-bar-menu');
     await assertMinimumTargetSize(page, 'page-sandbox-detail-terminal-tab-close');
     await assertMinimumTargetSize(page, 'page-sandbox-detail-terminal-new-button');
-    await assertMinimumTargetSize(page, 'page-sandbox-detail-terminal-fullscreen-button');
+    // 手机端明确不提供终端面板全屏入口；全屏按钮只保留在桌面布局。
+    await expect(page.getByTestId('page-sandbox-detail-terminal-fullscreen-button')).toHaveCount(0);
   });
 
   test('沙箱列表页：头部顺序正确，点击列表项直接进入终端', async ({ page }) => {
