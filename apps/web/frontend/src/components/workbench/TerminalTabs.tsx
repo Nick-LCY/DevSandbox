@@ -86,13 +86,16 @@ export function TerminalTabs({
     <div
       className={cn(
         'flex h-[42px] items-center justify-between gap-4 border-b border-border bg-card px-6',
-        mobile && 'shrink-0',
+        mobile && 'h-[42px] min-h-[42px] shrink-0',
         mobile && 'max-desktop:gap-2 max-desktop:px-2',
       )}
     >
       <div
         role="tablist"
-        className="flex h-full min-w-0 items-end gap-0.5 overflow-x-auto"
+        className={cn(
+          'flex h-full min-w-0 items-end gap-0.5 overflow-x-auto',
+          mobile && 'max-desktop:h-[42px] max-desktop:min-h-[42px]',
+        )}
         data-testid="page-sandbox-detail-terminal-tabs"
       >
         {/*
@@ -178,10 +181,10 @@ export function TerminalTabs({
                 data-testid="page-sandbox-detail-terminal-tab-select"
                 className={cn(
                   'inline-flex items-center gap-1.5 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
-                  mobile ? 'max-desktop:h-full max-desktop:border-b-2' : '',
+                  mobile ? 'max-desktop:h-full max-desktop:border-b-2 max-desktop:rounded-none' : '',
                   active && mobile ? 'max-desktop:border-primary' : '',
                   mobile
-                    ? 'max-desktop:min-h-8 max-desktop:rounded-md max-desktop:transition-[transform,background-color] max-desktop:duration-100 max-desktop:ease-out max-desktop:active:scale-[0.99] max-desktop:active:bg-accent'
+                    ? 'max-desktop:min-h-8 max-desktop:transition-[transform,background-color] max-desktop:duration-100 max-desktop:ease-out max-desktop:active:scale-[0.99] max-desktop:active:bg-accent'
                     : '',
                 )}
               >
