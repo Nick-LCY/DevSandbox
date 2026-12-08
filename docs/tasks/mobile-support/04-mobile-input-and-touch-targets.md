@@ -27,7 +27,7 @@ status: done
 ## 实现要点
 
 - 连接引导页与设置页的后端地址、访问令牌、语音 Account ID、API Token 输入框增加 `autoCapitalize="none"`、`autoCorrect="off"`、`spellCheck={false}`。
-- 手机可点击目标全部至少 32px：汉堡、关闭、设置、主题切换、标签关闭 / 新建 / 全屏、设置页各按钮。
+- 手机可点击目标全部至少 32px：汉堡、关闭、设置、主题切换、标签关闭 / 新建、设置页各按钮（手机不渲染终端全屏按钮）。
 - 桌面尺寸不变，使用手机条件样式或现有尺寸分支，不把 32px 要求扩散为桌面 UI 改版。
 - 本任务不增加功能键条，不改变终端输入编码或剪贴板行为。
 - 设置页仍按四个实际区块处理：general / proxy / templates / voice；语音 Account ID / API Token 输入不可遗漏。
@@ -37,7 +37,7 @@ status: done
 - 产品代码只改 `apps/web/frontend/`；不得改 `apps/web/backend/` 与 `apps/core/`。
 - 真机范围只做 Android Chrome；iOS Safari 的合成滚轮、中文输入法组合态、Safari 工具栏抖动本轮不做，登记为遗留。
 - 剪贴板保持已知缺口：不实现，不加长按菜单或补偿按钮。
-- 功能键条固定八键 `Esc` `Ctrl` `Shift` `Tab` `↑` `↓` `←` `→`，不得增加 `Ctrl+C` 等直键；本任务不加功能键条。
+- 功能键条固定八键 `Esc` `Ctrl` `Shift` `Tab` `←` `↓` `↑` `→`，不得增加 `Ctrl+C` 等直键；本任务不加功能键条。
 - 手机设置页必须堆叠四个区块：general / proxy / templates / voice；语音区不得因 PRD 清单只列前三个 tab 而缺失。功能保留，宽表格横向滚动，不为手机另造控件。
 - 中间任务只跑本任务相关单测 / 定向 e2e；不跑全量回归。全量单测、typecheck、build 与桌面 e2e 全量只在 08 跑一次。
 - 不改后端 API、终端协议，不引入路由库、原生 App 或 PWA。
@@ -99,7 +99,6 @@ pnpm exec vitest run \
   | 手机终端标签切换入口 | 至少 32px（`min-h-8`，核对） | 至少 32px | `TerminalTabs.tsx:171` |
   | 手机终端标签关闭 | 32px（`size-8`，核对） | 32px | `TerminalTabs.tsx:186` |
   | 手机终端新建 | 32px（`size-8`，核对） | 32px | `TerminalTabs.tsx:205` |
-  | 手机终端全屏 / 退出全屏 | 32px（`size-8`，核对） | 32px | `TerminalTabs.tsx:233` |
   | 设置：测试连接、保存配置 | 32px（`h-8`） | 32px | `SettingsContent.tsx:733,748` |
   | 设置：刷新状态、重启代理 | 32px（`h-8`） | 32px | `SettingsContent.tsx:431,440` |
   | 设置：刷新清单 | 28px（`h-7`） | 手机至少 32px（`max-desktop:min-h-8`；桌面仍 28px） | `CacheImagesTable.tsx:88` |
@@ -115,7 +114,7 @@ pnpm exec vitest run \
   各项尺寸类直接落在实际 `<button>` 上；模板/清单按钮没有被父容器裁切，API Token 显隐按钮所在的 `relative` 容器不设 `overflow`，弹窗头也不裁切。终端标签栏虽然保留 `overflow-x-auto`，但 36px 标签和 32px 子按钮在 42px 标签栏内完整可点，横向溢出只负责滚动标签，不压缩按钮热区。
 - 自查清单：
   - 桌面侧栏、桌面设置抽屉、桌面标签栏的尺寸与 hover 行为未改；新增样式均为 `max-desktop:` 手机覆盖，输入属性也无视觉副作用。
-  - 手机关键路径不依赖 hover：汉堡进入列表、沙箱项切换、进入设置、关闭全屏页、标签切换/关闭、新建和全屏入口均有直接触摸可点的原生按钮。
+  - 手机关键路径不依赖 hover：汉堡进入列表、沙箱项切换、进入设置、关闭全屏页、标签切换/关闭、新建均有直接触摸可点的原生按钮。
   - 未增加功能键条，未改终端输入编码或剪贴板行为。
 - 验证命令与结果：
   - `cd apps/web/frontend && nvm use 22 && pnpm exec vitest run src/components/workbench/ConnectionSetup.test.tsx src/components/workbench/SettingsContent.test.tsx src/components/workbench/TerminalTabs.test.tsx src/components/TerminalPanel.test.tsx`：4 个文件、82 个测试通过。

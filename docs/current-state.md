@@ -8,7 +8,7 @@
 
 - **控制台首屏加载与连接页打磨（console-polish）**：代码已合入 `origin/main`，用户手工验收已于 2026-12-06 通过；剩余事项仅为打 tag 与发布（远端最新 tag 仍为 `v0.3.0`）。详见 [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]]。
 - **控制台终端语音输入（voice-input）**：已收尾（代码已在 `origin/main`，未打 tag、未部署；06 的 Windows 打包验证未闭合）。01~05 已完成，06 保持 todo；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
-- **手机端支持（mobile-support）**：任务 01～08 已收口，代码已在 `feat/mobile-support`，未打 tag、未部署；Android Chrome 真机核验待用户执行，iOS 三项与剪贴板保持遗留。详见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
+- **手机端支持（mobile-support）**：用户手工验收已通过（2026-12-08）；代码在 `feat/mobile-support` 分支，未合并、未打 tag、未部署；生产语音端点 `/edge/stt` 仍未部署（404）。详见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
 
 ## 规划
 
@@ -24,7 +24,7 @@
 **待发布**
 
 - [[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]] — 代码已合入 `origin/main`，用户手工验收已于 2026-12-06 通过；剩余事项仅为打 tag 与发布（远端最新 tag 仍为 `v0.3.0`）。
-- [[tasks/mobile-support/README.md|手机端支持任务集]] — 代码已在 `feat/mobile-support`，01～08 全部 **done**，未打 tag、未部署；Android Chrome 真机核验待用户执行。全轮留档见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
+- [[tasks/mobile-support/README.md|手机端支持任务集]] — 用户手工验收已通过（2026-12-08）；代码在 `feat/mobile-support` 分支，未合并、未打 tag、未部署；生产语音端点 `/edge/stt` 仍未部署（404）。全轮留档见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
 - [[tasks/voice-input/README.md|控制台终端语音输入任务集]] — 代码已在 `origin/main`，01~05 已收口；未打 tag、未部署；06 的 Windows 打包验证尚未闭合。
 
 ## TODO / 阻塞

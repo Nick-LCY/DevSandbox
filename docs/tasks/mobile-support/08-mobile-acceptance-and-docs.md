@@ -36,14 +36,14 @@ status: done
   - 功能键条静态布局：375px 两行四列、八键顺序、无额外直键、至少 32px；用视口模拟触发键盘态，不把真实软键盘当自动化证据。
   - 触摸滚动：Playwright 触摸手势覆盖纵向与横向且无异常。
 - 收尾只跑一次：全量单测、`typecheck`、`typecheck:tests`、`build`、新增移动 spec，以及现有桌面 e2e 全量。记录命令、耗时、通过数、已知环境问题到 `RESULTS.md`。
-- `RESULTS.md` 逐条核销 PRD 验收标准，证据分为「单测 / 移动 e2e / Android 真机 / 遗留」四档；iOS 三项只进入遗留档。
+- `RESULTS.md` 逐条核销 PRD 验收标准，证据分为「单测 / 移动 e2e / 用户手工验收 / 遗留」四档；iOS 三项只进入遗留档。
 
 ## 本轮硬约束
 
 - 产品代码只改 `apps/web/frontend/`；不得改 `apps/web/backend/` 与 `apps/core/`。本任务允许更新 `docs/` 下的任务、结果、索引和看板文件。
 - 真机范围只做 Android Chrome；iOS Safari 的合成滚轮、中文输入法组合态、Safari 工具栏抖动本轮不做，登记为遗留。
 - 剪贴板保持已知缺口：不实现，不加长按菜单或补偿按钮。
-- 功能键条固定八键 `Esc` `Ctrl` `Shift` `Tab` `↑` `↓` `←` `→`，不得增加 `Ctrl+C` 等直键。
+- 功能键条固定八键 `Esc` `Ctrl` `Shift` `Tab` `←` `↓` `↑` `→`，不得增加 `Ctrl+C` 等直键。
 - 手机设置页必须堆叠四个区块：general / proxy / templates / voice；语音区不得因 PRD 清单只列前三个 tab 而缺失。功能保留，宽表格横向滚动，不为手机另造控件。
 - 中间任务只跑本任务相关单测 / 定向 e2e；不跑全量回归。全量单测、typecheck、build 与桌面 e2e 全量只在本任务跑一次。
 - 不改后端 API、终端协议，不引入路由库、原生 App 或 PWA。
@@ -77,7 +77,7 @@ pnpm exec playwright test --config=tests/playwright.config.ts
 - [x] 手机工作台、沙箱列表、返回链、设置四区块、功能键条静态布局和触摸滚动均有自动化证据。
 - [x] 真实软键盘相关结论只来自 Android Chrome 真机；功能键不收键盘、视口、语音浮层恢复等阻塞项已记录。
 - [x] 全量单测、两个 typecheck、build、新移动 spec 和桌面 e2e 全量各执行一次并记录命令、耗时、通过数和环境问题。
-- [x] `RESULTS.md` 按「单测 / 移动 e2e / Android 真机 / 遗留」四档逐条核销 PRD 验收标准。
+- [x] `RESULTS.md` 按「单测 / 移动 e2e / 用户手工验收 / 遗留」四档逐条核销 PRD 验收标准。
 - [x] 任务状态、任务索引、current-state 和需要同步的 PRD 索引均已更新。
 
 ## 风险
@@ -89,7 +89,7 @@ pnpm exec playwright test --config=tests/playwright.config.ts
 
 ## 完成记录
 
-- 日期：2026-12-07。
+- 日期：2026-12-08。
 - 移动 spec 提交：`9813708`；最终定向结果 **6 passed / 0 failed**，共 6 条，复用一个真实沙箱，局部 Pixel 7 + touch，无新增 project。
-- 最终回归：Vitest **90 files / 1297 tests passed**；`typecheck`、`typecheck:tests`、`build` 通过；桌面验收 **105 passed / 4 failed（109 total）**。4 条失败经定向复跑确认属于既有 `01-lifecycle`、`08-file-injection`、`12-file-transfer` 问题，详见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
-- Android Chrome 真机清单尚未由开发环境执行，保持「待用户核验」；iOS 三项与剪贴板保持遗留。
+- 修补轮最终回归：Vitest **91 files / 1314 tests passed**；`typecheck`、`typecheck:tests`、`build` 通过；桌面验收 **105 passed / 4 failed（109 total）**。4 条失败经定向复跑确认属于既有 `01-lifecycle`、`08-file-injection`、`12-file-transfer` 问题，详见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
+- 用户于 2026-12-08 完成桌面 Chrome 设备模式与真机交互验收并通过；代码未合并、未打 tag、未部署。

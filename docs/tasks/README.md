@@ -128,7 +128,7 @@ status: todo        # todo | doing | done | blocked
 - [[tasks/syntax-highlight/02-file-pane-preview.md]] — 文件窗格预览高亮：`FileBrowserPanel` + `SyntaxHighlightedLines`、`.md` Markdown grammar 但不渲染 Markdown DOM、统一 `preview-lines.ts` 行语义与主题回归（**done**）
 - [[tasks/syntax-highlight/03-obsidian-fenced-preview.md]] — Obsidian fenced 代码高亮：共享 `SyntaxHighlightedCodeBlock`、无语言 fenced 的 `language-text` remark 标记、渲染 / 源码 / inline code 语义（**done**）
 - [[tasks/syntax-highlight/04-browser-build-acceptance.md]] — 真浏览器与构建验收：14/15 定向 e2e **16 / 16**、typecheck / 单测 / build / 最终全量 e2e **90 / 90**、主 chunk 与 grammar 分包核查（**done**）
-- [[tasks/mobile-support/README.md|手机端支持任务集]] — 01～08 全部 **done**；已完成设备分叉、手机工作台与视口、全屏列表 / 设置、输入与触控目标、八键功能条、触摸滚动、语音 / Android 收口、移动 e2e 与最终回归；Android Chrome 真机清单待用户核验，iOS 三项与剪贴板为已知遗留；全轮留档见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
+- [[tasks/mobile-support/README.md|手机端支持任务集]] — **已实现，01～08 全部 done；用户手工验收已通过（2026-12-08）**；代码在 `feat/mobile-support` 分支，未合并、未打 tag、未部署；生产 `/edge/stt` 仍返回 404；iOS 三项与剪贴板为已知遗留；全轮留档见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
 
 ## 看板
 任务状态汇总见 [[current-state.md]]，由人维护。

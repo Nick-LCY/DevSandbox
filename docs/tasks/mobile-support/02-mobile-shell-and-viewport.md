@@ -38,7 +38,7 @@ status: done
 - `MobileTopBar` 左侧汉堡按钮至少 32px，标题固定为「沙箱控制台」。
 - `WorkbenchView` 按 `useViewportMode()` 分叉：桌面继续走 `AppShell` 且零变化；手机不挂 `Sidebar`、文件窗格或 Obsidian。
 - `TerminalPanel` 增加显式 `mobile?: boolean`，默认 `false`；桌面路径行为不变。
-- 手机 `TerminalTabs` 的标签高度为 36px；关闭 / 新建 / 全屏控件至少 32px，且不依赖 hover。
+- 手机 `TerminalTabs` 的标签高度为 36px；关闭 / 新建控件至少 32px，且不依赖 hover。手机端不渲染终端全屏按钮（见 PRD 文首「口径变更」第 3 条）。
 - `useVisualViewport()` 监听 `visualViewport.resize` / `scroll` 与 `window.resize`，以 rAF 合并，写入 `--console-viewport-height`、`--console-keyboard-top`；像素整数化，变化小于 1px 忽略，尾随一次 settle 更新（约 100～150ms）。不加 CSS transition，不直接发终端 resize 帧，交给现有 fit / ResizeObserver。
 - `globals.css` 的 `@theme` 增加 `--breakpoint-desktop: 1024px`，手机样式统一用 `max-desktop:` 变体。
 
@@ -47,7 +47,7 @@ status: done
 - 产品代码只改 `apps/web/frontend/`；不得改 `apps/web/backend/` 与 `apps/core/`。
 - 真机范围只做 Android Chrome；iOS Safari 的合成滚轮、中文输入法组合态、Safari 工具栏抖动本轮不做，登记为遗留。
 - 剪贴板保持已知缺口：不实现，不加长按菜单或补偿按钮。
-- 功能键条固定八键 `Esc` `Ctrl` `Shift` `Tab` `↑` `↓` `←` `→`，不得增加 `Ctrl+C` 等直键。
+- 功能键条固定八键 `Esc` `Ctrl` `Shift` `Tab` `←` `↓` `↑` `→`，不得增加 `Ctrl+C` 等直键。
 - 手机设置页必须堆叠四个区块：general / proxy / templates / voice；语音区不得因 PRD 清单只列前三个 tab 而缺失。功能保留，宽表格横向滚动，不为手机另造控件。
 - 中间任务只跑本任务相关单测 / 定向 e2e；不跑全量回归。全量单测、typecheck、build 与桌面 e2e 全量只在 08 跑一次。
 - 不改后端 API、终端协议，不引入路由库、原生 App 或 PWA。
