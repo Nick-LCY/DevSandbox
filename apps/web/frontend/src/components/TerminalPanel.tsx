@@ -887,7 +887,10 @@ export function TerminalPanel({
                     Obsidian tab 时整个分屏都不渲染，空态自然也不出现。
                   */
                   <div
-                    className="flex h-full min-h-0 items-center justify-center rounded-xl border border-border bg-terminal-bg p-3"
+                    className={cn(
+                      'flex h-full min-h-0 items-center justify-center rounded-xl border border-border bg-terminal-bg p-3',
+                      mobile && 'max-desktop:rounded-none max-desktop:border-x-0 max-desktop:border-b-0 max-desktop:p-0',
+                    )}
                     data-testid="page-sandbox-detail-terminal-placeholder"
                   >
                     <div className="flex flex-col items-center gap-3">

@@ -275,6 +275,7 @@
   --app-popover: oklch(0.23 0.024 151 / var(--app-alpha));
   --app-popover-foreground: var(--app-foreground);
   --app-card-foreground: var(--app-foreground);
+  --app-status-stopped-soft: oklch(0.28 0.02 151 / var(--app-alpha));
 }
 
 /*
@@ -343,6 +344,7 @@
   --app-status-running: var(--app-primary);
   --app-status-busy: var(--app-warning);
   --app-status-stopped: var(--app-faint);
+  --app-status-stopped-soft: oklch(0.94 0.008 145 / var(--app-alpha));
   --app-status-failed: var(--app-destructive);
 }
 
@@ -350,6 +352,7 @@
   --color-status-running: var(--app-status-running);
   --color-status-busy: var(--app-status-busy);
   --color-status-stopped: var(--app-status-stopped);
+  --color-status-stopped-soft: var(--app-status-stopped-soft);
   --color-status-failed: var(--app-status-failed);
 }
 
@@ -670,6 +673,44 @@
   .console-loading-arc,
   .console-loading-spinner,
   .console-loading-spinner-arc {
+    animation: none;
+  }
+}
+
+/* 手机端工作台：页面基底与卡片刻意拉开亮度，建立硬边表面层级；桌面令牌保持原值。 */
+@media (max-width: 1023px) {
+  :root {
+    --app-background: oklch(0.948 0.014 145 / var(--app-alpha));
+    --app-card: oklch(0.988 0.004 145 / var(--app-alpha));
+    --app-border: oklch(0.82 0.018 145 / var(--app-alpha));
+  }
+
+  .dark {
+    --app-background: oklch(0.145 0.018 151 / var(--app-alpha));
+    --app-card: oklch(0.22 0.026 151 / var(--app-alpha));
+    --app-border: oklch(1 0 0 / 0.16);
+    --app-status-stopped-soft: oklch(0.28 0.02 151 / var(--app-alpha));
+  }
+
+  @keyframes mobile-sandbox-enter {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .mobile-sandbox-item {
+    animation: mobile-sandbox-enter 140ms ease-out both;
+    animation-delay: calc(var(--mobile-list-index, 0) * 20ms);
+  }
+}
+
+@media (max-width: 1023px) and (prefers-reduced-motion: reduce) {
+  .mobile-sandbox-item {
     animation: none;
   }
 }

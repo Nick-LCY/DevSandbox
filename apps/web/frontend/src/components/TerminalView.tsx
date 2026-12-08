@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 
 import { fetchAuthTicket } from '../api/client';
+import { cn } from '../lib/cn';
 import { getConnectionConfig } from '../lib/connection';
 import {
   CLOSE_CODE_UNKNOWN_SESSION,
@@ -1334,7 +1335,11 @@ export function TerminalView({
      * 右缘直角（文件窗格贴上来时）由 TerminalPanel 外层任意变体覆盖实现（[&_[data-testid=page-sandbox-detail-terminal-surface]]:rounded-r-none 盖掉这里的 rounded-xl 右侧），见 TerminalPanel.tsx:709-716。
      */}
     <div
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-terminal-bg p-3 max-desktop:touch-none max-desktop:overscroll-none"
+      className={cn(
+        'flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-terminal-bg p-3',
+        'max-desktop:touch-none max-desktop:overscroll-none',
+        mobile && 'max-desktop:rounded-none max-desktop:border-x-0 max-desktop:border-b-0 max-desktop:p-0',
+      )}
       data-testid="page-sandbox-detail-terminal-surface"
       data-session-id={sessionId}
       ref={surfaceRef}

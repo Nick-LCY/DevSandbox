@@ -288,7 +288,7 @@ function ToastLayer({ children }: { children: ReactNode }) {
           // 让 color-scheme 与选中态规则在提示区里同样生效。
           data-console-shell=""
           aria-label="操作结果提示"
-          className="fixed top-4 right-4 z-[100] flex w-[340px] max-w-[calc(100vw_-_2rem)] flex-col gap-2 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="fixed top-4 right-4 z-[100] flex w-[340px] max-w-[calc(100vw_-_2rem)] flex-col gap-2 max-desktop:top-14 max-desktop:right-3 max-desktop:w-[calc(100vw_-_1.5rem)] max-desktop:max-w-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           onMouseEnter={keepAutoDismiss}
           onMouseMove={keepAutoDismiss}
           onFocus={keepAutoDismiss}

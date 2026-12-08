@@ -106,3 +106,15 @@
 - 页面下拉刷新与浏览器导航穿透：手机根页面没有 overscroll 边界，修复为 mobile shell 加 `overscroll-none`、`html/body` 在 `<1024px` 下 `overscroll-behavior-y: none`；提交哈希：本轮收尾提交（以 `git rev-parse HEAD` 为准）。
 - 手机误触终端全屏：全屏按钮无条件渲染且面板状态未按设备门控，修复为手机不渲染按钮并强制按非全屏态输出，桌面切换保持原样；提交哈希：本轮收尾提交（以 `git rev-parse HEAD` 为准）。
 - 语音请求跨域 / 局域网端点失效：默认地址写死官方绝对 URL 且限制明文 HTTP host，修复为同源 `/edge/stt` 解析、HTTP/HTTPS 合法 host 规范化与 `/edge/verify` 同源派生；提交哈希：本轮收尾提交（以 `git rev-parse HEAD` 为准）。
+
+## 视觉改造（2026-12-07）
+
+方向：以「精密终端工作台」为意图，用实心表面、硬边线和等宽标识符建立手机端的技术秩序。
+
+关键决策：
+
+1. 手机页面覆盖为更深的 `background` + 实心 `card` + 清晰 `border`，列表项脱离桌面 sidebar 令牌；选中项只用 3px 绿色左条。
+2. 沙箱名、镜像名、状态徽标、终端标签和状态文案统一复用现有 Geist Mono；运行中 / 停止 / 忙碌 / 失败使用语义 soft 徽标。
+3. 手机交互删除列表和终端标签的 hover，改为 100ms 按下反馈；终端 surface 去圆角、去外边距，Toast 顶部避让 56px；桌面分支保持原 class 和 hover。
+
+对比度实测（Playwright Pixel 7，WCAG）：亮色名称 / 卡片背景 `17.41:1`，副文案 / 卡片背景 `6.26:1`；暗色名称 / 卡片背景 `14.42:1`，副文案 / 卡片背景 `6.00:1`。列表项背景与页面背景在两主题均不同；手机 DOM 无 `hover:` 类。提交哈希：`5e5cef4e33826124c21dddf37835acb77cfbff01`。

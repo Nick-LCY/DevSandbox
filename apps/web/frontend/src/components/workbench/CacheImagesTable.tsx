@@ -40,9 +40,11 @@ import { Input } from '../ui/input';
 export function CacheImagesTable({
   open,
   layout = 'tabs',
+  mobile = layout === 'stacked',
 }: {
   open: boolean;
   layout?: 'tabs' | 'stacked';
+  mobile?: boolean;
 }) {
   const { show } = useToast();
   const [manifest, setManifest] = useState<CacheImagesResponse | null>(null);
@@ -85,13 +87,13 @@ export function CacheImagesTable({
   return (
     <section aria-label="缓存镜像清单" className="flex min-h-[7rem] flex-1 flex-col">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold text-foreground">缓存镜像清单</h3>
+        <h3 className={mobile ? 'text-[11px] font-semibold uppercase tracking-[0.14em] text-faint' : 'text-[13px] font-semibold text-foreground'}>缓存镜像清单</h3>
         <button
           type="button"
           onClick={() => void load()}
           disabled={loading}
           data-testid="page-settings-cache-images-refresh-button"
-          className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8"
+          className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground ${mobile ? 'transition-[transform,background-color] duration-100 ease-out active:scale-[0.99] active:bg-accent' : 'transition-colors hover:bg-muted'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8`}
         >
           {loading ? (
             <>
@@ -198,7 +200,7 @@ export function CacheImagesTable({
                 <tr
                   key={`${row.repo}:${row.tag}:${row.digest}`}
                   // 边框挂在单元格上（分离模式下行/行组的边框不画）。
-                  className="hover:bg-muted/60 last:[&>td]:border-b-0"
+                  className={mobile ? 'last:[&>td]:border-b-0' : 'hover:bg-muted/60 last:[&>td]:border-b-0'}
                   data-testid="page-settings-cache-images-row"
                   data-image-repo={row.repo}
                   data-image-tag={row.tag}

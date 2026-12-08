@@ -37,7 +37,7 @@ export function MobileSandboxesPage({
             title={dark ? '切换到浅色模式' : '切换到深色模式'}
             aria-label={dark ? '切换到浅色模式' : '切换到深色模式'}
             data-testid="mobile-sandboxes-theme-toggle"
-            className="grid size-8 place-items-center rounded-md text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+            className="grid size-8 place-items-center rounded-md text-foreground transition-[transform,background-color] duration-100 ease-out active:scale-[0.97] active:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
             {dark ? <Moon className="size-4" aria-hidden="true" /> : <Sun className="size-4" aria-hidden="true" />}
           </button>
@@ -46,7 +46,7 @@ export function MobileSandboxesPage({
             onClick={() => navigate({ name: 'settings' })}
             aria-label="打开设置"
             data-testid="mobile-sandboxes-settings"
-            className="grid size-8 place-items-center rounded-md text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+            className="grid size-8 place-items-center rounded-md text-foreground transition-[transform,background-color] duration-100 ease-out active:scale-[0.97] active:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
             <Settings className="size-4" aria-hidden="true" />
           </button>
@@ -73,6 +73,7 @@ export function MobileSandboxesPage({
               sessionId: name === selectedName ? sessionId : null,
             })
           }
+          mobile
         />
       </nav>
     </MobilePageShell>

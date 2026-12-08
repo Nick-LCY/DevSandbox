@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { SandboxSummary } from '../../api/types';
@@ -81,6 +81,27 @@ describe('MobileSandboxesPage', () => {
     router.resetRouteHistory();
     fireEvent.click(screen.getAllByTestId('page-sandbox-list-item')[1]);
     expect(window.location.hash).toBe('#/sandboxes/other-box');
+  });
+
+  it('手机项使用卡片表面、状态徽标和按下反馈，不挂 hover 类', () => {
+    render(
+      <MobileSandboxesPage
+        sandboxes={sandboxes}
+        loading={false}
+        selectedName="current-box"
+      />,
+    );
+
+    const item = screen.getAllByTestId('page-sandbox-list-item')[0];
+    expect(item.className).toContain('bg-card');
+    expect(item.className).toContain('border-border');
+    expect(item.className).toContain('active:bg-accent');
+    expect(item.className).not.toContain('sidebar-foreground');
+    expect(item.className.split(/\s+/).filter((token) => token.startsWith('hover:'))).toEqual([]);
+    expect(within(item).getByTestId('page-sandbox-list-item-name').className).toContain('font-mono');
+    expect(within(item).getByTestId('page-sandbox-list-item-state').className).toContain('bg-success-soft');
+    expect(within(item).getByTestId('page-sandbox-list-item-state').className).toContain('text-success');
+    expect(item.className).toContain('border-l-primary');
   });
 
   it('关闭按钮调用全屏路由返回', () => {

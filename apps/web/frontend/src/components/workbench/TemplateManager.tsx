@@ -18,8 +18,11 @@ import { ModalShell } from './ModalShell';
  * - 行内重命名：该行变成输入框，回车提交、Esc 取消，空名禁止提交；
  * - 删除：走确认弹窗，文案写明「只删模板，不影响已创建的沙箱」。
  */
-export function TemplateManager() {
+export function TemplateManager({ mobile = false }: { mobile?: boolean } = {}) {
   const { show } = useToast();
+  const pressClass = mobile
+    ? 'transition-[transform,background-color] duration-100 ease-out active:scale-[0.99] active:bg-accent'
+    : 'transition-colors';
   const [templates, setTemplates] = useState<Template[]>([]);
   const [loading, setLoading] = useState(true);
   /** 读取失败的原因（环境状态说明用 role=status，操作结果仍走 toast）。 */
@@ -124,13 +127,13 @@ export function TemplateManager() {
   return (
     <div data-testid="page-settings-template-section">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold text-foreground">启动模板</h3>
+        <h3 className={mobile ? 'text-[11px] font-semibold uppercase tracking-[0.14em] text-faint' : 'text-[13px] font-semibold text-foreground'}>启动模板</h3>
         <button
           type="button"
           onClick={() => void load()}
           disabled={loading}
           data-testid="page-settings-template-refresh-button"
-          className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8"
+          className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground ${pressClass} ${mobile ? '' : 'hover:bg-muted'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8`}
         >
           {loading ? (
             <>
@@ -205,7 +208,7 @@ export function TemplateManager() {
                       // 空名禁提交：按钮直接禁用。
                       disabled={renaming || renameDraft.trim() === ''}
                       data-testid="page-settings-template-rename-save-button"
-                      className="inline-flex h-7 items-center justify-center rounded-lg border border-transparent bg-primary px-2 text-[12.5px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8"
+                      className={`inline-flex h-7 items-center justify-center rounded-lg border border-transparent bg-primary px-2 text-[12.5px] font-medium text-primary-foreground ${pressClass} ${mobile ? '' : 'hover:bg-primary/80'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8`}
                     >
                       {renaming ? (
                         <>
@@ -221,7 +224,7 @@ export function TemplateManager() {
                       onClick={cancelRename}
                       disabled={renaming}
                       data-testid="page-settings-template-rename-cancel-button"
-                      className="inline-flex h-7 items-center justify-center rounded-lg border border-border bg-background px-2 text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8"
+                      className={`inline-flex h-7 items-center justify-center rounded-lg border border-border bg-background px-2 text-[12.5px] text-foreground ${pressClass} ${mobile ? '' : 'hover:bg-muted'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8`}
                     >
                       取消
                     </button>
@@ -244,7 +247,7 @@ export function TemplateManager() {
                       type="button"
                       onClick={() => startRename(template)}
                       data-testid="page-settings-template-rename-button"
-                      className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-desktop:min-h-8"
+                      className={`inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground ${pressClass} ${mobile ? '' : 'hover:bg-muted'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-desktop:min-h-8`}
                     >
                       <Pencil className="size-3.5" aria-hidden="true" />
                       重命名
@@ -253,7 +256,7 @@ export function TemplateManager() {
                       type="button"
                       onClick={() => setDeleteTarget(template)}
                       data-testid="page-settings-template-delete-button"
-                      className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-destructive/40 px-2 text-[12.5px] text-destructive transition-colors hover:bg-destructive-soft focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-desktop:min-h-8"
+                      className={`inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-destructive/40 px-2 text-[12.5px] text-destructive ${pressClass} ${mobile ? '' : 'hover:bg-destructive-soft'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-desktop:min-h-8`}
                     >
                       <Trash2 className="size-3.5" aria-hidden="true" />
                       删除

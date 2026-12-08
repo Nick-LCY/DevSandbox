@@ -117,6 +117,13 @@ export function SettingsContent({
   onTerminalPreferencesChange,
 }: SettingsContentProps) {
   const { show } = useToast();
+  const mobileLayout = layout === 'stacked';
+  const sectionHeadingClass = mobileLayout
+    ? 'mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-faint'
+    : 'mb-2 text-[13px] font-semibold text-foreground';
+  const pressClass = mobileLayout
+    ? 'transition-[transform,background-color] duration-100 ease-out active:scale-[0.99] active:bg-accent'
+    : 'transition-colors';
   const [status, setStatus] = useState<ProxyStatus | null>(null);
   const [restart, setRestart] = useState<ProxyRestartResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -388,7 +395,7 @@ export function SettingsContent({
             data-testid="page-settings-proxy-section"
             className="min-h-0 max-h-[70vh] shrink overflow-y-auto mb-4"
           >
-            <h3 className="mb-2 text-[13px] font-semibold text-foreground">代理设置</h3>
+            <h3 className={sectionHeadingClass}>代理设置</h3>
 
             {loading && !status && (
               <p className="text-[12.5px] text-muted-foreground" data-testid="page-settings-loading">
@@ -428,7 +435,7 @@ export function SettingsContent({
                 onClick={() => void load()}
                 disabled={loading || restarting}
                 data-testid="page-settings-refresh-button"
-                className="inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                className={`inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-3 text-[13px] text-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-muted'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50`}
               >
                 刷新状态
               </button>
@@ -437,7 +444,7 @@ export function SettingsContent({
                 onClick={() => void restartProxy()}
                 disabled={restarting}
                 data-testid="page-settings-restart-button"
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-primary/80'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50`}
               >
                 {restarting ? (
                   <>
@@ -489,14 +496,14 @@ export function SettingsContent({
           </section>
 
           {/* 缓存镜像清单（打开加载 + 手动刷新，零轮询）：撑满剩余高度，表格内部滚。 */}
-          <CacheImagesTable open={open} layout={layout} />
+          <CacheImagesTable open={open} layout={layout} mobile={mobileLayout} />
     </>
   );
 
   const templatesPanel = (
     <>
           <section aria-label="启动模板">
-            <TemplateManager />
+            <TemplateManager mobile={mobileLayout} />
           </section>
     </>
   );
@@ -504,7 +511,7 @@ export function SettingsContent({
   const voicePanel = (
     <>
           <section aria-label="语音设置" data-testid="page-settings-voice-section">
-            <h3 className="mb-2 text-[13px] font-semibold text-foreground">语音设置</h3>
+            <h3 className={sectionHeadingClass}>语音设置</h3>
             <div className="space-y-3">
               <div>
                 <label
@@ -552,7 +559,7 @@ export function SettingsContent({
                     type="button"
                     aria-label={voiceTokenVisible ? '隐藏 API Token' : '显示 API Token'}
                     onClick={() => setVoiceTokenVisible((visible) => !visible)}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-desktop:size-8 max-desktop:p-0"
+                    className={`absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground ${mobileLayout ? '' : 'hover:text-foreground'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-desktop:size-8 max-desktop:p-0`}
                     data-testid="page-settings-voice-token-visibility-button"
                   >
                     {voiceTokenVisible ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
@@ -590,7 +597,7 @@ export function SettingsContent({
                 onClick={() => void testVoiceCredentials()}
                 disabled={voiceTesting || !voicePreferences.accountId.trim() || !voicePreferences.token.trim()}
                 data-testid="page-settings-voice-test-button"
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-muted'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50`}
               >
                 {voiceTesting ? (
                   <>
@@ -630,7 +637,7 @@ export function SettingsContent({
   const generalPanel = (
     <>
           <section aria-label="终端交互" data-testid="page-settings-terminal-interaction">
-            <h3 className="mb-2 text-[13px] font-semibold text-foreground">终端交互</h3>
+            <h3 className={sectionHeadingClass}>终端交互</h3>
             <div className="divide-y divide-border">
               <label className="flex min-h-10 items-center justify-between gap-4 py-2">
                 <span className="text-[13px] text-foreground">Shift+Enter 换行</span>
@@ -664,7 +671,7 @@ export function SettingsContent({
           </section>
 
           <section aria-label="连接配置" className="mt-6">
-            <h3 className="mb-2 text-[13px] font-semibold text-foreground">连接配置</h3>
+            <h3 className={sectionHeadingClass}>连接配置</h3>
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -730,7 +737,7 @@ export function SettingsContent({
                   onClick={() => void testConnection()}
                   disabled={testing || saving}
                   data-testid="page-settings-connection-test-button"
-                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                  className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-muted'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50`}
                 >
                   {testing ? (
                     <>
@@ -745,7 +752,7 @@ export function SettingsContent({
                   type="submit"
                   disabled={testing || saving}
                   data-testid="page-settings-connection-save-button"
-                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                  className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-primary/80'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50`}
                 >
                   保存配置
                 </button>
@@ -754,7 +761,7 @@ export function SettingsContent({
                   target="_blank"
                   rel="noopener noreferrer"
                   data-testid="page-settings-connection-download-link"
-                  className="inline-flex h-8 items-center justify-center rounded-lg px-3 text-[12.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                  className={`inline-flex h-8 items-center justify-center rounded-lg px-3 text-[12.5px] text-muted-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-muted hover:text-foreground'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none`}
                 >
                   安装桌面端
                 </a>

@@ -78,7 +78,8 @@ describe('SettingsContent', () => {
     expect(screen.getByTestId('page-settings-terminal-interaction')).toBeTruthy();
     expect(screen.getByTestId('page-settings-proxy-section')).toBeTruthy();
     expect(screen.getByLabelText('启动模板')).toBeTruthy();
-    expect(screen.getByTestId('page-settings-voice-section')).toBeTruthy();
+    expect(screen.getByText('代理设置', { selector: 'h3' }).className).toContain('uppercase');
+    expect(screen.getByText('语音设置', { selector: 'h3' }).className).toContain('tracking-[0.14em]');
 
     const credentialInputs = [
       screen.getByTestId('page-settings-connection-base-url-input'),

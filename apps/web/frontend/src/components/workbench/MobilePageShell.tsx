@@ -30,19 +30,19 @@ export function MobilePageShell({
     >
       <header
         data-testid={`${testId}-header`}
-        className="flex h-11 shrink-0 items-center border-b border-border bg-card px-1"
+        className="relative flex h-11 shrink-0 items-center border-b border-border bg-card/98 px-1 backdrop-blur-sm"
       >
         <button
           type="button"
           onClick={onClose}
           aria-label="关闭"
           data-testid={`${testId}-close`}
-          className="grid size-8 shrink-0 place-items-center rounded-md text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="grid size-8 shrink-0 place-items-center rounded-md text-foreground transition-[transform,background-color] duration-100 ease-out active:scale-[0.97] active:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
         >
           <X className="size-5" aria-hidden="true" />
         </button>
-        <h1 className="min-w-0 flex-1 text-center text-[14px] font-medium">{title}</h1>
-        <div className="flex min-w-8 shrink-0 items-center justify-end gap-1">{actions}</div>
+        <h1 className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[15px] font-semibold tracking-tight">{title}</h1>
+        <div className="ml-auto flex min-w-8 shrink-0 items-center justify-end gap-1">{actions}</div>
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto bg-background">{children}</main>
     </div>

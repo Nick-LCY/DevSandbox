@@ -49,6 +49,18 @@ describe('TerminalTabs', () => {
     expect(screen.queryByTestId('page-sandbox-detail-terminal-fullscreen-button')).toBeNull();
   });
 
+  it('手机标签与操作按钮不包含 hover 类，使用按下反馈', () => {
+    const { container } = renderTabs(true);
+
+    const offenders = Array.from(container.querySelectorAll<HTMLElement>('*')).flatMap((element) =>
+      Array.from(element.classList).filter((token) => token.startsWith('hover:')),
+    );
+    expect(offenders).toEqual([]);
+    expect(screen.getByTestId('page-sandbox-detail-terminal-tab-select').className).toContain(
+      'max-desktop:active:bg-accent',
+    );
+  });
+
   it('桌面标签尺寸仍使用原有尺寸，不带手机覆盖类', () => {
     renderTabs(false);
 
