@@ -127,4 +127,4 @@
 
 代码提交：`a77a66e889929a9d236fa24f55d675ca03b0256b`。
 
-真实数据复核结论：用评审令牌执行 `GET /api/sandboxes` 返回 200；截图脚本位于 `/tmp/mobile-shots-redesign2/capture.mjs`，没有 mock、fixture、route 拦截或替换 WebSocket。真实列表原有 6 个沙箱，为满足验收的 7 项真实名称临时创建 `mobile-visual-20261208`（真实 running 沙箱）并在截图完成后删除，API 列表已恢复 6 个。真实终端通过 xterm / pty 执行 `ls -la`，亮暗工作台均有可见输出；代理状态、缓存镜像清单、连接引导均来自真实 API / localStorage 状态。亮 / 暗名称-卡片背景对比度分别为 `19.23:1` / `17.32:1`，卡片与页面背景不同，`matchMedia('(hover: hover)')` 为 false 且强制 hover 前后背景不变；手机顶栏 44px、标签栏 41px 光栅（CSS 42px）、终端 surface 0px 圆角；1440×900 桌面基线 sidebar 264px、fullscreen 与 Obsidian 入口保持在场。
+真实数据复核结论：用评审令牌执行 `GET /api/sandboxes` 返回 200；截图脚本位于 `/tmp/mobile-shots-redesign2/capture.mjs`，没有 mock、fixture、route 拦截或替换 WebSocket。真实列表原有 6 个沙箱，为满足验收的 7 项真实名称临时创建 `mobile-visual-20261208`（真实 running 沙箱）并在截图完成后删除，API 列表已恢复 6 个。真实终端通过 xterm / pty 执行 `ls -la`，亮暗工作台均有可见输出；代理状态、缓存镜像清单、连接引导均来自真实 API / localStorage 状态。亮 / 暗名称-卡片背景对比度分别为 `17.41:1` / `14.42:1`，卡片与页面背景不同，`matchMedia('(hover: hover)')` 为 false 且强制 hover 前后背景不变；手机顶栏 44px、标签栏 41px 光栅（CSS 42px）、终端 surface 0px 圆角；1440×900 桌面基线 sidebar 264px、fullscreen 与 Obsidian 入口保持在场。
