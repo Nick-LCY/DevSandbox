@@ -88,6 +88,14 @@ fn csp_needs_reload(state: tauri::State<'_, SharedCspState>) -> bool {
     )
 }
 
+#[tauri::command]
+fn open_devtools(window: tauri::WebviewWindow) {
+    // WebView2 对重复打开请求本身是安全的；显式检查让命令语义也保持幂等。
+    if !window.is_devtools_open() {
+        window.open_devtools();
+    }
+}
+
 fn main() {
     // rustls 的进程级 crypto provider：只能装一次，且必须在任何 TLS 使用之前。
     // TLS 只在 forward.rs::bridge() 建 wss 隧道时才用到（tokio-tungstenite →
@@ -122,6 +130,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             set_backend_base_url,
             csp_needs_reload,
+            open_devtools,
             commands::start_forward,
             commands::stop_forward,
             commands::forward_listeners,
@@ -139,6 +148,7 @@ fn main() {
                 .min_inner_size(1024.0, 640.0)
                 .resizable(true)
                 .fullscreen(false)
+                .devtools(true)
                 .on_web_resource_request(move |request, response| {
                     // 只改主文档的 CSP：其余资源（js/css/字体）不带头，改了也没意义。
                     let path = request.uri().path();

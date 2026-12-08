@@ -12,6 +12,7 @@ import {
   useConnection,
   type ConnectionConfig,
 } from '../../lib/connection';
+import { useDesktopDevtoolsShortcut } from '../../lib/desktop-devtools';
 import { useDrawerWidth } from '../../lib/drawer-width';
 import { useTerminalPreferences } from '../../lib/terminal-preferences';
 import { useVoicePreferences } from '../../lib/voice-preferences';
@@ -92,6 +93,7 @@ const DESKTOP_SYNC_TIMEOUT = 3000;
  */
 export function Workbench() {
   const { config, setConfig, configured, desktop } = useConnection();
+  useDesktopDevtoolsShortcut(desktop);
   /** 运行期发现配置失效（接口层报「未配置」）：回到引导态。 */
   const [invalidated, setInvalidated] = useState(false);
   /** 桌面形态启动同步还没完（可能要重载主文档）。 */
