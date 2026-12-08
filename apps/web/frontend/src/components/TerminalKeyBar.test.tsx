@@ -76,13 +76,13 @@ describe('TerminalKeyBar', () => {
     expect(bar.className).toContain('min-[480px]:grid-cols-8');
     expect(
       screen.getAllByRole('button').map((button) => button.getAttribute('aria-label')),
-    ).toEqual(['Esc', 'Ctrl', 'Shift', 'Tab', '↑', '↓', '←', '→']);
+    ).toEqual(['Esc', 'Ctrl', 'Shift', 'Tab', '←', '↓', '↑', '→']);
     expect(screen.getAllByRole('button').every((button) => button.className.includes('min-h-8'))).toBe(
       true,
     );
-    expect(bar.className).toContain('fixed');
-    expect(bar.className).toContain('top-[var(--console-keyboard-top)]');
-    expect(bar.className).toContain('-translate-y-full');
+    expect(bar.className).toContain('grid');
+    expect(bar.className).not.toContain('fixed');
+    expect(bar.className).toContain('shrink-0');
   });
 
   it('pointer: fine 但存在触点时仍显示键条', () => {

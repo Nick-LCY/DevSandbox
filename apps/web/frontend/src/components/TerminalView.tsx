@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 
 import { fetchAuthTicket } from '../api/client';
+import { cn } from '../lib/cn';
 import { getConnectionConfig } from '../lib/connection';
 import {
   CLOSE_CODE_UNKNOWN_SESSION,
@@ -143,6 +144,8 @@ interface TerminalViewProps {
   terminalPreferences?: TerminalPreferences;
   /** 是否处于手机终端工作台；功能键条只在此形态启用。 */
   mobile?: boolean;
+  /** 是否处于桌面全屏终端；全屏时表面取消圆角与内缩。 */
+  fullscreen?: boolean;
   /** 将当前 xterm 的粘贴能力注册给外层终端栈。 */
   onPasteHandle?: (sessionId: string, handle: TerminalPasteHandle | null) => void;
   onStateChange: (state: TerminalState) => void;
@@ -188,6 +191,7 @@ export function TerminalView({
   focusRequestId = 0,
   terminalPreferences,
   mobile = false,
+  fullscreen = false,
   onPasteHandle,
   onStateChange,
 }: TerminalViewProps) {
@@ -1321,7 +1325,7 @@ export function TerminalView({
   }, [focusRequestId, active]);
 
   return (
-    <>
+    <div className="flex min-h-0 flex-1 flex-col">
     {/*
      * 终端表面分两层：
      *
@@ -1334,7 +1338,13 @@ export function TerminalView({
      * 右缘直角（文件窗格贴上来时）由 TerminalPanel 外层任意变体覆盖实现（[&_[data-testid=page-sandbox-detail-terminal-surface]]:rounded-r-none 盖掉这里的 rounded-xl 右侧），见 TerminalPanel.tsx:709-716。
      */}
     <div
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-terminal-bg p-3 max-desktop:touch-none max-desktop:overscroll-none"
+      className={cn(
+        'm-0 flex min-h-0 flex-1 flex-col overflow-hidden border border-border bg-terminal-bg',
+        !mobile && !fullscreen && 'rounded-xl p-3',
+        mobile && 'max-desktop:rounded-none max-desktop:border-0 max-desktop:p-0',
+        fullscreen && 'rounded-none border-0 p-0',
+        'max-desktop:touch-none max-desktop:overscroll-none',
+      )}
       data-testid="page-sandbox-detail-terminal-surface"
       data-session-id={sessionId}
       ref={surfaceRef}
@@ -1356,6 +1366,6 @@ export function TerminalView({
         onVirtualKeySequenceEnd={resetStickyModifiers}
       />
     )}
-    </>
+    </div>
   );
 }

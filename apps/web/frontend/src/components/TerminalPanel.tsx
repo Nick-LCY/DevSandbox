@@ -93,10 +93,13 @@ function ObsidianLoadingFallback() {
   );
 }
 
-function FileBrowserLoadingFallback() {
+function FileBrowserLoadingFallback({ fullscreen = false }: { fullscreen?: boolean }) {
   return (
     <div
-      className="flex h-full min-h-0 w-full items-center justify-center overflow-hidden rounded-r-xl border border-border bg-card"
+      className={cn(
+        'flex h-full min-h-0 w-full items-center justify-center overflow-hidden border border-border bg-card',
+        fullscreen ? 'rounded-none' : 'rounded-r-xl',
+      )}
       role="status"
       aria-live="polite"
       aria-busy="true"
@@ -792,7 +795,11 @@ export function TerminalPanel({
       <div
         className={cn(
           'relative flex min-h-0 flex-1 flex-col',
-          mobile ? 'max-desktop:gap-0 max-desktop:p-0' : 'gap-3 p-4',
+          mobile
+            ? 'max-desktop:gap-0 max-desktop:p-0 max-desktop:m-0'
+            : fullscreen
+              ? 'gap-0 p-0'
+              : 'gap-3 p-4',
         )}
       >
       <div
@@ -819,6 +826,7 @@ export function TerminalPanel({
             focusRequests={focusRequests}
             terminalPreferences={terminalPreferences}
             mobile={mobile}
+            fullscreen={fullscreen}
             visible={activeTabKind === 'terminal' || mobile}
             onStateChange={handleStateChange}
           />
@@ -839,7 +847,7 @@ export function TerminalPanel({
           <div
             className={cn(
               'flex min-h-0 flex-1 flex-col',
-              mobile ? 'max-desktop:gap-0' : 'gap-3',
+              fullscreen ? 'gap-0' : mobile ? 'max-desktop:gap-0' : 'gap-3',
             )}
           >
             <>
@@ -951,7 +959,11 @@ export function TerminalPanel({
               */}
               {paneVisible && (
                 <div
-                  className="flex-none"
+                  className={cn(
+                    'flex-none',
+                    fullscreen &&
+                      '[&_[data-testid=page-file-pane-content]]:rounded-none [&_[data-testid=page-file-pane-collapsed]]:rounded-none',
+                  )}
                   style={{
                     width: paneCollapsed ? FILE_PANE_COLLAPSED_WIDTH_PX : paneWidth,
                   }}
@@ -967,7 +979,7 @@ export function TerminalPanel({
                   <RetryableLazy
                     key={`${sandboxName}:${activeId ?? 'none'}`}
                     load={LazyFileBrowserPanel}
-                    fallback={<FileBrowserLoadingFallback />}
+                    fallback={<FileBrowserLoadingFallback fullscreen={fullscreen} />}
                     props={{
                       sandbox: sandboxName,
                       sessionId: activeId,

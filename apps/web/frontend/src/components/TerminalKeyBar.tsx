@@ -1,8 +1,7 @@
-import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef } from 'react';
 
 import { isTouchDevice } from '../lib/device-branch';
-import { useKeyboardOpen } from '../lib/mobile-keyboard';
+import { cn } from '../lib/cn';
 import { TERMINAL_KEY_BAR_TEST_ID } from '../lib/terminal-touch-scroll';
 import {
   type StickyTerminalModifier,
@@ -24,9 +23,9 @@ const KEY_DEFINITIONS: Array<{
   { key: 'ctrl', label: 'Ctrl', kind: 'modifier' },
   { key: 'shift', label: 'Shift', kind: 'modifier' },
   { key: 'Tab', label: 'Tab', kind: 'virtual' },
-  { key: 'ArrowUp', label: '↑', kind: 'virtual' },
-  { key: 'ArrowDown', label: '↓', kind: 'virtual' },
   { key: 'ArrowLeft', label: '←', kind: 'virtual' },
+  { key: 'ArrowDown', label: '↓', kind: 'virtual' },
+  { key: 'ArrowUp', label: '↑', kind: 'virtual' },
   { key: 'ArrowRight', label: '→', kind: 'virtual' },
 ];
 
@@ -54,7 +53,7 @@ interface RepeatState {
   target: HTMLElement;
 }
 
-/** 固定在软键盘上沿的八键终端功能键条。 */
+/** 手机终端内常驻的八键功能键条。 */
 export function TerminalKeyBar({
   mobile,
   modifiers,
@@ -62,7 +61,6 @@ export function TerminalKeyBar({
   onVirtualKey,
   onVirtualKeySequenceEnd,
 }: TerminalKeyBarProps) {
-  const keyboardOpen = useKeyboardOpen(mobile);
   const repeatRef = useRef<RepeatState | null>(null);
   /**
    * 已经由 pointerdown 处理过的按键（按键 → 处理时刻）。
@@ -99,10 +97,10 @@ export function TerminalKeyBar({
   useEffect(() => stopRepeat, [stopRepeat]);
 
   useEffect(() => {
-    if (!mobile || !keyboardOpen || !isTouchDevice()) {
+    if (!mobile || !isTouchDevice()) {
       stopRepeat();
     }
-  }, [keyboardOpen, mobile, stopRepeat]);
+  }, [mobile, stopRepeat]);
 
   const handlePointerDown = useCallback(
     (
@@ -167,13 +165,13 @@ export function TerminalKeyBar({
     [modifiers, onToggleModifier, onVirtualKey, onVirtualKeySequenceEnd],
   );
 
-  if (!mobile || !keyboardOpen || !isTouchDevice() || typeof document === 'undefined') {
+  if (!mobile || !isTouchDevice()) {
     return null;
   }
 
-  return createPortal(
+  return (
     <div
-      className="fixed left-0 top-[var(--console-keyboard-top)] z-50 grid w-full -translate-y-full grid-cols-4 gap-1 border-t border-border bg-card/95 p-1 shadow-lg backdrop-blur min-[480px]:grid-cols-8"
+      className="grid w-full shrink-0 grid-cols-4 gap-1 border-t border-border bg-card/95 p-1 shadow-lg backdrop-blur min-[480px]:grid-cols-8"
       data-testid={TERMINAL_KEY_BAR_TEST_ID}
       role="toolbar"
       aria-label="终端功能键"
@@ -185,7 +183,12 @@ export function TerminalKeyBar({
           <button
             key={key}
             type="button"
-            className="min-h-8 min-w-8 touch-manipulation rounded-md border border-border bg-background px-1 text-[13px] font-medium text-foreground active:bg-muted"
+            className={cn(
+              'min-h-8 min-w-8 touch-manipulation rounded-md border px-1 text-[13px] font-medium',
+              modifier
+                ? 'border-primary bg-primary text-primary-foreground shadow-sm active:bg-primary/90'
+                : 'border-border bg-background text-foreground active:bg-muted',
+            )}
             data-testid={`terminal-key-${key}`}
             aria-label={label}
             aria-pressed={kind === 'modifier' ? modifier : undefined}
@@ -200,8 +203,7 @@ export function TerminalKeyBar({
           </button>
         );
       })}
-    </div>,
-    document.body,
+    </div>
   );
 }
 

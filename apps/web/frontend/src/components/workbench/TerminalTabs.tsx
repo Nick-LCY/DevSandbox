@@ -153,9 +153,11 @@ export function TerminalTabs({
               data-testid="page-sandbox-detail-terminal-tab"
               data-session-id={tab.id}
               data-active={active ? 'true' : 'false'}
+              onClick={mobile ? undefined : () => onSelect(tab.id)}
               className={cn(
                 'group inline-flex shrink-0 items-center gap-1.5 rounded-t-lg px-2.5 text-[13px]',
                 mobile ? 'max-desktop:h-9' : 'h-8',
+                !mobile && 'cursor-pointer',
                 'border-b-2 transition-colors',
                 active
                   ? 'border-primary font-medium text-foreground'
@@ -164,7 +166,7 @@ export function TerminalTabs({
             >
               <button
                 type="button"
-                onClick={() => onSelect(tab.id)}
+                onClick={mobile ? () => onSelect(tab.id) : undefined}
                 data-testid="page-sandbox-detail-terminal-tab-select"
                 className={cn(
                   'inline-flex items-center gap-1.5 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
@@ -179,7 +181,10 @@ export function TerminalTabs({
               </button>
               <button
                 type="button"
-                onClick={() => onClose(tab.id)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onClose(tab.id);
+                }}
                 aria-label={`关闭 ${tab.title}`}
                 data-testid="page-sandbox-detail-terminal-tab-close"
                 className={cn(
