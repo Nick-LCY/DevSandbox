@@ -354,8 +354,9 @@ export function VoiceOverlay({
     }
     clearGestureTimer();
     gestureRef.current = null;
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    const button = buttonRef.current;
+    if (button?.hasPointerCapture?.(event.pointerId)) {
+      button.releasePointerCapture(event.pointerId);
     }
     if (gesture.mode === 'recording') {
       recordingEndedRef.current = true;
@@ -374,8 +375,9 @@ export function VoiceOverlay({
     }
     clearGestureTimer();
     gestureRef.current = null;
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    const button = buttonRef.current;
+    if (button?.hasPointerCapture?.(event.pointerId)) {
+      button.releasePointerCapture(event.pointerId);
     }
     if (gesture.mode === 'recording') {
       discardRecording();
@@ -500,7 +502,7 @@ export function VoiceOverlay({
         <button
           ref={buttonRef}
           type="button"
-          className={`pointer-events-auto relative flex size-14 items-center justify-center rounded-full bg-success text-primary-foreground shadow-lg transition-[background-color,opacity,transform] hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none ${
+          className={`pointer-events-auto relative flex size-14 touch-none items-center justify-center rounded-full bg-success text-primary-foreground shadow-lg transition-[background-color,opacity,transform] hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none ${
             recording ? 'voice-recording-ripple' : ''
           } ${transcribing ? 'cursor-move opacity-60' : ''}`}
           aria-label={statusLabel(voice.status)}

@@ -91,9 +91,9 @@ const RECONNECT_STABLE_AFTER = 5000;
  *
  * 侧栏折叠 / 展开带 200 毫秒宽度过渡，过渡期间主列宽度逐帧变化，
  * 挂载盒的 ResizeObserver 逐帧触发；不去抖的话每一帧都会 fit + sendResize，
- * 把一串尺寸帧逐个回打到 pty。去抖后一次过渡只回打一帧。
+ * 把一串尺寸帧逐个回打到 pty。去抖后一次过渡只回打一帧，尾沿再 settle 一次。
  */
-const FIT_DEBOUNCE_MS = 100;
+const FIT_DEBOUNCE_MS = 140;
 
 /**
  * attach 之后等快照分片的窗口（毫秒）。
@@ -220,6 +220,8 @@ export function TerminalView({
   );
   /** 重新量尺寸的入口（连接 effect 闭包里的 `safeFit`）：断开后置 null。 */
   const refitRef = useRef<(() => void) | null>(null);
+  /** 统一的去抖量尺寸入口；ResizeObserver 与 visualViewport 共用。 */
+  const scheduleFitRef = useRef<(() => void) | null>(null);
   /** 聚焦的入口（连接 effect 闭包里的 `term.focus()`）：断开后置 null。 */
   const focusRef = useRef<(() => void) | null>(null);
   /** 上一次生效的可见性（判断 false → true 的那一跳）。 */
@@ -747,27 +749,38 @@ export function TerminalView({
       if (container.clientWidth === 0 || container.clientHeight === 0) {
         return;
       }
+      let dimensions: { cols: number; rows: number } | undefined;
       try {
-        fitAddon.fit();
+        dimensions = fitAddon.proposeDimensions();
       } catch {
         // 尺寸未就绪：等下一次 ResizeObserver 回调。
         return;
       }
-      sendResize();
+      if (
+        !dimensions ||
+        (dimensions.cols === term.cols && dimensions.rows === term.rows)
+      ) {
+        return;
+      }
+      try {
+        // fit() 变化终端尺寸后会触发 term.onResize；resize 只从那里发送一次。
+        fitAddon.fit();
+      } catch {
+        // 尺寸未就绪：等下一次 ResizeObserver 回调。
+      }
     };
 
     // 重新量尺寸的入口：变可见时（display:none 下量不到尺寸）由外部调一次。
     refitRef.current = safeFit;
 
     /**
-     * 尺寸自适应的去抖入口：窗口内的多次触发只保留最后一次。
+     * 尺寸自适应的去抖入口：窗口内的多次触发只保留最后一次，尾沿执行一次。
      *
      * 侧栏宽度过渡（200 毫秒）期间主列逐帧变化，挂载盒的 ResizeObserver
-     * 逐帧触发；直接每次都 fit + sendResize 会把一串尺寸帧回打到 pty。
+     * 与 visualViewport 事件都只把最后一次变化交给同一个 debouncer。
      */
-    const fitDebouncer = createFitDebouncer(FIT_DEBOUNCE_MS, () => {
-      safeFit();
-    });
+    const fitDebouncer = createFitDebouncer(FIT_DEBOUNCE_MS, safeFit);
+    scheduleFitRef.current = fitDebouncer.schedule;
 
     /**
      * 安排下一次重连。
@@ -1066,6 +1079,7 @@ export function TerminalView({
       }
       cancelSnapshotFallback();
       fitDebouncer.cancel();
+      scheduleFitRef.current = null;
       observer.disconnect();
       container.removeEventListener('contextmenu', handleContextMenu, true);
       dataDisposable.dispose();
@@ -1100,7 +1114,7 @@ export function TerminalView({
     const refit = (): void => {
       frame = null;
       if (!disposed) {
-        refitRef.current?.();
+        scheduleFitRef.current?.();
       }
     };
     const schedule = (): void => {
@@ -1187,7 +1201,8 @@ export function TerminalView({
     const handleTouchStart = (event: TouchEvent): void => {
       const term = termRef.current;
       if (!eligibleForTerminal(event, term?.element ?? null)) {
-        touchState = createTerminalTouchState();
+        // 功能键条 / 语音浮层等路径本次放行，但不抹掉正在进行的终端手势；
+        // touchend / touchcancel 会统一结束它。
         return;
       }
       touchState = transitionTerminalTouch(touchState, {
@@ -1199,7 +1214,7 @@ export function TerminalView({
     const handleTouchMove = (event: TouchEvent): void => {
       const term = termRef.current;
       if (!eligibleForTerminal(event, term?.element ?? null)) {
-        touchState = createTerminalTouchState();
+        // 本次事件不属于终端就放行，当前 scrolling 状态留给后续单指 move 恢复。
         return;
       }
       const transition = transitionTerminalTouch(
@@ -1228,14 +1243,23 @@ export function TerminalView({
       touchState = createTerminalTouchState();
     };
 
+    const handleTouchEnd = (event: TouchEvent): void => {
+      // 旧手指抬起而仍有单指留在屏幕上时，保留 scrolling 等待替换指针恢复；
+      // 最后一根手指抬起或 touchcancel 才真正结束整段手势。
+      if (touchState.phase === 'scrolling' && event.touches.length > 0) {
+        return;
+      }
+      clearTouchState();
+    };
+
     surface.addEventListener('touchstart', handleTouchStart, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
     surface.addEventListener('touchmove', handleTouchMove, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
-    surface.addEventListener('touchend', clearTouchState, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
+    surface.addEventListener('touchend', handleTouchEnd, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
     surface.addEventListener('touchcancel', clearTouchState, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
     return () => {
       surface.removeEventListener('touchstart', handleTouchStart, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
       surface.removeEventListener('touchmove', handleTouchMove, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
-      surface.removeEventListener('touchend', clearTouchState, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
+      surface.removeEventListener('touchend', handleTouchEnd, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
       surface.removeEventListener('touchcancel', clearTouchState, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
       touchState = createTerminalTouchState();
     };
@@ -1341,7 +1365,7 @@ export function TerminalView({
       className={cn(
         'm-0 flex min-h-0 flex-1 flex-col overflow-hidden border border-border bg-terminal-bg',
         !mobile && !fullscreen && 'rounded-xl p-3',
-        mobile && 'max-desktop:rounded-none max-desktop:border-0 max-desktop:p-0',
+        mobile && 'max-desktop:rounded-none max-desktop:border-0 max-desktop:p-0 max-desktop:select-none max-desktop:[-webkit-touch-callout:none]',
         fullscreen && 'rounded-none border-0 p-0',
         'max-desktop:touch-none max-desktop:overscroll-none',
       )}

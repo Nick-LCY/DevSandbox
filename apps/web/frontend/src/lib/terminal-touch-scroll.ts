@@ -114,14 +114,31 @@ function transitionMove(
   if (state.phase !== 'pending' && state.phase !== 'scrolling') {
     return { state, action: 'pass', deltaYRows: 0, point: null };
   }
-  // A second finger cancels the gesture. A missing tracked finger has the same
-  // meaning after the browser has changed the active touch list.
+  // scrolling 阶段遇到短暂多指时保留当前手势，等单指恢复；只有 end/cancel 才结束。
+  if (state.phase === 'scrolling' && touches.length !== 1) {
+    return { state, action: 'pass', deltaYRows: 0, point: null };
+  }
+  // pending 阶段仍按原有口径放行多指，避免尚未确认的横向手势被接管。
   if (touches.length !== 1) {
     return { state: ignoredState(), action: 'pass', deltaYRows: 0, point: null };
   }
   const point = touches[0];
   if (point.identifier !== state.identifier) {
-    return { state: ignoredState(), action: 'pass', deltaYRows: 0, point: null };
+    if (state.phase !== 'scrolling') {
+      return { state: ignoredState(), action: 'pass', deltaYRows: 0, point: null };
+    }
+    // 单指替换后重新绑定追踪指针，并从替换点重新累计，避免位置跳变。
+    return {
+      state: {
+        ...state,
+        identifier: point.identifier,
+        lastX: point.clientX,
+        lastY: point.clientY,
+      },
+      action: 'pass',
+      deltaYRows: 0,
+      point,
+    };
   }
 
   const dx = point.clientX - state.startX;
@@ -167,6 +184,9 @@ export function transitionTerminalTouch(
     return resetTransition();
   }
   if (input.type === 'start') {
+    if (state.phase === 'scrolling' && input.touches.length !== 1) {
+      return { state, action: 'pass', deltaYRows: 0, point: null };
+    }
     if (input.touches.length !== 1) {
       return { state: ignoredState(), action: 'pass', deltaYRows: 0, point: null };
     }
