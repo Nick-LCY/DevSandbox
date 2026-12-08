@@ -99,3 +99,10 @@
 - 7：设置页 stacked（手机）缓存镜像表使用 `min-w-[560px]` 并保留滚动容器，tabs（桌面）维持原表格样式。
 
 代码提交：`d621add10684fa209e9a9bbbce8a2755db228575`（`fix(web): 收口手机端粘滞键与键盘态抖动`）。
+
+## 真机问题修补（2026-12-07）
+
+- 终端长滑失效：浏览器默认接管 terminal surface 手势并发出 `touchcancel`，修复为手机 surface / 根容器禁止 `touch-action` 与 overscroll，并补齐取消后重启、长滑 200 次和 0 行余量测试；提交哈希：本轮收尾提交（以 `git rev-parse HEAD` 为准）。
+- 页面下拉刷新与浏览器导航穿透：手机根页面没有 overscroll 边界，修复为 mobile shell 加 `overscroll-none`、`html/body` 在 `<1024px` 下 `overscroll-behavior-y: none`；提交哈希：本轮收尾提交（以 `git rev-parse HEAD` 为准）。
+- 手机误触终端全屏：全屏按钮无条件渲染且面板状态未按设备门控，修复为手机不渲染按钮并强制按非全屏态输出，桌面切换保持原样；提交哈希：本轮收尾提交（以 `git rev-parse HEAD` 为准）。
+- 语音请求跨域 / 局域网端点失效：默认地址写死官方绝对 URL 且限制明文 HTTP host，修复为同源 `/edge/stt` 解析、HTTP/HTTPS 合法 host 规范化与 `/edge/verify` 同源派生；提交哈希：本轮收尾提交（以 `git rev-parse HEAD` 为准）。

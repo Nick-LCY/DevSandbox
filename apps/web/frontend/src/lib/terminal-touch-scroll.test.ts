@@ -154,6 +154,54 @@ describe('terminal-touch-scroll', () => {
     expect(terminalTouchPathIsEligible([surface], xterm)).toBe(false);
   });
 
+  it('触摸状态机在 touchcancel 后可立即开始下一次滚动', () => {
+    let state = transitionTerminalTouch(createTerminalTouchState(), {
+      type: 'start',
+      touches: [point(1, 10, 100)],
+    }).state;
+    state = transitionTerminalTouch(state, {
+      type: 'move',
+      touches: [point(1, 10, 80)],
+    }, 10).state;
+    expect(state.phase).toBe('scrolling');
+
+    const canceled = transitionTerminalTouch(state, { type: 'end' });
+    expect(canceled.state).toEqual(createTerminalTouchState());
+    const restarted = transitionTerminalTouch(canceled.state, {
+      type: 'start',
+      touches: [point(2, 10, 100)],
+    });
+    const moved = transitionTerminalTouch(restarted.state, {
+      type: 'move',
+      touches: [point(2, 10, 80)],
+    }, 10);
+    expect(moved.action).toBe('scroll');
+    expect(moved.state.phase).toBe('scrolling');
+  });
+
+  it('长滑中的 0 行移动保留余量并在后续移动中转成整行', () => {
+    let state = transitionTerminalTouch(createTerminalTouchState(), {
+      type: 'start',
+      touches: [point(1, 10, 100)],
+    }).state;
+    const first = transitionTerminalTouch(state, {
+      type: 'move',
+      touches: [point(1, 10, 92)],
+    }, 16);
+    expect(first.action).toBe('scroll');
+    expect(first.deltaYRows).toBe(0);
+    expect(first.state.remainderPx).toBe(8);
+
+    state = first.state;
+    const second = transitionTerminalTouch(state, {
+      type: 'move',
+      touches: [point(1, 10, 84)],
+    }, 16);
+    expect(second.deltaYRows).toBe(1);
+    expect(second.state.phase).toBe('scrolling');
+    expect(second.state.remainderPx).toBe(0);
+  });
+
   it('pins capture and passive options required by the browser touch path', () => {
     expect(TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS).toEqual({ capture: true, passive: false });
     expect(TERMINAL_TOUCH_END_LISTENER_OPTIONS).toEqual({ capture: true });

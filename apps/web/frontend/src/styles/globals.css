@@ -673,3 +673,11 @@
     animation: none;
   }
 }
+
+/* 手机页面不把根页面的纵向 overscroll 交给浏览器，避免终端手势穿透成下拉刷新。 */
+@media (max-width: 1023px) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+}

@@ -83,8 +83,8 @@ function voiceError(value: unknown): VoiceApiError {
 async function postVoice<T extends VoiceSuccessResponse>(url: string, body: object): Promise<T> {
   let response: Response;
   try {
-    // This helper intentionally bypasses api/client.ts: the Worker URL is an
-    // absolute build-time endpoint unrelated to the configurable backend base.
+    // This helper intentionally bypasses api/client.ts: the resolved Worker endpoint is
+    // unrelated to the configurable backend base.
     response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -115,7 +115,7 @@ async function postVoice<T extends VoiceSuccessResponse>(url: string, body: obje
   throw new VoiceApiError('UNCLASSIFIED');
 }
 
-/** Submit one batch transcription request to the absolute Worker endpoint. */
+/** Submit one batch transcription request to the resolved Worker endpoint. */
 export async function transcribeVoice(input: VoiceTranscriptionRequest): Promise<string> {
   const language = input.language?.trim();
   const body = {

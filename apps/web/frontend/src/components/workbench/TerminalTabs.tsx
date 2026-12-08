@@ -31,7 +31,7 @@ interface TerminalTabsProps {
   fullscreen: boolean;
   /** 当前激活的工作区 tab 类型（固定 Obsidian tab 与终端会话 tab 二选一）。 */
   activeTabKind: WorkspaceTabKind;
-  /** 手机标签栏：不渲染 Obsidian，操作按钮都保持至少 32px。 */
+  /** 手机标签栏：不渲染 Obsidian / 全屏，其他操作按钮都保持至少 32px。 */
   mobile?: boolean;
   onSelect: (sessionId: string) => void;
   onClose: (sessionId: string) => void;
@@ -223,25 +223,22 @@ export function TerminalTabs({
           （它不是开关，是两个动作），可访问名与 `title` 随状态切换
           （「全屏终端」↔「退出全屏」）。
         */}
-        <button
-          type="button"
-          onClick={onToggleFullscreen}
-          aria-label={fullscreen ? '退出全屏' : '全屏终端'}
-          title={fullscreen ? '退出全屏' : '全屏终端'}
-          data-testid="page-sandbox-detail-terminal-fullscreen-button"
-          className={cn(
-            mobile ? 'max-desktop:grid max-desktop:size-8' : 'grid size-6',
-            'shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors',
-            'hover:bg-muted hover:text-foreground',
-            'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
-          )}
-        >
-          {fullscreen ? (
-            <Minimize className="size-3.5" aria-hidden="true" />
-          ) : (
-            <Maximize className="size-3.5" aria-hidden="true" />
-          )}
-        </button>
+        {!mobile && (
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            aria-label={fullscreen ? '退出全屏' : '全屏终端'}
+            title={fullscreen ? '退出全屏' : '全屏终端'}
+            data-testid="page-sandbox-detail-terminal-fullscreen-button"
+            className="grid size-6 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            {fullscreen ? (
+              <Minimize className="size-3.5" aria-hidden="true" />
+            ) : (
+              <Maximize className="size-3.5" aria-hidden="true" />
+            )}
+          </button>
+        )}
       </div>
     </div>
   );

@@ -193,7 +193,9 @@ export function TerminalPanel({
    *
    * 只在本地：不入路由、不入 localStorage——刷新页面回到常规布局。
    */
-  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenState, setFullscreen] = useState(false);
+  // 手机布局没有全屏能力；即使从桌面切过来时旧 state 还没清掉，也不能渲染覆盖层。
+  const fullscreen = !mobile && fullscreenState;
   /**
    * 会话表这一轮的状态（还没读到 / 读到了 / 读失败）。
    *
@@ -354,7 +356,7 @@ export function TerminalPanel({
    */
   useEffect(() => {
     setFullscreen(false);
-  }, [sandboxName]);
+  }, [sandboxName, mobile]);
 
   /**
    * 焦点跟踪：焦点宿主在哪、焦点在不在终端表面内。
@@ -646,8 +648,11 @@ export function TerminalPanel({
 
   /** 全屏开关：退出全屏就是再点同一个按钮（不绑 Esc / F11）。 */
   const toggleFullscreen = useCallback(() => {
+    if (mobile) {
+      return;
+    }
     setFullscreen((previous) => !previous);
-  }, []);
+  }, [mobile]);
 
   /* ---------------------------------------------------------- 分屏与窗格 */
 

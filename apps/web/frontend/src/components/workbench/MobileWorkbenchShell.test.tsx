@@ -26,6 +26,7 @@ describe('MobileWorkbenchShell', () => {
     expect(shell.getAttribute('data-console-shell')).toBe('');
     expect(shell.style.height).toBe('var(--console-viewport-height, 100dvh)');
     expect(shell.className).toContain('max-desktop:min-h-0');
+    expect(shell.className).toContain('max-desktop:overscroll-none');
     expect(shell.firstElementChild?.getAttribute('data-testid')).toBe('mobile-top-bar');
     expect(screen.getByTestId('mobile-shell-content')?.textContent).toBe('终端区域');
   });

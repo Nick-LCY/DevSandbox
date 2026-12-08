@@ -19,7 +19,7 @@ export function MobileWorkbenchShell({ onMenuClick, children }: MobileWorkbenchS
     <div
       data-console-shell=""
       data-testid="mobile-workbench-shell"
-      className="max-desktop:flex max-desktop:min-h-0 max-desktop:flex-col max-desktop:overflow-hidden max-desktop:bg-background max-desktop:text-foreground"
+      className="max-desktop:flex max-desktop:min-h-0 max-desktop:flex-col max-desktop:overflow-hidden max-desktop:overscroll-none max-desktop:bg-background max-desktop:text-foreground"
       style={{ height: 'var(--console-viewport-height, 100dvh)' }}
     >
       <MobileTopBar onMenuClick={onMenuClick} />

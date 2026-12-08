@@ -938,6 +938,21 @@ describe('终端全屏', () => {
       '全屏状态被写进了存储',
     ).toEqual([]);
   });
+  it('手机端不渲染全屏按钮，且桌面残留全屏状态也强制按普通面板渲染', async () => {
+    mockSessions([makeRecord({ session_id: 'sess-a' })]);
+    const { rerender } = renderPanel(vi.fn(), { mobile: false });
+    const panel = screen.getByTestId('page-sandbox-detail-terminal-panel');
+
+    await screen.findByTestId('page-sandbox-detail-terminal-fullscreen-button');
+    fireEvent.click(screen.getByTestId('page-sandbox-detail-terminal-fullscreen-button'));
+    expect(panel.className).toContain('fixed');
+
+    rerender({ mobile: true });
+    expect(screen.queryByTestId('page-sandbox-detail-terminal-fullscreen-button')).toBeNull();
+    expect(panel.className).not.toContain('fixed');
+    expect(panel.className).not.toContain('inset-0');
+  });
+
   it('换沙箱：退出全屏（全屏是当前沙箱终端的局部状态）', async () => {
     mockSessions([makeRecord({ session_id: 'sess-a' })]);
 

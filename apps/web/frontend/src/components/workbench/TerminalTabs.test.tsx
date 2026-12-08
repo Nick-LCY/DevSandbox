@@ -32,7 +32,7 @@ function renderTabs(mobile: boolean) {
 }
 
 describe('TerminalTabs', () => {
-  it('手机标签高 36px，关闭、新建、全屏入口有 32px 触控目标', () => {
+  it('手机标签隐藏全屏入口，其他关键操作保持 32px 触控目标', () => {
     renderTabs(true);
 
     const tab = screen.getByTestId('page-sandbox-detail-terminal-tab');
@@ -46,9 +46,7 @@ describe('TerminalTabs', () => {
     expect(screen.getByTestId('page-sandbox-detail-terminal-new-button').className).toContain(
       'max-desktop:size-8',
     );
-    expect(screen.getByTestId('page-sandbox-detail-terminal-fullscreen-button').className).toContain(
-      'max-desktop:size-8',
-    );
+    expect(screen.queryByTestId('page-sandbox-detail-terminal-fullscreen-button')).toBeNull();
   });
 
   it('桌面标签尺寸仍使用原有尺寸，不带手机覆盖类', () => {

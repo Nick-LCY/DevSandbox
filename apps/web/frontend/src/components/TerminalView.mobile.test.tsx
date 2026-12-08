@@ -242,6 +242,13 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
     );
   });
 
+  it('手机终端 surface 禁止浏览器接管触摸与 overscroll', async () => {
+    await connectedSocket();
+    const surface = screen.getByTestId('page-sandbox-detail-terminal-surface');
+    expect(surface.className).toContain('max-desktop:touch-none');
+    expect(surface.className).toContain('max-desktop:overscroll-none');
+  });
+
   it('手机纵向手势在确认后阻断 xterm 并派发逐行 wheel，卸载后清理监听', async () => {
     await connectedSocket();
     const surface = screen.getByTestId('page-sandbox-detail-terminal-surface');
@@ -287,12 +294,57 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
       cancelable: true,
     });
 
-    dispatchTouch(xterm, 'touchend', []);
-    cleanup();
-    dispatchTouch(xterm, 'touchstart', [touch(2, 100, 100)]);
-    dispatchTouch(xterm, 'touchmove', [touch(2, 100, 84)]);
-    expect(wheelEvents).toHaveLength(1);
+    dispatchTouch(xterm, 'touchcancel', []);
+    const restartedMove = dispatchTouch(xterm, 'touchstart', [touch(2, 100, 100)]);
+    expect(restartedMove.defaultPrevented).toBe(false);
+    const restartedScroll = dispatchTouch(xterm, 'touchmove', [touch(2, 100, 84)]);
+    expect(restartedScroll.defaultPrevented).toBe(true);
+    expect(wheelEvents).toHaveLength(2);
   });
+
+  it('持续长滑 200 次 touchmove 仍持续派发 wheel 并保持 scrolling', async () => {
+    await connectedSocket();
+    const surface = screen.getByTestId('page-sandbox-detail-terminal-surface');
+    const xterm = surface.querySelector('.xterm');
+    expect(xterm).toBeTruthy();
+    if (!xterm) {
+      return;
+    }
+    const wheelEvents: WheelEvent[] = [];
+    xterm.addEventListener('wheel', (event) => wheelEvents.push(event as WheelEvent));
+
+    dispatchTouch(xterm, 'touchstart', [touch(1, 100, 100)]);
+    dispatchTouch(xterm, 'touchmove', [touch(1, 100, 76)]);
+    let lastMove: Event | null = null;
+    for (let index = 0; index < 200; index += 1) {
+      lastMove = dispatchTouch(xterm, 'touchmove', [touch(1, 100, 60 - index * 16)]);
+    }
+
+    expect(lastMove?.defaultPrevented).toBe(true);
+    expect(wheelEvents).toHaveLength(201);
+  });
+
+  it('0 行的触摸移动仍阻断默认行为，并把像素余量带到下一次 wheel', async () => {
+    await connectedSocket();
+    const surface = screen.getByTestId('page-sandbox-detail-terminal-surface');
+    const xterm = surface.querySelector('.xterm');
+    expect(xterm).toBeTruthy();
+    if (!xterm) {
+      return;
+    }
+    const wheelEvents: WheelEvent[] = [];
+    xterm.addEventListener('wheel', (event) => wheelEvents.push(event as WheelEvent));
+
+    dispatchTouch(xterm, 'touchstart', [touch(1, 100, 100)]);
+    const first = dispatchTouch(xterm, 'touchmove', [touch(1, 100, 92)]);
+    expect(first.defaultPrevented).toBe(true);
+    expect(wheelEvents).toHaveLength(0);
+    const second = dispatchTouch(xterm, 'touchmove', [touch(1, 100, 84)]);
+    expect(second.defaultPrevented).toBe(true);
+    expect(wheelEvents).toHaveLength(1);
+    expect(wheelEvents[0].deltaY).toBe(1);
+  });
+
   it('mobile=false 时不渲染功能键条', async () => {
     await connectedSocket(false);
     expect(screen.queryByTestId('terminal-key-bar')).toBeNull();
