@@ -69,6 +69,9 @@ jobs:
       - name: Verify voice endpoint in build
         run: node scripts/verify-voice-endpoint.mjs
 
+      - name: Verify desktop CSP configuration
+        run: node scripts/verify-desktop-csp.mjs
+
       - name: Verify built frontend dist
         shell: pwsh
         run: |

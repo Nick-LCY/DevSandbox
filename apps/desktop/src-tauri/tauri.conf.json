@@ -16,6 +16,8 @@
     "security": {
       // 基线策略；connect-src 只有 'self'——后端主机是运行期才知道的，
       // 由 Rust 侧在主文档被请求时按当前后端主机补进去（见 src/csp.rs）。
+      // CSP3 中一旦 Tauri 向 style-src 注入 nonce，'unsafe-inline' 会失效，xterm 运行时样式与全部动态行内样式都会被拦截。
+      "dangerousDisableAssetCspModification": ["style-src"],
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     }
   },
