@@ -75,9 +75,15 @@ function dispatchTouch(
   touches: Array<{ identifier: number; clientX: number; clientY: number }>,
   beforeDispatch?: (event: Event) => void,
 ): Event {
-  const event = new Event(type, { bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'touches', { configurable: true, value: touches });
-  Object.defineProperty(event, 'changedTouches', { configurable: true, value: touches });
+  const pointerType = type.replace('touch', 'pointer') as 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel';
+  const source = touches[0] ?? { identifier: 1, clientX: 0, clientY: 0 };
+  const event = new Event(pointerType, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'pointerId', { configurable: true, value: source.identifier });
+  Object.defineProperty(event, 'pointerType', { configurable: true, value: 'touch' });
+  Object.defineProperty(event, 'clientX', { configurable: true, value: source.clientX });
+  Object.defineProperty(event, 'clientY', { configurable: true, value: source.clientY });
+  Object.defineProperty(event, 'isPrimary', { configurable: true, value: true });
+  Object.defineProperty(event, 'buttons', { configurable: true, value: type === 'touchend' || type === 'touchcancel' ? 0 : 1 });
   beforeDispatch?.(event);
   target.dispatchEvent(event);
   return event;

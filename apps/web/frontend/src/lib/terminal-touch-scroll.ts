@@ -1,5 +1,5 @@
-/** Minimum vertical displacement required before a touch is classified as scrolling. */
-export const TERMINAL_TOUCH_THRESHOLD_PX = 8;
+/** Minimum vertical displacement required before a pointer is classified as scrolling. */
+export const TERMINAL_POINTER_THRESHOLD_PX = 8;
 
 /** Fallback row height used when xterm has not laid out its element yet. */
 export const DEFAULT_TERMINAL_LINE_HEIGHT_PX = 16;
@@ -8,26 +8,26 @@ export const DEFAULT_TERMINAL_LINE_HEIGHT_PX = 16;
 export const TERMINAL_KEY_BAR_TEST_ID = 'terminal-key-bar';
 export const TERMINAL_VOICE_OVERLAY_TEST_ID = 'page-terminal-voice-overlay';
 
-export const TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS = {
+export const TERMINAL_POINTER_ACTIVE_LISTENER_OPTIONS = {
   capture: true,
   passive: false,
 } as const;
 
-export const TERMINAL_TOUCH_END_LISTENER_OPTIONS = {
+export const TERMINAL_POINTER_END_LISTENER_OPTIONS = {
   capture: true,
 } as const;
 
-export interface TerminalTouchPoint {
-  identifier: number;
+export interface TerminalPointerPoint {
+  pointerId: number;
   clientX: number;
   clientY: number;
 }
 
-export type TerminalTouchPhase = 'idle' | 'pending' | 'scrolling' | 'ignored';
+export type TerminalPointerPhase = 'idle' | 'pending' | 'scrolling' | 'ignored';
 
-export interface TerminalTouchState {
-  phase: TerminalTouchPhase;
-  identifier: number | null;
+export interface TerminalPointerState {
+  phase: TerminalPointerPhase;
+  pointerId: number | null;
   startX: number;
   startY: number;
   lastX: number;
@@ -35,19 +35,19 @@ export interface TerminalTouchState {
   remainderPx: number;
 }
 
-export type TerminalTouchInput =
-  | { type: 'start'; touches: readonly TerminalTouchPoint[] }
-  | { type: 'move'; touches: readonly TerminalTouchPoint[] }
-  | { type: 'end' };
+export type TerminalPointerInput =
+  | { type: 'start'; point: TerminalPointerPoint }
+  | { type: 'move'; point: TerminalPointerPoint }
+  | { type: 'end'; pointerId: number };
 
-export type TerminalTouchAction = 'pass' | 'scroll' | 'reset';
+export type TerminalPointerAction = 'pass' | 'scroll' | 'reset';
 
-export interface TerminalTouchTransition {
-  state: TerminalTouchState;
-  action: TerminalTouchAction;
-  /** Whole lines to send to xterm. Positive means the finger moved upward. */
+export interface TerminalPointerTransition {
+  state: TerminalPointerState;
+  action: TerminalPointerAction;
+  /** Whole lines to send to xterm. Positive means the pointer moved upward. */
   deltaYRows: number;
-  point: TerminalTouchPoint | null;
+  point: TerminalPointerPoint | null;
 }
 
 export interface TerminalWheelEventPoint {
@@ -55,10 +55,10 @@ export interface TerminalWheelEventPoint {
   clientY: number;
 }
 
-export function createTerminalTouchState(): TerminalTouchState {
+export function createTerminalPointerState(): TerminalPointerState {
   return {
     phase: 'idle',
-    identifier: null,
+    pointerId: null,
     startX: 0,
     startY: 0,
     lastX: 0,
@@ -67,16 +67,16 @@ export function createTerminalTouchState(): TerminalTouchState {
   };
 }
 
-function ignoredState(): TerminalTouchState {
+function ignoredState(): TerminalPointerState {
   return {
-    ...createTerminalTouchState(),
+    ...createTerminalPointerState(),
     phase: 'ignored',
   };
 }
 
-function resetTransition(): TerminalTouchTransition {
+function resetTransition(): TerminalPointerTransition {
   return {
-    state: createTerminalTouchState(),
+    state: createTerminalPointerState(),
     action: 'reset',
     deltaYRows: 0,
     point: null,
@@ -107,50 +107,28 @@ export function pixelsToTerminalRows(
 }
 
 function transitionMove(
-  state: TerminalTouchState,
-  touches: readonly TerminalTouchPoint[],
+  state: TerminalPointerState,
+  point: TerminalPointerPoint,
   lineHeightPx: number,
-): TerminalTouchTransition {
+): TerminalPointerTransition {
   if (state.phase !== 'pending' && state.phase !== 'scrolling') {
     return { state, action: 'pass', deltaYRows: 0, point: null };
   }
-  // scrolling 阶段遇到短暂多指时保留当前手势，等单指恢复；只有 end/cancel 才结束。
-  if (state.phase === 'scrolling' && touches.length !== 1) {
+  // A second pointer must not interfere with the pointer currently being tracked.
+  if (point.pointerId !== state.pointerId) {
     return { state, action: 'pass', deltaYRows: 0, point: null };
-  }
-  // pending 阶段仍按原有口径放行多指，避免尚未确认的横向手势被接管。
-  if (touches.length !== 1) {
-    return { state: ignoredState(), action: 'pass', deltaYRows: 0, point: null };
-  }
-  const point = touches[0];
-  if (point.identifier !== state.identifier) {
-    if (state.phase !== 'scrolling') {
-      return { state: ignoredState(), action: 'pass', deltaYRows: 0, point: null };
-    }
-    // 单指替换后重新绑定追踪指针，并从替换点重新累计，避免位置跳变。
-    return {
-      state: {
-        ...state,
-        identifier: point.identifier,
-        lastX: point.clientX,
-        lastY: point.clientY,
-      },
-      action: 'pass',
-      deltaYRows: 0,
-      point,
-    };
   }
 
   const dx = point.clientX - state.startX;
   const dy = point.clientY - state.startY;
-  const nextState: TerminalTouchState = {
+  const nextState: TerminalPointerState = {
     ...state,
     lastX: point.clientX,
     lastY: point.clientY,
   };
 
   if (state.phase === 'pending') {
-    if (Math.abs(dy) < TERMINAL_TOUCH_THRESHOLD_PX) {
+    if (Math.abs(dy) < TERMINAL_POINTER_THRESHOLD_PX) {
       return { state: nextState, action: 'pass', deltaYRows: 0, point };
     }
     // Equality deliberately stays on the pass-through path.
@@ -174,27 +152,28 @@ function transitionMove(
   };
 }
 
-/** Pure touch state machine. The caller owns DOM default-action suppression. */
-export function transitionTerminalTouch(
-  state: TerminalTouchState,
-  input: TerminalTouchInput,
+/** Pure pointer state machine. The caller owns DOM default-action suppression. */
+export function transitionTerminalPointer(
+  state: TerminalPointerState,
+  input: TerminalPointerInput,
   lineHeightPx = DEFAULT_TERMINAL_LINE_HEIGHT_PX,
-): TerminalTouchTransition {
+): TerminalPointerTransition {
   if (input.type === 'end') {
-    return resetTransition();
+    if (state.pointerId === null || state.pointerId === input.pointerId || state.phase === 'ignored') {
+      return resetTransition();
+    }
+    return { state, action: 'pass', deltaYRows: 0, point: null };
   }
   if (input.type === 'start') {
-    if (state.phase === 'scrolling' && input.touches.length !== 1) {
+    // Keep the first pointer until its up/cancel; multi-touch cannot hijack a scroll.
+    if (state.phase === 'pending' || state.phase === 'scrolling') {
       return { state, action: 'pass', deltaYRows: 0, point: null };
     }
-    if (input.touches.length !== 1) {
-      return { state: ignoredState(), action: 'pass', deltaYRows: 0, point: null };
-    }
-    const point = input.touches[0];
+    const point = input.point;
     return {
       state: {
         phase: 'pending',
-        identifier: point.identifier,
+        pointerId: point.pointerId,
         startX: point.clientX,
         startY: point.clientY,
         lastX: point.clientX,
@@ -206,7 +185,7 @@ export function transitionTerminalTouch(
       point,
     };
   }
-  return transitionMove(state, input.touches, lineHeightPx);
+  return transitionMove(state, input.point, lineHeightPx);
 }
 
 /** Parameters for the synthetic wheel event dispatched to xterm. */
@@ -225,7 +204,7 @@ export function createTerminalWheelEventInit(
   };
 }
 
-export function terminalTouchPathIsEligible(
+export function terminalPointerPathIsEligible(
   path: readonly EventTarget[],
   terminalElement: EventTarget | null,
 ): boolean {

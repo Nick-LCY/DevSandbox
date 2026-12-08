@@ -2,6 +2,7 @@ const MAX_ENTRIES = 3000;
 const VIEWPORT_THROTTLE_MS = 50;
 const GESTURE_SUMMARY_DELAY_MS = 150;
 const NEAR_CANCEL_MS = 100;
+const TERMINAL_SURFACE_TEST_ID = 'page-sandbox-detail-terminal-surface';
 
 export interface GestureDebugEntry {
   t: number;
@@ -205,6 +206,8 @@ export function installGestureDebug(): void {
   let gestureEndTimer: number | null = null;
   let touchMoveCount = 0;
   let touchMoveHistory: TouchMoveRecord[] = [];
+  let terminalWheelCount = 0;
+  let terminalLastWheelDeltaY: number | null = null;
   const lastScrollByTarget = new WeakMap<EventTarget, { scrollTop: number; scrollLeft: number }>();
 
   const now = (): number => roundMilliseconds(performance.now() - enabledAt);
@@ -428,6 +431,35 @@ export function installGestureDebug(): void {
     }
   };
 
+  const recordPointerCapture = (kind: 'pointercapture' | 'lostpointercapture', event: PointerEvent): void => {
+    appendEntry(kind, {
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      ...targetDetails(event.target),
+    });
+  };
+
+  const isTerminalWheel = (event: WheelEvent): boolean => {
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    return path.some(
+      (target) => target instanceof Element && target.getAttribute('data-testid') === TERMINAL_SURFACE_TEST_ID,
+    );
+  };
+
+  const recordTerminalWheel = (event: WheelEvent): void => {
+    if (!isTerminalWheel(event)) {
+      return;
+    }
+    terminalWheelCount += 1;
+    terminalLastWheelDeltaY = event.deltaY;
+    appendEntry('terminal-wheel', {
+      cumulativeCount: terminalWheelCount,
+      deltaY: event.deltaY,
+      recentDeltaY: terminalLastWheelDeltaY,
+      ...targetDetails(event.target),
+    });
+  };
+
   const recordScroll = (event: Event): void => {
     const scrollTarget = event.target ?? document;
     const position = scrollPosition(scrollTarget);
@@ -463,6 +495,8 @@ export function installGestureDebug(): void {
     entries.length = 0;
     gesture = null;
     touchMoveHistory = [];
+    terminalWheelCount = 0;
+    terminalLastWheelDeltaY = null;
     if (gestureEndTimer !== null) {
       window.clearTimeout(gestureEndTimer);
       gestureEndTimer = null;
@@ -480,7 +514,11 @@ export function installGestureDebug(): void {
           (entry) => entry.kind === kind && Math.abs(Number(entry.t) - Number(cancel.t)) <= NEAR_CANCEL_MS,
         ),
       );
-    const lines = ['Gesture diagnostics summary', `pointercancel count: ${pointerCancels.length}`];
+    const lines = [
+      'Gesture diagnostics summary',
+      `pointercancel count: ${pointerCancels.length}`,
+      `terminal wheel count: ${terminalWheelCount}, last deltaY: ${terminalLastWheelDeltaY ?? 'n/a'}`,
+    ];
     for (const cancel of pointerCancels) {
       lines.push(
         `pointercancel t=${cancel.t} pointerType=${String(cancel.pointerType ?? '')} targetTestId=${String(cancel.targetTestId ?? '')} pointTestId=${String(cancel.pointTestId ?? '')} scroll=${String(cancel.scrollTop ?? 0)},${String(cancel.scrollLeft ?? 0)} visualViewport.height=${String(cancel.height ?? 'n/a')}`,
@@ -508,6 +546,17 @@ export function installGestureDebug(): void {
   window.__gestureDebug = { dump, clear, enabled: true };
 
   const pointerKinds = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'] as const;
+  const pointerCaptureKinds = [
+    { event: 'gotpointercapture', kind: 'pointercapture' as const },
+    { event: 'lostpointercapture', kind: 'lostpointercapture' as const },
+  ];
+  for (const { event: eventName, kind } of pointerCaptureKinds) {
+    window.addEventListener(
+      eventName,
+      (event) => recordPointerCapture(kind, event as PointerEvent),
+      { capture: true, passive: true },
+    );
+  }
   for (const kind of pointerKinds) {
     window.addEventListener(kind, (event) => recordPointer(kind, event as PointerEvent), {
       capture: true,
@@ -521,6 +570,10 @@ export function installGestureDebug(): void {
       passive: true,
     });
   }
+  window.addEventListener('wheel', (event) => recordTerminalWheel(event as WheelEvent), {
+    capture: true,
+    passive: true,
+  });
   window.addEventListener('scroll', recordScroll, { capture: true, passive: true });
   window.addEventListener('selectstart', (event) => appendEntry('selectstart', targetDetails(event.target)), {
     capture: true,

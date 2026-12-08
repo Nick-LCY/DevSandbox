@@ -62,15 +62,14 @@ import {
 } from '../lib/terminal-sticky-modifiers';
 import { classifyTerminalShortcut } from '../lib/terminal-shortcuts';
 import {
-  createTerminalTouchState,
+  createTerminalPointerState,
   createTerminalWheelEventInit,
   terminalLineHeightPx,
-  terminalTouchPathIsEligible,
-  TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS,
-  TERMINAL_TOUCH_END_LISTENER_OPTIONS,
-  transitionTerminalTouch,
-  type TerminalTouchPoint,
-  type TerminalTouchState,
+  terminalPointerPathIsEligible,
+  TERMINAL_POINTER_ACTIVE_LISTENER_OPTIONS,
+  TERMINAL_POINTER_END_LISTENER_OPTIONS,
+  transitionTerminalPointer,
+  type TerminalPointerState,
 } from '../lib/terminal-touch-scroll';
 import { TerminalKeyBar } from './TerminalKeyBar';
 import { useToast } from './Toast';
@@ -1155,10 +1154,9 @@ export function TerminalView({
   }, [mobile]);
 
   /**
-   * Mobile touch scrolling deliberately lives on the visual surface, outside
-   * xterm's `.xterm` element. Capturing there lets short and horizontal
-   * gestures continue through xterm while stopping its native touch path only
-   * after a vertical gesture is confirmed.
+   * Mobile terminal scrolling is driven by pointer events on the stable visual
+   * surface, outside xterm's frequently rebuilt `.xterm-rows` descendants.
+   * Capture keeps the stream alive while xterm re-renders those descendants.
    */
   useEffect(() => {
     const surface = surfaceRef.current;
@@ -1166,9 +1164,13 @@ export function TerminalView({
       return undefined;
     }
 
-    let touchState: TerminalTouchState = createTerminalTouchState();
+    let pointerState: TerminalPointerState = createTerminalPointerState();
+    let capturedPointerId: number | null = null;
 
-    const eventPath = (event: TouchEvent): EventTarget[] => {
+    const isTouchPointer = (event: PointerEvent): boolean =>
+      event.pointerType === 'touch' || event.pointerType === 'pen';
+
+    const eventPath = (event: PointerEvent): EventTarget[] => {
       const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
       if (path.length > 0) {
         return path;
@@ -1176,18 +1178,20 @@ export function TerminalView({
       return event.target ? [event.target] : [];
     };
 
-    const touchPoints = (touches: TouchList): TerminalTouchPoint[] =>
-      Array.from(touches, (touch) => ({
-        identifier: touch.identifier,
-        clientX: touch.clientX,
-        clientY: touch.clientY,
-      }));
-
-    const eligibleForTerminal = (event: TouchEvent, terminalElement: EventTarget | null): boolean => {
+    const eligibleForTerminal = (
+      event: PointerEvent,
+      terminalElement: EventTarget | null,
+      captured = false,
+    ): boolean => {
       if (!terminalElement) {
         return false;
       }
       const path = eventPath(event);
+      if (captured) {
+        // Once captured, Chrome retargets moves to the stable surface rather
+        // than the xterm element. The original down already passed this check.
+        return true;
+      }
       const target = event.target;
       if (
         !path.includes(terminalElement) &&
@@ -1195,37 +1199,68 @@ export function TerminalView({
       ) {
         return false;
       }
-      return terminalTouchPathIsEligible(
+      return terminalPointerPathIsEligible(
         path.includes(terminalElement) ? path : [...path, terminalElement],
         terminalElement,
       );
     };
 
-    const handleTouchStart = (event: TouchEvent): void => {
-      const term = termRef.current;
-      if (!eligibleForTerminal(event, term?.element ?? null)) {
-        // 功能键条 / 语音浮层等路径本次放行，但不抹掉正在进行的终端手势；
-        // touchend / touchcancel 会统一结束它。
-        return;
+    const capturePointer = (pointerId: number): void => {
+      if (!surface.hasPointerCapture?.(pointerId)) {
+        surface.setPointerCapture?.(pointerId);
       }
-      touchState = transitionTerminalTouch(touchState, {
-        type: 'start',
-        touches: touchPoints(event.touches),
-      }).state;
+      capturedPointerId = pointerId;
     };
 
-    const handleTouchMove = (event: TouchEvent): void => {
-      const term = termRef.current;
-      if (!eligibleForTerminal(event, term?.element ?? null)) {
-        // 本次事件不属于终端就放行，当前 scrolling 状态留给后续单指 move 恢复。
+    const releasePointer = (pointerId: number | null): void => {
+      if (pointerId === null) {
         return;
       }
-      const transition = transitionTerminalTouch(
-        touchState,
-        { type: 'move', touches: touchPoints(event.touches) },
+      if (surface.hasPointerCapture?.(pointerId)) {
+        surface.releasePointerCapture?.(pointerId);
+      }
+      if (capturedPointerId === pointerId) {
+        capturedPointerId = null;
+      }
+    };
+
+    const handlePointerDown = (event: PointerEvent): void => {
+      if (!isTouchPointer(event)) {
+        return;
+      }
+      const term = termRef.current;
+      if (!eligibleForTerminal(event, term?.element ?? null)) {
+        // 功能键条 / 语音浮层等路径不捕获，也不接管本次手势。
+        return;
+      }
+      const transition = transitionTerminalPointer(pointerState, {
+        type: 'start',
+        point: { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY },
+      });
+      pointerState = transition.state;
+      if (transition.state.pointerId === event.pointerId) {
+        capturePointer(event.pointerId);
+      }
+    };
+
+    const handlePointerMove = (event: PointerEvent): void => {
+      if (!isTouchPointer(event)) {
+        return;
+      }
+      const isCapturedGesture = capturedPointerId === event.pointerId;
+      const term = termRef.current;
+      if (!eligibleForTerminal(event, term?.element ?? null, isCapturedGesture)) {
+        return;
+      }
+      const transition = transitionTerminalPointer(
+        pointerState,
+        {
+          type: 'move',
+          point: { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY },
+        },
         terminalLineHeightPx(term?.element ?? null, term?.rows ?? 0),
       );
-      touchState = transition.state;
+      pointerState = transition.state;
       if (transition.action !== 'scroll' || !transition.point) {
         return;
       }
@@ -1242,29 +1277,32 @@ export function TerminalView({
       );
     };
 
-    const clearTouchState = (): void => {
-      touchState = createTerminalTouchState();
-    };
-
-    const handleTouchEnd = (event: TouchEvent): void => {
-      // 旧手指抬起而仍有单指留在屏幕上时，保留 scrolling 等待替换指针恢复；
-      // 最后一根手指抬起或 touchcancel 才真正结束整段手势。
-      if (touchState.phase === 'scrolling' && event.touches.length > 0) {
+    const handlePointerEnd = (event: PointerEvent): void => {
+      if (!isTouchPointer(event)) {
         return;
       }
-      clearTouchState();
+      if (capturedPointerId !== event.pointerId && pointerState.pointerId !== event.pointerId) {
+        return;
+      }
+      pointerState = transitionTerminalPointer(pointerState, {
+        type: 'end',
+        pointerId: event.pointerId,
+      }).state;
+      releasePointer(event.pointerId);
     };
 
-    surface.addEventListener('touchstart', handleTouchStart, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
-    surface.addEventListener('touchmove', handleTouchMove, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
-    surface.addEventListener('touchend', handleTouchEnd, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
-    surface.addEventListener('touchcancel', clearTouchState, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
+    surface.addEventListener('pointerdown', handlePointerDown, TERMINAL_POINTER_ACTIVE_LISTENER_OPTIONS);
+    surface.addEventListener('pointermove', handlePointerMove, TERMINAL_POINTER_ACTIVE_LISTENER_OPTIONS);
+    surface.addEventListener('pointerup', handlePointerEnd, TERMINAL_POINTER_END_LISTENER_OPTIONS);
+    surface.addEventListener('pointercancel', handlePointerEnd, TERMINAL_POINTER_END_LISTENER_OPTIONS);
     return () => {
-      surface.removeEventListener('touchstart', handleTouchStart, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
-      surface.removeEventListener('touchmove', handleTouchMove, TERMINAL_TOUCH_ACTIVE_LISTENER_OPTIONS);
-      surface.removeEventListener('touchend', handleTouchEnd, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
-      surface.removeEventListener('touchcancel', clearTouchState, TERMINAL_TOUCH_END_LISTENER_OPTIONS);
-      touchState = createTerminalTouchState();
+      releasePointer(capturedPointerId);
+      pointerState = createTerminalPointerState();
+      capturedPointerId = null;
+      surface.removeEventListener('pointerdown', handlePointerDown, TERMINAL_POINTER_ACTIVE_LISTENER_OPTIONS);
+      surface.removeEventListener('pointermove', handlePointerMove, TERMINAL_POINTER_ACTIVE_LISTENER_OPTIONS);
+      surface.removeEventListener('pointerup', handlePointerEnd, TERMINAL_POINTER_END_LISTENER_OPTIONS);
+      surface.removeEventListener('pointercancel', handlePointerEnd, TERMINAL_POINTER_END_LISTENER_OPTIONS);
     };
   }, [mobile]);
 

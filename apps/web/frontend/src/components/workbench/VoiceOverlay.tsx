@@ -38,6 +38,7 @@ interface GestureState {
   lastY: number;
   traveledDistance: number;
   mode: GestureMode;
+  cancelObserved: boolean;
 }
 
 function monotonicNow(): number {
@@ -317,10 +318,15 @@ export function VoiceOverlay({
       lastY: startY,
       traveledDistance: 0,
       mode: 'pending',
+      cancelObserved: false,
     };
     gestureRef.current = gesture;
+    // Capture the stable button itself at pointerdown. Its SVG child may be
+    // replaced while recording, but the button remains the drag owner.
     if (pointerId !== 0 && buttonRef.current) {
-      buttonRef.current.setPointerCapture?.(pointerId);
+      if (!buttonRef.current.hasPointerCapture?.(pointerId)) {
+        buttonRef.current.setPointerCapture?.(pointerId);
+      }
     }
     if (voice.status !== 'transcribing') {
       gestureTimerRef.current = setTimeout(() => {
@@ -368,23 +374,18 @@ export function VoiceOverlay({
     }
   }, [clearGestureTimer, persistPosition, releaseCapture, voice]);
 
-  const cancelGesture = useCallback((event: PointerEvent<HTMLButtonElement>) => {
+  const observePointerCancel = useCallback((event: PointerEvent<HTMLButtonElement>) => {
     const gesture = gestureRef.current;
     if (!gesture || gesture.pointerId !== event.pointerId) {
       return;
     }
-    clearGestureTimer();
-    gestureRef.current = null;
-    const button = buttonRef.current;
-    if (button?.hasPointerCapture?.(event.pointerId)) {
-      button.releasePointerCapture(event.pointerId);
+    // pointercancel can be followed by window-level pointermove after capture
+    // is released. Keep the gesture alive and downgrade cancel to a diagnostic
+    // state so a continuing drag can still cross the drag threshold.
+    if (!gesture.cancelObserved) {
+      gesture.cancelObserved = true;
     }
-    if (gesture.mode === 'recording') {
-      discardRecording();
-    } else {
-      releaseCapture();
-    }
-  }, [clearGestureTimer, discardRecording, releaseCapture]);
+  }, []);
 
   const handlePointerDown = useCallback((event: PointerEvent<HTMLButtonElement>) => {
     event.preventDefault();
@@ -449,7 +450,7 @@ export function VoiceOverlay({
       finishGesture(event as unknown as PointerEvent<HTMLButtonElement>);
     };
     const handleWindowPointerCancel = (event: globalThis.PointerEvent): void => {
-      cancelGesture(event as unknown as PointerEvent<HTMLButtonElement>);
+      observePointerCancel(event as unknown as PointerEvent<HTMLButtonElement>);
     };
     window.addEventListener('pointermove', handleWindowPointerMove);
     window.addEventListener('pointerup', handleWindowPointerUp);
@@ -459,7 +460,7 @@ export function VoiceOverlay({
       window.removeEventListener('pointerup', handleWindowPointerUp);
       window.removeEventListener('pointercancel', handleWindowPointerCancel);
     };
-  }, [cancelGesture, finishGesture, handlePointerMove]);
+  }, [observePointerCancel, finishGesture, handlePointerMove]);
 
   useEffect(() => () => {
     clearGestureTimer();
@@ -469,6 +470,11 @@ export function VoiceOverlay({
     if (gestureRef.current?.mode === 'recording') {
       void voiceRef.current.discardRecording();
     }
+    const pointerId = gestureRef.current?.pointerId;
+    if (pointerId !== undefined && pointerId !== 0 && buttonRef.current?.hasPointerCapture?.(pointerId)) {
+      buttonRef.current.releasePointerCapture(pointerId);
+    }
+    gestureRef.current = null;
     releaseCapture();
   }, [clearGestureTimer, releaseCapture]);
 
@@ -513,7 +519,7 @@ export function VoiceOverlay({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={finishGesture}
-          onPointerCancel={cancelGesture}
+          onPointerCancel={observePointerCancel}
           onKeyDown={handleKeyDown}
           onKeyUp={handleKeyUp}
         >
