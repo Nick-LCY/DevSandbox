@@ -31,9 +31,9 @@ afterEach(() => {
 });
 
 describe('voice endpoint constants', () => {
-  it('uses an absolute official HTTPS endpoint by default', () => {
-    expect(VOICE_INPUT_EDGE_STT_URL).toBe('https://dev.sankabox.com/edge/stt');
-    expect(VOICE_INPUT_EDGE_VERIFY_URL).toBe('https://dev.sankabox.com/edge/verify');
+  it('uses the relative development endpoint by default', () => {
+    expect(VOICE_INPUT_EDGE_STT_URL).toBe('/edge/stt');
+    expect(VOICE_INPUT_EDGE_VERIFY_URL).toBe('/edge/verify');
   });
 });
 

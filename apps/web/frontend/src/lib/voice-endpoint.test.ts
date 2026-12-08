@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   resolveVoiceEndpoint,
@@ -7,10 +7,31 @@ import {
 } from './voice-endpoint';
 
 describe('voice endpoint resolution', () => {
-  it('默认相对路径解析到当前生产 origin', () => {
-    const stt = resolveVoiceEndpoint(undefined, 'https://dev.sankabox.com');
-    expect(stt).toBe('https://dev.sankabox.com/edge/stt');
-    expect(new URL('/edge/verify', stt).toString()).toBe('https://dev.sankabox.com/edge/verify');
+  it('未配置时保持相对默认路径的开发语义', () => {
+    expect(resolveVoiceEndpoint(undefined, 'http://localhost:5173')).toBe(
+      'http://localhost:5173/edge/stt',
+    );
+    expect(resolveVoiceEndpoint(undefined, null)).toBe('/edge/stt');
+  });
+
+  it('配置绝对地址时导出的 STT / VERIFY 地址不受桌面 origin 影响', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_VOICE_ENDPOINT', 'https://dev.sankabox.com/edge/stt');
+    vi.stubGlobal('window', { location: { origin: 'http://tauri.localhost' } });
+
+    try {
+      const configured = await import('./voice-endpoint');
+      expect(configured.VOICE_INPUT_EDGE_STT_URL).toBe(
+        'https://dev.sankabox.com/edge/stt',
+      );
+      expect(configured.VOICE_INPUT_EDGE_VERIFY_URL).toBe(
+        'https://dev.sankabox.com/edge/verify',
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   it('VITE_VOICE_ENDPOINT 的绝对地址优先，并强制 edge 路径', () => {
@@ -49,12 +70,12 @@ describe('voice endpoint resolution', () => {
     ).toBe('https://voice.example.test/edge/stt');
   });
 
-  it('无 window / 无 origin 时保留 SSR 官方绝对回退', () => {
-    expect(resolveVoiceEndpoint(undefined, null)).toBe('https://dev.sankabox.com/edge/stt');
+  it('无 window / 无 origin 时保留相对默认端点', () => {
+    expect(resolveVoiceEndpoint(undefined, null)).toBe('/edge/stt');
   });
 
-  it('模块常量在当前测试环境仍是可请求的绝对 URL', () => {
-    expect(VOICE_INPUT_EDGE_STT_URL).toMatch(/^https?:\/\//);
-    expect(VOICE_INPUT_EDGE_VERIFY_URL).toMatch(/^https?:\/\/[^/]+\/edge\/verify$/);
+  it('模块常量在开发测试环境保持相对地址', () => {
+    expect(VOICE_INPUT_EDGE_STT_URL).toBe('/edge/stt');
+    expect(VOICE_INPUT_EDGE_VERIFY_URL).toBe('/edge/verify');
   });
 });

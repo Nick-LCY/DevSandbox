@@ -1,4 +1,3 @@
-const OFFICIAL_VOICE_ENDPOINT = 'https://dev.sankabox.com/edge/stt';
 const DEFAULT_VOICE_ENDPOINT = '/edge/stt';
 
 function currentOrigin(): string | null {
@@ -41,21 +40,28 @@ export function resolveVoiceEndpoint(
   configured: string | undefined,
   origin: string | null = currentOrigin(),
 ): string {
-  const candidate = configured?.trim() || DEFAULT_VOICE_ENDPOINT;
-  const normalized = normalizeVoiceEndpoint(candidate, origin);
-  if (normalized) {
-    return normalized;
+  const configuredEndpoint = configured?.trim();
+  if (configuredEndpoint) {
+    // An injected absolute endpoint is already authoritative. Passing no origin
+    // here prevents a desktop page origin (for example tauri.localhost) from
+    // taking part in its resolution.
+    const configuredOrigin = /^https?:\/\//i.test(configuredEndpoint) ? null : origin;
+    const normalizedConfigured = normalizeVoiceEndpoint(configuredEndpoint, configuredOrigin);
+    if (normalizedConfigured) {
+      return normalizedConfigured;
+    }
   }
-  // A relative default cannot be resolved during SSR / tests without a window;
-  // retain the old official absolute fallback in that environment.
-  return normalizeVoiceEndpoint(DEFAULT_VOICE_ENDPOINT, origin) ?? OFFICIAL_VOICE_ENDPOINT;
+
+  // In dev, the relative default intentionally resolves against the page so
+  // Vite's /edge proxy remains in use. Without a window/origin, retain the
+  // relative URL rather than inventing a production endpoint.
+  return normalizeVoiceEndpoint(DEFAULT_VOICE_ENDPOINT, origin) ?? DEFAULT_VOICE_ENDPOINT;
 }
 
 /** Resolved URL used by the batch transcription request. */
 export const VOICE_INPUT_EDGE_STT_URL = resolveVoiceEndpoint(import.meta.env.VITE_VOICE_ENDPOINT);
 
 /** The credential-test endpoint on the same resolved Worker origin. */
-export const VOICE_INPUT_EDGE_VERIFY_URL = new URL(
-  '/edge/verify',
-  VOICE_INPUT_EDGE_STT_URL,
-).toString();
+export const VOICE_INPUT_EDGE_VERIFY_URL = VOICE_INPUT_EDGE_STT_URL.startsWith('/')
+  ? '/edge/verify'
+  : new URL('/edge/verify', VOICE_INPUT_EDGE_STT_URL).toString();

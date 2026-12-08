@@ -50,7 +50,8 @@
 
 use tauri::Url;
 
-/// 官方构建期语音端点。自托管 / 换域名构建可在编译时注入 VOICE_ENDPOINT。
+/// 官方构建期语音端点。修改官方语音端点时，需同时修改 apps/web/frontend/.env.production。
+/// 自托管 / 换域名构建可在编译时注入 VOICE_ENDPOINT。
 pub const DEFAULT_VOICE_ENDPOINT: &str = "https://dev.sankabox.com/edge/stt";
 const VOICE_ENDPOINT: &str = match option_env!("VOICE_ENDPOINT") {
     Some(value) => value,

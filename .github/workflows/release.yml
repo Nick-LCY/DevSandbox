@@ -66,6 +66,9 @@ jobs:
         run: pnpm run build
         working-directory: apps/desktop
 
+      - name: Verify voice endpoint in build
+        run: node scripts/verify-voice-endpoint.mjs
+
       - name: Verify built frontend dist
         shell: pwsh
         run: |
