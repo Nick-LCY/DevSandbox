@@ -305,6 +305,8 @@ export function TerminalView({
 
     const term = new Terminal({
       cursorBlink: true,
+      cursorStyle: mobile ? 'bar' : 'block',
+      cursorWidth: mobile ? 2 : 1,
       // 终端配色与字体固定：两套主题下都是深色终端，亮暗切换不影响可读性。
       fontFamily:
         "'Geist Mono', SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Noto Sans Mono CJK SC', monospace",
