@@ -123,13 +123,13 @@ export const TerminalStack = forwardRef<TerminalStackHandle, TerminalStackProps>
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col"
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
       data-testid={visible ? 'page-terminal-stack' : undefined}
     >
       {mounted.map((sessionId) => (
         <div
           key={sessionId}
-          className={cn('flex min-h-0 flex-1 flex-col', !visible || sessionId !== activeId ? 'hidden' : '')}
+          className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !visible || sessionId !== activeId ? 'hidden' : '')}
           data-testid="page-terminal-stack-item"
           data-session-id={sessionId}
           data-hidden={!visible || sessionId !== activeId ? 'true' : 'false'}

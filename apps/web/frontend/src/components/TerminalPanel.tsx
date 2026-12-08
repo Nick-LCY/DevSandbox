@@ -761,8 +761,8 @@ export function TerminalPanel({
         fullscreen
           ? // 全屏：覆盖整页。**必须保留 flex 列布局**（面板内部是 flex 列：
             // 终端表面靠 flex-1 撑满剩余高度；少了它终端会缩成一小块）。
-            'fixed inset-0 z-40 flex min-h-0 flex-col overflow-hidden bg-background'
-          : 'relative flex min-h-0 flex-1 flex-col'
+            'fixed inset-0 z-40 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background'
+          : 'relative flex min-h-0 min-w-0 flex-1 flex-col'
       }
       data-testid="page-sandbox-detail-terminal-panel"
     >
@@ -794,7 +794,7 @@ export function TerminalPanel({
       */}
       <div
         className={cn(
-          'relative flex min-h-0 flex-1 flex-col',
+          'relative flex min-h-0 min-w-0 flex-1 flex-col',
           mobile
             ? 'max-desktop:gap-0 max-desktop:p-0 max-desktop:m-0'
             : fullscreen
@@ -846,7 +846,7 @@ export function TerminalPanel({
         {(activeTabKind === 'terminal' || mobile) && (
           <div
             className={cn(
-              'flex min-h-0 flex-1 flex-col',
+              'flex min-h-0 min-w-0 flex-1 flex-col',
               fullscreen ? 'gap-0' : mobile ? 'max-desktop:gap-0' : 'gap-3',
             )}
           >
@@ -866,7 +866,7 @@ export function TerminalPanel({
 
             <div
               ref={splitRef}
-              className="flex min-h-0 flex-1"
+              className="flex min-h-0 min-w-0 flex-1"
               data-testid="page-terminal-split"
             >
               {/*
@@ -880,7 +880,7 @@ export function TerminalPanel({
               */}
               <div
                 className={cn(
-                  'flex min-h-0 flex-1 flex-col',
+                  'flex min-h-0 min-w-0 flex-1 flex-col',
                   paneVisible &&
                     '[&_[data-testid=page-sandbox-detail-terminal-surface]]:rounded-r-none',
                 )}

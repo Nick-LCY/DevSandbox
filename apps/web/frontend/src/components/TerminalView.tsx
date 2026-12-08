@@ -1348,8 +1348,13 @@ export function TerminalView({
     });
   }, [focusRequestId, active]);
 
+  /*
+   * xterm-screen 的 min-content 宽度会随 fit 后的列数变化；终端栈到分屏容器的
+   * 每个横向 flex 祖先都要允许收缩，否则退出全屏会形成「fit → min-content →
+   * ResizeObserver → fit」的 16px 反馈环。
+   */
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     {/*
      * 终端表面分两层：
      *
@@ -1363,7 +1368,7 @@ export function TerminalView({
      */}
     <div
       className={cn(
-        'm-0 flex min-h-0 flex-1 flex-col overflow-hidden border border-border bg-terminal-bg',
+        'm-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-border bg-terminal-bg',
         !mobile && !fullscreen && 'rounded-xl p-3',
         mobile && 'max-desktop:rounded-none max-desktop:border-0 max-desktop:p-0 max-desktop:select-none max-desktop:[-webkit-touch-callout:none]',
         fullscreen && 'rounded-none border-0 p-0',
