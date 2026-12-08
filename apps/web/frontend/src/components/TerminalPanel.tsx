@@ -810,8 +810,9 @@ export function TerminalPanel({
           activeTabKind !== 'terminal' && !mobile && 'hidden',
         )}
         style={{
+          // 普通桌面内容区有 16px 内缩；折叠态绝对层要把它算进 right，避免覆盖竖条。
           right: paneVisible
-            ? `${(paneCollapsed ? FILE_PANE_COLLAPSED_WIDTH_PX : paneWidth) + (paneCollapsed || fullscreen ? 0 : 12)}px`
+            ? `${(paneCollapsed ? FILE_PANE_COLLAPSED_WIDTH_PX + (fullscreen ? 0 : 16) : paneWidth) + (paneCollapsed || fullscreen ? 0 : 12)}px`
             : mobile || fullscreen
               ? '0'
               : '1rem',
