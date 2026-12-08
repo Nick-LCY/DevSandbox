@@ -7,7 +7,7 @@
 ## 活跃需求
 
 - **控制台终端语音输入（voice-input）**：未完成事项为 06：[[tasks/voice-input/06-desktop-verification.md|Windows 桌面自定义协议形态实机验证包]]；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
-- **手机端支持（mobile-support）**：代码已合入 `main`，待随 `v0.4.0` 发布；未闭合遗留为：iOS Safari 合成 wheel 与无双倍滚动、iOS 中文输入法组合态与 xterm 5.5、iOS Safari 工具栏 / 软键盘变化下的 visualViewport 抖动，以及剪贴板（手机触屏没有右键，长按被 xterm 文本选择占用；本轮不实现长按菜单或补偿按钮）。详见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
+- **手机端支持（mobile-support）**：未闭合遗留为：iOS Safari 合成 wheel 与无双倍滚动、iOS 中文输入法组合态与 xterm 5.5、iOS Safari 工具栏 / 软键盘变化下的 visualViewport 抖动，以及剪贴板（手机触屏没有右键，长按被 xterm 文本选择占用；本轮不实现长按菜单或补偿按钮）。详见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
 
 ## 规划
 
@@ -22,7 +22,7 @@
 
 **待发布**
 
-- `v0.4.0` 发布准备中，涵盖手机端支持、终端语音输入、控制台首屏加载与连接页打磨三项；相关代码已合入 `main`，待打 tag 并执行发布流程。留档入口：[[tasks/console-polish/README.md|控制台首屏加载与连接页打磨任务集]]、[[tasks/mobile-support/README.md|手机端支持任务集]]、[[tasks/mobile-support/RESULTS.md|手机端支持 RESULTS.md]]、[[tasks/voice-input/README.md|控制台终端语音输入任务集]]、[[tasks/voice-input/RESULTS.md|终端语音输入 RESULTS.md]]。
+- （当前无待发布任务。）
 
 ## TODO / 阻塞
 
@@ -39,3 +39,5 @@
 - [ ] **release `panic = "abort"` 处置（待拍板，不阻断使用）**：候选为去掉 `abort` 改回 unwind，或为桥接任务增加 panic 兜底并转失败上报。详见三期留档第十节。
 - [ ] **宿主部署单元注释文案对齐（不阻断）**：单元注释文案与新模板对齐（采用合并方式保留本机三行）。
 - [ ] **代理 referrers 兜底残留（不阻断）**：① 兜底响应不入缓存；② 每次查询仍先撞上游；③ 缓存扫描器将 referrers 键计入 `skipped`；④ 仅覆盖 502/503/504/超时，其他失败码原样透传。
+- [ ] **前端单测固定时长等待**：`TerminalView.test.tsx` 与 `TerminalView.mobile.test.tsx` 中仍有多处 `setTimeout` 固定等待；该等待曾在 Windows runner 上放大为不稳定，后续改为条件等待。
+- [ ] **移动端 pointer 传播真实覆盖**：jsdom 无法覆盖真实的「xterm 子节点 → surface capture」传播与 pointer capture；后续需依赖 Playwright 移动用例与真机补齐真实覆盖。

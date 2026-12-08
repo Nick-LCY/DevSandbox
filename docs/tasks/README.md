@@ -115,8 +115,8 @@ status: todo        # todo | doing | done | blocked
 
 - [[tasks/syntax-highlight/README.md]] — 文件预览语法高亮轮任务集（**2026-11-28 收口**，01~04 全部 **done**；自动化验收：单测 **64 文件 / 1139 / 1139**、定向 e2e **16 / 16**、最终全量 e2e **90 / 90**；5 个代码提交与 2 个文档提交已在 `origin/main`；用户真机验收通过；已随 `v0.3.0` 发布（Actions run `46151835072`、GitHub Release 与 Cloudflare Worker 均成功）；全轮留档见 [[tasks/syntax-highlight/RESULTS.md|RESULTS]]）
 - [[tasks/file-row-action-swap/README.md]] — 文件行交互反转小轮任务集（**2026-11-28 收口**，01 **done**；单击预览、hover 下载；自动化验收通过，用户验收通过；交付提交 `833b2d2`，已随 `v0.3.0` 发布，Actions run `46151835072`、GitHub Release 与 Cloudflare Worker 均成功）。
-- [[tasks/console-polish/README.md]] — 控制台首屏加载与连接页打磨任务集（**代码与自动化验收已完成**，01 **done**；主 chunk **440,739** 字节；最终审查零 Critical / 零 Warning；**代码已合入 `origin/main`、用户验收 2026-12-06 通过、未打 tag 未发布**）。
-- [[tasks/voice-input/README.md|控制台终端语音输入任务集]] — 控制台终端语音输入轮，**01~05 done、06 todo**；依赖顺序 `01（上游音频体已闭合）→ 02 → 03 → 04 → {05 网页验收 / 文档已收口、06 桌面实机验证待 Windows 真机}`；官方构建使用绝对 Worker 端点，自托管 / 换域名语音不可用；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
+- [[tasks/console-polish/README.md]] — 控制台首屏加载与连接页打磨任务集（**代码与自动化验收已完成**，01 **done**；主 chunk **440,739** 字节；最终审查零 Critical / 零 Warning；**代码已合入 `origin/main`、用户验收 2026-12-06 通过，已随 `v0.4.0` 发布（Actions run `48029544318`）**）。
+- [[tasks/voice-input/README.md|控制台终端语音输入任务集]] — 控制台终端语音输入轮，**01~05 done，已随 `v0.4.0` 发布（Actions run `48029544318`），`/edge/stt` 已上线；06 todo**；依赖顺序 `01（上游音频体已闭合）→ 02 → 03 → 04 → {05 网页验收 / 文档已收口、06 桌面实机验证待 Windows 真机}`；官方构建使用绝对 Worker 端点，自托管 / 换域名语音不可用；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
 - [[tasks/voice-input/01-prototype-and-contract.md|voice-input 01]] — 语音链路打样与平台前置验证：上游 JSON + base64 WAV 已实测返回 200 与文本；桌面 dev 形态用户自测通过，Windows 打包权限验证待 06（**done**）。
 - [[tasks/voice-input/02-worker-endpoint-and-route.md|voice-input 02]] — Worker 端点与构建期路由：`/edge/stt`、绝对端点常量、两次调用组合密钥测试、CORS / CSP、静态资产路由与 Terraform 所有权（**done**）。
 - [[tasks/voice-input/03-config-and-capture.md|voice-input 03]] — BYOK 配置与录音采集：localStorage、语言参数、Blob 分段、跨块连续重采样、WAV / base64、本地静音过滤与切换语义（**done**）。
@@ -128,7 +128,7 @@ status: todo        # todo | doing | done | blocked
 - [[tasks/syntax-highlight/02-file-pane-preview.md]] — 文件窗格预览高亮：`FileBrowserPanel` + `SyntaxHighlightedLines`、`.md` Markdown grammar 但不渲染 Markdown DOM、统一 `preview-lines.ts` 行语义与主题回归（**done**）
 - [[tasks/syntax-highlight/03-obsidian-fenced-preview.md]] — Obsidian fenced 代码高亮：共享 `SyntaxHighlightedCodeBlock`、无语言 fenced 的 `language-text` remark 标记、渲染 / 源码 / inline code 语义（**done**）
 - [[tasks/syntax-highlight/04-browser-build-acceptance.md]] — 真浏览器与构建验收：14/15 定向 e2e **16 / 16**、typecheck / 单测 / build / 最终全量 e2e **90 / 90**、主 chunk 与 grammar 分包核查（**done**）
-- [[tasks/mobile-support/README.md|手机端支持任务集]] — **已实现，01～08 全部 done；用户手工验收已通过（2026-12-08）**；代码在 `feat/mobile-support` 分支，未合并、未打 tag、未部署；生产 `/edge/stt` 仍返回 404；iOS 三项与剪贴板为已知遗留；全轮留档见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
+- [[tasks/mobile-support/README.md|手机端支持任务集]] — **已实现，01～08 全部 done；用户手工验收已通过（2026-12-08）**；已合入 `main` 并随 `v0.4.0` 发布（Actions run `48029544318`）；`/edge/stt` 已上线；iOS 三项与剪贴板为已知遗留；全轮留档见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
 
 ## 看板
 任务状态汇总见 [[current-state.md]]，由人维护。
