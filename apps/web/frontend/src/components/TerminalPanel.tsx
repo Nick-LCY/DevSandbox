@@ -805,14 +805,14 @@ export function TerminalPanel({
       <div
         className={cn(
           'pointer-events-none absolute z-10 flex min-h-0',
-          mobile ? 'max-desktop:inset-0' : 'inset-y-4 left-4',
+          mobile ? 'max-desktop:inset-0' : fullscreen ? 'inset-0' : 'inset-y-4 left-4',
           activeId && (activeTabKind === 'terminal' || mobile) && 'pointer-events-auto',
           activeTabKind !== 'terminal' && !mobile && 'hidden',
         )}
         style={{
           right: paneVisible
-            ? `${(paneCollapsed ? FILE_PANE_COLLAPSED_WIDTH_PX : paneWidth) + (paneCollapsed ? 0 : 12)}px`
-            : mobile
+            ? `${(paneCollapsed ? FILE_PANE_COLLAPSED_WIDTH_PX : paneWidth) + (paneCollapsed || fullscreen ? 0 : 12)}px`
+            : mobile || fullscreen
               ? '0'
               : '1rem',
         }}
@@ -895,7 +895,7 @@ export function TerminalPanel({
                     Obsidian tab 时整个分屏都不渲染，空态自然也不出现。
                   */
                   <div
-                    className="flex h-full min-h-0 items-center justify-center rounded-xl border border-border bg-terminal-bg p-3"
+                    className="flex h-full min-h-0 items-center justify-center rounded-xl border border-border bg-terminal-bg p-3 max-desktop:rounded-none max-desktop:border-0 max-desktop:p-0"
                     data-testid="page-sandbox-detail-terminal-placeholder"
                   >
                     <div className="flex flex-col items-center gap-3">
