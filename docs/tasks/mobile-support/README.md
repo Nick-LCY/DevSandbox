@@ -127,4 +127,12 @@
 
 代码提交：`badb42a80aaf952b426f9b98a6a9f4e86a058620`。
 
+## 视觉改造第三轮修正（2026-12-08）
+
+- 1：手机端活动终端指示条继续挂在标签选择按钮上，改为无圆角、2px 实心直线；标签按钮宽度即指示条宽度，桌面端原有外层指示条不变。
+- 2：手机标签栏及其 tablist 均固定 `42px` 并禁止收缩，实测 `getBoundingClientRect().height === 42`；桌面标签栏仍为改动前的 `41px` 光栅高度。
+- 3：手机终端 surface 增加 `8px` 顶部内边距，挂载盒改用可收缩 flex 高度，xterm fit 仍按实际可用区域计算，无横向溢出或底部裁切。
+
+代码提交：`863a5506547134c8e1dcfbd664011394a0ad4ed0`。
+
 真实数据复核结论：用评审令牌执行 `GET /api/sandboxes` 返回 200；截图脚本位于 `/tmp/mobile-shots-redesign2/capture.mjs`，没有 mock、fixture、route 拦截或替换 WebSocket。真实列表原有 6 个沙箱，为满足验收的 7 项真实名称临时创建 `mobile-visual-20261208`（真实 running 沙箱）并在截图完成后删除，API 列表已恢复 6 个。真实终端通过 xterm / pty 执行 `ls -la`，亮暗工作台均有可见输出；代理状态、缓存镜像清单、连接引导均来自真实 API / localStorage 状态。亮 / 暗名称-卡片背景对比度分别为 `17.41:1` / `14.42:1`，卡片与页面背景不同，`matchMedia('(hover: hover)')` 为 false 且强制 hover 前后背景不变；手机顶栏 44px、标签栏 41px 光栅（CSS 42px）、终端 surface 0px 圆角；1440×900 桌面基线 sidebar 264px、fullscreen 与 Obsidian 入口保持在场。
