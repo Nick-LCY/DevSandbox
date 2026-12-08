@@ -1,6 +1,6 @@
 [package]
 name = "sandbox-console-desktop"
-version = "0.4.0"
+version = "0.4.1"
 description = "沙箱平台控制台桌面端（Tauri v2 壳）"
 authors = ["sandbox-platform"]
 edition = "2021"
