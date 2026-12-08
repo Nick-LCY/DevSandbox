@@ -47,10 +47,24 @@ function parseHttpsUrl(value, label) {
   return url;
 }
 
+async function findJavaScriptAssets(directory) {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const nestedAssets = await Promise.all(
+    entries.map((entry) => {
+      const entryPath = resolve(directory, entry.name);
+      if (entry.isDirectory()) {
+        return findJavaScriptAssets(entryPath);
+      }
+      return entry.name.endsWith('.js') ? [entryPath] : [];
+    }),
+  );
+  return nestedAssets.flat();
+}
+
 async function main() {
   const envPath = resolve(repoRoot, 'apps/web/frontend/.env.production');
   const cspPath = resolve(repoRoot, 'apps/desktop/src-tauri/src/csp.rs');
-  const distPath = resolve(repoRoot, 'apps/web/frontend/dist/assets');
+  const distPath = resolve(repoRoot, 'apps/web/frontend/dist');
 
   const envContents = await readFile(envPath, 'utf8');
   const configuredEndpoint = parseEnvValue(envContents, 'VITE_VOICE_ENDPOINT');
@@ -69,18 +83,17 @@ async function main() {
     );
   }
 
-  let assetNames;
+  let javascriptAssets;
   try {
-    assetNames = await readdir(distPath);
+    javascriptAssets = await findJavaScriptAssets(distPath);
   } catch {
     fail(`找不到构建产物目录：${distPath}（请先完成前端/Tauri 构建）`);
   }
-  const javascriptAssets = assetNames.filter((name) => name.endsWith('.js'));
   if (javascriptAssets.length === 0) {
     fail(`构建产物目录没有 *.js 文件：${distPath}`);
   }
   const assetContents = await Promise.all(
-    javascriptAssets.map((name) => readFile(resolve(distPath, name), 'utf8')),
+    javascriptAssets.map((assetPath) => readFile(assetPath, 'utf8')),
   );
   if (!assetContents.some((contents) => contents.includes(configuredEndpoint))) {
     fail(`构建产物中未找到官方语音端点：${configuredEndpoint}`);

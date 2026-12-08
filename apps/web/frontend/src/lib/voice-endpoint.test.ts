@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -7,6 +9,24 @@ import {
 } from './voice-endpoint';
 
 describe('voice endpoint resolution', () => {
+  it('生产配置提供绝对 HTTPS 语音端点及绝对 VERIFY 地址', () => {
+    const envContents = readFileSync(
+      new URL('../../.env.production', import.meta.url),
+      'utf8',
+    );
+    const endpoint = envContents.match(/^\s*VITE_VOICE_ENDPOINT\s*=\s*(.+?)\s*$/m)?.[1];
+
+    expect(endpoint).toMatch(/^https:\/\//);
+    const sttUrl = new URL(endpoint!);
+    expect(sttUrl.protocol).toBe('https:');
+    expect(sttUrl.hostname).not.toBe('');
+
+    const verifyUrl = new URL('/edge/verify', sttUrl);
+    expect(verifyUrl.protocol).toBe('https:');
+    expect(verifyUrl.hostname).toBe(sttUrl.hostname);
+    expect(verifyUrl.pathname).toBe('/edge/verify');
+  });
+
   it('未配置时保持相对默认路径的开发语义', () => {
     expect(resolveVoiceEndpoint(undefined, 'http://localhost:5173')).toBe(
       'http://localhost:5173/edge/stt',
