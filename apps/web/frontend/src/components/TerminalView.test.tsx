@@ -45,8 +45,9 @@ vi.mock('@xterm/addon-fit', () => ({
       fitMock.calls += 1;
     }
 
-    proposeDimensions(): undefined {
-      return undefined;
+    proposeDimensions(): { cols: number; rows: number } {
+      // safeFit 只在容器有尺寸且提议尺寸确实变化时才调用 fit。
+      return { cols: 81, rows: 25 };
     }
 
     dispose(): void {}

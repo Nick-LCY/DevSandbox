@@ -75,7 +75,12 @@ function dispatchTouch(
   touches: Array<{ identifier: number; clientX: number; clientY: number }>,
   beforeDispatch?: (event: Event) => void,
 ): Event {
-  const pointerType = type.replace('touch', 'pointer') as 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel';
+  const pointerType = {
+    touchstart: 'pointerdown',
+    touchmove: 'pointermove',
+    touchend: 'pointerup',
+    touchcancel: 'pointercancel',
+  }[type] as 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel';
   const source = touches[0] ?? { identifier: 1, clientX: 0, clientY: 0 };
   const event = new Event(pointerType, { bubbles: true, cancelable: true });
   Object.defineProperty(event, 'pointerId', { configurable: true, value: source.identifier });
@@ -83,7 +88,25 @@ function dispatchTouch(
   Object.defineProperty(event, 'clientX', { configurable: true, value: source.clientX });
   Object.defineProperty(event, 'clientY', { configurable: true, value: source.clientY });
   Object.defineProperty(event, 'isPrimary', { configurable: true, value: true });
-  Object.defineProperty(event, 'buttons', { configurable: true, value: type === 'touchend' || type === 'touchcancel' ? 0 : 1 });
+  Object.defineProperty(event, 'button', {
+    configurable: true,
+    value: type === 'touchmove' ? -1 : 0,
+  });
+  Object.defineProperty(event, 'buttons', {
+    configurable: true,
+    value: type === 'touchend' || type === 'touchcancel' ? 0 : 1,
+  });
+  Object.defineProperty(event, 'pressure', {
+    configurable: true,
+    value: type === 'touchend' || type === 'touchcancel' ? 0 : 0.5,
+  });
+  // The production listener is installed on surface, while eligibility still
+  // requires the originating terminal element to appear in the event path.
+  const terminal = target instanceof Element ? target.querySelector('.xterm') : null;
+  Object.defineProperty(event, 'composedPath', {
+    configurable: true,
+    value: () => (terminal ? [terminal, target] : [target]),
+  });
   beforeDispatch?.(event);
   target.dispatchEvent(event);
   return event;
@@ -270,15 +293,15 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
       originalDispatchEvent(event),
     );
 
-    dispatchTouch(xterm, 'touchstart', [touch(1, 100, 100)]);
-    const shortMove = dispatchTouch(xterm, 'touchmove', [touch(1, 100, 95)]);
+    dispatchTouch(surface, 'touchstart', [touch(1, 100, 100)]);
+    const shortMove = dispatchTouch(surface, 'touchmove', [touch(1, 100, 95)]);
     expect(shortMove.defaultPrevented).toBe(false);
 
     let thresholdStop: ReturnType<typeof vi.spyOn> | undefined;
     const thresholdMove = dispatchTouch(
-      xterm,
+      surface,
       'touchmove',
-      [touch(1, 100, 92)],
+      [touch(1, 100, 91)],
       (event) => {
         thresholdStop = vi.spyOn(event, 'stopPropagation');
       },
@@ -286,7 +309,7 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
     expect(thresholdMove.defaultPrevented).toBe(true);
     expect(thresholdStop).toHaveBeenCalledTimes(1);
 
-    const scrollingMove = dispatchTouch(xterm, 'touchmove', [touch(1, 101, 76)]);
+    const scrollingMove = dispatchTouch(surface, 'touchmove', [touch(1, 101, 76)]);
     expect(scrollingMove.defaultPrevented).toBe(true);
     expect(dispatchSpy.mock.calls.map(([event]) => event.type)).toContain('wheel');
     expect(wheelEvents).toHaveLength(1);
@@ -300,10 +323,10 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
       cancelable: true,
     });
 
-    dispatchTouch(xterm, 'touchcancel', []);
-    const restartedMove = dispatchTouch(xterm, 'touchstart', [touch(2, 100, 100)]);
+    dispatchTouch(surface, 'touchcancel', []);
+    const restartedMove = dispatchTouch(surface, 'touchstart', [touch(2, 100, 100)]);
     expect(restartedMove.defaultPrevented).toBe(false);
-    const restartedScroll = dispatchTouch(xterm, 'touchmove', [touch(2, 100, 84)]);
+    const restartedScroll = dispatchTouch(surface, 'touchmove', [touch(2, 100, 84)]);
     expect(restartedScroll.defaultPrevented).toBe(true);
     expect(wheelEvents).toHaveLength(2);
   });
@@ -319,11 +342,11 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
     const wheelEvents: WheelEvent[] = [];
     xterm.addEventListener('wheel', (event) => wheelEvents.push(event as WheelEvent));
 
-    dispatchTouch(xterm, 'touchstart', [touch(1, 100, 100)]);
-    dispatchTouch(xterm, 'touchmove', [touch(1, 100, 76)]);
+    dispatchTouch(surface, 'touchstart', [touch(1, 100, 100)]);
+    dispatchTouch(surface, 'touchmove', [touch(1, 100, 76)]);
     let lastMove: Event | null = null;
     for (let index = 0; index < 200; index += 1) {
-      lastMove = dispatchTouch(xterm, 'touchmove', [touch(1, 100, 60 - index * 16)]);
+      lastMove = dispatchTouch(surface, 'touchmove', [touch(1, 100, 60 - index * 16)]);
     }
 
     expect(lastMove?.defaultPrevented).toBe(true);
@@ -341,11 +364,11 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
     const wheelEvents: WheelEvent[] = [];
     xterm.addEventListener('wheel', (event) => wheelEvents.push(event as WheelEvent));
 
-    dispatchTouch(xterm, 'touchstart', [touch(1, 100, 100)]);
-    const first = dispatchTouch(xterm, 'touchmove', [touch(1, 100, 92)]);
+    dispatchTouch(surface, 'touchstart', [touch(1, 100, 100)]);
+    const first = dispatchTouch(surface, 'touchmove', [touch(1, 100, 91)]);
     expect(first.defaultPrevented).toBe(true);
     expect(wheelEvents).toHaveLength(0);
-    const second = dispatchTouch(xterm, 'touchmove', [touch(1, 100, 84)]);
+    const second = dispatchTouch(surface, 'touchmove', [touch(1, 100, 84)]);
     expect(second.defaultPrevented).toBe(true);
     expect(wheelEvents).toHaveLength(1);
     expect(wheelEvents[0].deltaY).toBe(1);

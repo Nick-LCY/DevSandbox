@@ -889,7 +889,10 @@ describe('终端全屏', () => {
     renderPanel();
 
     const panel = screen.getByTestId('page-sandbox-detail-terminal-panel');
-    expect(panel.className).toContain('flex min-h-0 flex-1 flex-col');
+    const panelClassTokens = () => panel.className.split(/\s+/);
+    expect(panelClassTokens()).toEqual(
+      expect.arrayContaining(['flex', 'flex-1', 'flex-col', 'min-h-0']),
+    );
     expect(panel.className).not.toContain('fixed');
 
     const button = screen.getByTestId('page-sandbox-detail-terminal-fullscreen-button');
@@ -915,7 +918,9 @@ describe('终端全屏', () => {
     fireEvent.click(button);
 
     expect(panel.className).not.toContain('fixed');
-    expect(panel.className).toContain('flex min-h-0 flex-1 flex-col');
+    expect(panel.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(['flex', 'flex-1', 'flex-col', 'min-h-0']),
+    );
     expect(button.getAttribute('aria-pressed')).toBeNull();
     expect(button.getAttribute('aria-label')).toBe('全屏终端');
   });

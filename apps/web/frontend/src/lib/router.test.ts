@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -31,9 +31,11 @@ function dispatchHashChange(oldHash: string, newHash = window.location.hash): vo
   );
 }
 
-async function settleHistory(): Promise<void> {
+async function settleHistory(expectedHash: string): Promise<void> {
   await act(async () => {
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 10));
+    await waitFor(() => expect(window.location.hash).toBe(expectedHash), {
+      timeout: 2_000,
+    });
   });
 }
 
@@ -243,7 +245,7 @@ describe('desktop normalization and mobile fullscreen close', () => {
     act(() => {
       result.current({ name: 'settings' });
     });
-    await settleHistory();
+    await settleHistory('#/');
 
     expect(window.location.hash).toBe('#/');
   });
@@ -257,15 +259,15 @@ describe('desktop normalization and mobile fullscreen close', () => {
     act(() => {
       result.current({ name: 'sandboxes' });
     });
-    await settleHistory();
+    await settleHistory('#/sandboxes');
     act(() => {
       result.current({ name: 'settings' });
     });
-    await settleHistory();
+    await settleHistory('#/settings');
 
     expect(canGoBackFromMobileFullscreen()).toBe(true);
     closeMobileFullscreenRoute();
-    await settleHistory();
+    await settleHistory('#/sandboxes');
     expect(window.location.hash).toBe('#/sandboxes');
   });
 
@@ -278,17 +280,17 @@ describe('desktop normalization and mobile fullscreen close', () => {
     act(() => {
       result.current({ name: 'sandboxes' });
     });
-    await settleHistory();
+    await settleHistory('#/sandboxes');
     act(() => {
       result.current({ name: 'settings' });
     });
-    await settleHistory();
+    await settleHistory('#/settings');
 
     closeMobileFullscreenRoute();
-    await settleHistory();
+    await settleHistory('#/sandboxes');
     expect(window.location.hash).toBe('#/sandboxes');
     closeMobileFullscreenRoute();
-    await settleHistory();
+    await settleHistory('#/sandboxes/demo-01');
     expect(window.location.hash).toBe('#/sandboxes/demo-01');
   });
 
@@ -301,9 +303,9 @@ describe('desktop normalization and mobile fullscreen close', () => {
     act(() => {
       result.current({ name: 'sandboxes' });
     });
-    await settleHistory();
+    await settleHistory('#/sandboxes');
     closeMobileFullscreenRoute();
-    await settleHistory();
+    await settleHistory('#/sandboxes/a%2fb');
 
     expect(parseRoute(window.location.hash)).toEqual({
       name: 'workbench-sandbox',
