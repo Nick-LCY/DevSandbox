@@ -52,6 +52,9 @@ describe('TerminalTabs', () => {
     expect(screen.getByTestId('page-sandbox-detail-terminal-status').previousElementSibling?.className).toContain(
       'size-1.5',
     );
+    expect(screen.getByTestId('page-sandbox-detail-terminal-status').parentElement?.className).toContain(
+      'text-[11px]',
+    );
     expect(screen.queryByTestId('page-sandbox-detail-terminal-fullscreen-button')).toBeNull();
   });
 
@@ -70,6 +73,10 @@ describe('TerminalTabs', () => {
   it('桌面标签尺寸仍使用原有尺寸，不带手机覆盖类', () => {
     renderTabs(false);
 
+    expect(screen.getByTestId('page-sandbox-detail-terminal-status').parentElement?.className).toContain(
+      'text-[11.5px]',
+    );
+    expect(screen.getByTestId('page-sandbox-detail-terminal-status').previousElementSibling).toBeNull();
     expect(screen.getByTestId('page-sandbox-detail-terminal-tab').className).toContain('h-8');
     expect(screen.getByTestId('page-sandbox-detail-terminal-tab').className).toContain('border-b-2');
     expect(screen.getByTestId('page-sandbox-detail-terminal-tab').className).toContain('border-primary');

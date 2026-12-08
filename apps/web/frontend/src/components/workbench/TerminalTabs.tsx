@@ -232,14 +232,21 @@ export function TerminalTabs({
         </button>
       </div>
 
-      <div className={cn('flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground', mobile && 'font-mono')}>
-        <span
-          aria-hidden="true"
-          className={cn(
-            'size-1.5 shrink-0 rounded-full',
-            statusKind === 'disconnected' ? 'bg-destructive' : 'bg-muted-foreground',
-          )}
-        />
+      <div
+        className={cn(
+          'flex shrink-0 items-center gap-2 text-muted-foreground',
+          mobile ? 'text-[11px] font-mono' : 'text-[11.5px]',
+        )}
+      >
+        {mobile && (
+          <span
+            aria-hidden="true"
+            className={cn(
+              'size-1.5 shrink-0 rounded-full',
+              statusKind === 'disconnected' ? 'bg-destructive' : 'bg-muted-foreground',
+            )}
+          />
+        )}
         <span data-testid="page-sandbox-detail-terminal-status">{statusLabel}</span>
         {/*
           全屏开关：面板覆盖整页 / 回到常规布局。
