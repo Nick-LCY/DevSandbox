@@ -40,11 +40,9 @@ import { Input } from '../ui/input';
 export function CacheImagesTable({
   open,
   layout = 'tabs',
-  mobile = layout === 'stacked',
 }: {
   open: boolean;
   layout?: 'tabs' | 'stacked';
-  mobile?: boolean;
 }) {
   const { show } = useToast();
   const [manifest, setManifest] = useState<CacheImagesResponse | null>(null);
@@ -85,21 +83,15 @@ export function CacheImagesTable({
   const visibleRows = useMemo(() => filterImageRows(rows, query), [rows, query]);
 
   return (
-    <section
-      aria-label="缓存镜像清单"
-      className={`flex min-h-[7rem] flex-1 flex-col ${mobile ? 'rounded-xl border border-border bg-card p-4' : ''}`}
-    >
+    <section aria-label="缓存镜像清单" className="flex min-h-[7rem] flex-1 flex-col">
       <div className="flex items-center justify-between gap-2">
-        <h3 className={mobile ? 'flex items-center gap-2 text-[12px] font-semibold text-foreground/70' : 'text-[13px] font-semibold text-foreground'}>
-          {mobile && <span aria-hidden="true" className="h-0.5 w-4 shrink-0 bg-primary/40" />}
-          缓存镜像清单
-        </h3>
+        <h3 className="text-[13px] font-semibold text-foreground">缓存镜像清单</h3>
         <button
           type="button"
           onClick={() => void load()}
           disabled={loading}
           data-testid="page-settings-cache-images-refresh-button"
-          className={`inline-flex ${mobile ? 'h-9' : 'h-7'} items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground ${mobile ? 'transition-[transform,background-color] duration-100 ease-out active:scale-[0.99] active:bg-accent' : 'transition-colors hover:bg-muted'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8`}
+          className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2 text-[12.5px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-desktop:min-h-8"
         >
           {loading ? (
             <>
@@ -180,26 +172,23 @@ export function CacheImagesTable({
             data-testid="page-settings-cache-images-table"
           >
             {/* 表头吸顶：滚动时固定在表格区顶部（底色用令牌，不透视）。 */}
-            <thead
-              className={`sticky top-0 z-10 ${mobile ? 'bg-muted/60' : 'bg-popover'}`}
-              data-testid="page-settings-cache-images-head"
-            >
+            <thead className="sticky top-0 z-10 bg-popover" data-testid="page-settings-cache-images-head">
               {/*
                 列宽固定（table-fixed）：IMAGE 列吃掉剩余空间、长名截断
                 （完整值挂 title），ID / SIZE / CACHED TIME 三列宽度是定值，
                 短摘要与时间戳**永远完整可见**。
               */}
               <tr>
-                <th className="h-10 w-[33%] border-b border-border px-2 text-left font-mono text-[11px] font-medium text-muted-foreground">
+                <th className="w-[33%] border-b border-border px-2 py-2 text-left font-medium text-muted-foreground">
                   IMAGE
                 </th>
-                <th className="h-10 w-[23%] border-b border-border px-2 text-left font-mono text-[11px] font-medium text-muted-foreground">
+                <th className="w-[23%] border-b border-border px-2 py-2 text-left font-medium text-muted-foreground">
                   ID
                 </th>
-                <th className="h-10 w-[14%] border-b border-border px-2 text-right font-mono text-[11px] font-medium text-muted-foreground">
+                <th className="w-[14%] border-b border-border px-2 py-2 text-right font-medium text-muted-foreground">
                   SIZE
                 </th>
-                <th className="h-10 w-[30%] border-b border-border px-2 text-left font-mono text-[11px] font-medium text-muted-foreground">
+                <th className="w-[30%] border-b border-border px-2 py-2 text-left font-medium text-muted-foreground">
                   CACHED TIME
                 </th>
               </tr>
@@ -209,7 +198,7 @@ export function CacheImagesTable({
                 <tr
                   key={`${row.repo}:${row.tag}:${row.digest}`}
                   // 边框挂在单元格上（分离模式下行/行组的边框不画）。
-                  className={mobile ? 'h-10 last:[&>td]:border-b-0' : 'hover:bg-muted/60 last:[&>td]:border-b-0'}
+                  className="hover:bg-muted/60 last:[&>td]:border-b-0"
                   data-testid="page-settings-cache-images-row"
                   data-image-repo={row.repo}
                   data-image-tag={row.tag}

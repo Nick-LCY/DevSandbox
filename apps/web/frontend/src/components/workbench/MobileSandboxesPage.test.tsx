@@ -101,7 +101,8 @@ describe('MobileSandboxesPage', () => {
     expect(within(item).getByTestId('page-sandbox-list-item-name').className).toContain('font-mono');
     expect(within(item).getByTestId('page-sandbox-list-item-state').className).toContain('bg-success-soft');
     expect(within(item).getByTestId('page-sandbox-list-item-state').className).toContain('text-success');
-    expect(item.className).toContain('border-l-primary');
+    expect(item.className).toContain('ring-primary');
+    expect(item.className).not.toContain('border-l-primary');
   });
 
   it('关闭按钮调用全屏路由返回', () => {

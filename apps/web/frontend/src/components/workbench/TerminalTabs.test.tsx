@@ -46,43 +46,13 @@ describe('TerminalTabs', () => {
     expect(screen.getByTestId('page-sandbox-detail-terminal-new-button').className).toContain(
       'max-desktop:size-8',
     );
-    const tabSelect = screen.getByTestId('page-sandbox-detail-terminal-tab-select');
-    expect(tabSelect.className).toContain('max-desktop:border-b-2');
-    expect(tabSelect.className).toContain('max-desktop:border-primary');
-    expect(screen.getByTestId('page-sandbox-detail-terminal-status').previousElementSibling?.className).toContain(
-      'size-1.5',
-    );
-    expect(screen.getByTestId('page-sandbox-detail-terminal-status').parentElement?.className).toContain(
-      'text-[11px]',
-    );
     expect(screen.queryByTestId('page-sandbox-detail-terminal-fullscreen-button')).toBeNull();
-  });
-
-  it('手机标签与操作按钮不包含 hover 类，使用按下反馈', () => {
-    const { container } = renderTabs(true);
-
-    const offenders = Array.from(container.querySelectorAll<HTMLElement>('*')).flatMap((element) =>
-      Array.from(element.classList).filter((token) => token.startsWith('hover:')),
-    );
-    expect(offenders).toEqual([]);
-    expect(screen.getByTestId('page-sandbox-detail-terminal-tab-select').className).toContain(
-      'max-desktop:active:bg-accent',
-    );
   });
 
   it('桌面标签尺寸仍使用原有尺寸，不带手机覆盖类', () => {
     renderTabs(false);
 
-    expect(screen.getByTestId('page-sandbox-detail-terminal-status').parentElement?.className).toContain(
-      'text-[11.5px]',
-    );
-    expect(screen.getByTestId('page-sandbox-detail-terminal-status').previousElementSibling).toBeNull();
     expect(screen.getByTestId('page-sandbox-detail-terminal-tab').className).toContain('h-8');
-    expect(screen.getByTestId('page-sandbox-detail-terminal-tab').className).toContain('border-b-2');
-    expect(screen.getByTestId('page-sandbox-detail-terminal-tab').className).toContain('border-primary');
-    expect(screen.getByTestId('page-sandbox-detail-terminal-tab-select').className).not.toContain(
-      'max-desktop:border-b-2',
-    );
     expect(screen.getByTestId('page-sandbox-detail-terminal-tab-close').className).toContain(
       'size-[18px]',
     );

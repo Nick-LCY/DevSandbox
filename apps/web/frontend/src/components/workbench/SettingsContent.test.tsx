@@ -78,11 +78,7 @@ describe('SettingsContent', () => {
     expect(screen.getByTestId('page-settings-terminal-interaction')).toBeTruthy();
     expect(screen.getByTestId('page-settings-proxy-section')).toBeTruthy();
     expect(screen.getByLabelText('启动模板')).toBeTruthy();
-    expect(screen.getByText('代理设置', { selector: 'h3' }).className).not.toContain('uppercase');
-    expect(screen.getByText('代理设置', { selector: 'h3' }).className).toContain('text-[12px]');
-    expect(screen.getByText('语音设置', { selector: 'h3' }).className).not.toContain('tracking-[0.14em]');
-    expect(screen.getByTestId('page-settings-terminal-interaction').className).toContain('rounded-xl');
-    expect(screen.getByLabelText('连接配置').className).toContain('rounded-xl');
+    expect(screen.getByTestId('page-settings-voice-section')).toBeTruthy();
 
     const credentialInputs = [
       screen.getByTestId('page-settings-connection-base-url-input'),
@@ -97,8 +93,8 @@ describe('SettingsContent', () => {
       expect(input.getAttribute('spellcheck')).toBe('false');
     }
 
-    expect(screen.getByTestId('page-settings-refresh-button').className).toContain('max-desktop:h-9');
-    expect(screen.getByTestId('page-settings-restart-button').className).toContain('max-desktop:h-9');
+    expect(screen.getByTestId('page-settings-refresh-button').className).toContain('h-8');
+    expect(screen.getByTestId('page-settings-restart-button').className).toContain('h-8');
     expect(screen.getByTestId('page-settings-cache-images-refresh-button').className).toContain(
       'max-desktop:min-h-8',
     );

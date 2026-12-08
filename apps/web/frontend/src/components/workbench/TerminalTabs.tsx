@@ -23,8 +23,6 @@ interface TerminalTabsProps {
   activeId: string | null;
   /** 右侧状态文案（当前标签的连接状态）。 */
   statusLabel: string;
-  /** 状态点语义：断开 / 失效时使用 destructive，其余使用 muted。 */
-  statusKind?: 'connected' | 'disconnected' | 'neutral';
   /** 新建会话进行中。 */
   busy: boolean;
   /** 沙箱是否在运行：停止的沙箱起不了终端会话。 */
@@ -69,7 +67,6 @@ export function TerminalTabs({
   tabs,
   activeId,
   statusLabel,
-  statusKind = 'neutral',
   busy,
   sandboxRunning,
   fullscreen,
@@ -86,16 +83,13 @@ export function TerminalTabs({
     <div
       className={cn(
         'flex h-[42px] items-center justify-between gap-4 border-b border-border bg-card px-6',
-        mobile && 'h-[42px] min-h-[42px] shrink-0',
+        mobile && 'shrink-0',
         mobile && 'max-desktop:gap-2 max-desktop:px-2',
       )}
     >
       <div
         role="tablist"
-        className={cn(
-          'flex h-full min-w-0 items-end gap-0.5 overflow-x-auto',
-          mobile && 'max-desktop:h-[42px] max-desktop:min-h-[42px]',
-        )}
+        className="flex h-full min-w-0 items-end gap-0.5 overflow-x-auto"
         data-testid="page-sandbox-detail-terminal-tabs"
       >
         {/*
@@ -139,10 +133,10 @@ export function TerminalTabs({
         {tabs.length === 0 && terminalActive && (
           <span
             className={cn(
-              'group inline-flex shrink-0 items-center gap-1.5 rounded-t-lg px-2.5',
+              'group inline-flex shrink-0 items-center gap-1.5 rounded-t-lg px-2.5 text-[13px]',
               mobile
-                ? 'max-desktop:h-9 max-desktop:font-mono max-desktop:text-[12px] max-desktop:border-b-2 max-desktop:border-transparent max-desktop:text-muted-foreground max-desktop:transition-colors'
-                : 'h-8 text-[13px] border-b-2 border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
+                ? 'max-desktop:h-9'
+                : 'h-8 border-b-2 border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
             )}
           >
             暂无终端会话
@@ -160,19 +154,12 @@ export function TerminalTabs({
               data-session-id={tab.id}
               data-active={active ? 'true' : 'false'}
               className={cn(
-                'group inline-flex shrink-0 items-center gap-1.5 rounded-t-lg px-2.5',
-                mobile
-                  ? 'max-desktop:h-9 max-desktop:font-mono max-desktop:text-[12px]'
-                  : 'h-8 text-[13px]',
-                mobile ? '' : 'border-b-2',
-                'transition-colors',
+                'group inline-flex shrink-0 items-center gap-1.5 rounded-t-lg px-2.5 text-[13px]',
+                mobile ? 'max-desktop:h-9' : 'h-8',
+                'border-b-2 transition-colors',
                 active
-                  ? mobile
-                    ? 'font-medium text-foreground'
-                    : 'border-primary font-medium text-foreground'
-                  : mobile
-                    ? 'text-muted-foreground active:bg-accent'
-                    : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
+                  ? 'border-primary font-medium text-foreground'
+                  : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
               )}
             >
               <button
@@ -181,11 +168,7 @@ export function TerminalTabs({
                 data-testid="page-sandbox-detail-terminal-tab-select"
                 className={cn(
                   'inline-flex items-center gap-1.5 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
-                  mobile ? 'max-desktop:h-full max-desktop:border-b-2 max-desktop:rounded-none' : '',
-                  active && mobile ? 'max-desktop:border-primary' : '',
-                  mobile
-                    ? 'max-desktop:min-h-8 max-desktop:transition-[transform,background-color] max-desktop:duration-100 max-desktop:ease-out max-desktop:active:scale-[0.99] max-desktop:active:bg-accent'
-                    : '',
+                  mobile && 'max-desktop:min-h-8',
                 )}
               >
                 <span
@@ -200,12 +183,10 @@ export function TerminalTabs({
                 aria-label={`关闭 ${tab.title}`}
                 data-testid="page-sandbox-detail-terminal-tab-close"
                 className={cn(
-                  mobile
-                    ? 'max-desktop:grid max-desktop:size-8 max-desktop:transition-[transform,background-color] max-desktop:duration-100 max-desktop:ease-out max-desktop:active:scale-[0.97] max-desktop:active:bg-accent'
-                    : 'grid size-[18px]',
-                  mobile
-                    ? 'place-items-center rounded-[5px] text-faint focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none'
-                    : 'place-items-center rounded-[5px] text-faint transition-colors hover:bg-destructive-soft hover:text-destructive focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+                  mobile ? 'max-desktop:grid max-desktop:size-8' : 'grid size-[18px]',
+                  'place-items-center rounded-[5px] text-faint transition-colors',
+                  'hover:bg-destructive-soft hover:text-destructive',
+                  'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
                 )}
               >
                 <X className="size-3" aria-hidden="true" />
@@ -221,13 +202,10 @@ export function TerminalTabs({
           aria-label="新建终端会话"
           data-testid="page-sandbox-detail-terminal-new-button"
           className={cn(
-            mobile
-              ? 'max-desktop:grid max-desktop:size-8 max-desktop:transition-[transform,background-color] max-desktop:duration-100 max-desktop:ease-out max-desktop:active:scale-[0.97] max-desktop:active:bg-accent'
-              : 'grid size-7',
-            'mb-0.5 shrink-0 place-items-center rounded-lg text-muted-foreground',
-            mobile
-              ? 'max-desktop:focus-visible:ring-3 max-desktop:focus-visible:ring-ring/50 max-desktop:focus-visible:outline-none'
-              : 'transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+            mobile ? 'max-desktop:grid max-desktop:size-8' : 'grid size-7',
+            'mb-0.5 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors',
+            'hover:bg-muted hover:text-foreground',
+            'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
             'disabled:pointer-events-none disabled:opacity-50',
           )}
         >
@@ -235,21 +213,7 @@ export function TerminalTabs({
         </button>
       </div>
 
-      <div
-        className={cn(
-          'flex shrink-0 items-center gap-2 text-muted-foreground',
-          mobile ? 'text-[11px] font-mono' : 'text-[11.5px]',
-        )}
-      >
-        {mobile && (
-          <span
-            aria-hidden="true"
-            className={cn(
-              'size-1.5 shrink-0 rounded-full',
-              statusKind === 'disconnected' ? 'bg-destructive' : 'bg-muted-foreground',
-            )}
-          />
-        )}
+      <div className="flex shrink-0 items-center gap-2 text-[11.5px] text-muted-foreground">
         <span data-testid="page-sandbox-detail-terminal-status">{statusLabel}</span>
         {/*
           全屏开关：面板覆盖整页 / 回到常规布局。

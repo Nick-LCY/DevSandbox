@@ -51,7 +51,7 @@ function stateBadgeClass(state: string): string {
 /**
  * 沙箱列表项。
  *
- * 桌面侧栏选中态沿用原有背景高亮；手机端使用实心卡片与 3px 绿色左条，
+ * 桌面侧栏选中态沿用原有背景高亮；手机端使用实心卡片与绿色外围环，
  * 两种分支都不依赖透明叠加来表达层级。
  */
 export function SandboxList({ sandboxes, selectedName, onSelect, mobile = false }: SandboxListProps) {
@@ -106,7 +106,7 @@ export function SandboxList({ sandboxes, selectedName, onSelect, mobile = false 
                 'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
                 active
                   ? mobile
-                    ? 'border-l-[3px] border-l-primary pl-[9px]'
+                    ? 'ring-1 ring-inset ring-primary'
                     : 'bg-sidebar-active'
                   : mobile
                     ? undefined

@@ -65,39 +65,14 @@ async function collectListenerRestartFailures(config: ConnectionConfig): Promise
 }
 
 /** 详情里的一行：左标签右值。 */
-function Field({
-  label,
-  value,
-  testId,
-  wide = false,
-}: {
-  label: string;
-  value: string;
-  testId: string;
-  wide?: boolean;
-}) {
+function Field({ label, value, testId }: { label: string; value: string; testId: string }) {
   return (
-    <div className={wide ? 'min-w-0 max-desktop:col-span-2' : 'min-w-0'}>
-      <div className="text-[11.5px] text-muted-foreground max-desktop:text-[13px]">{label}</div>
-      <div
-        className="mt-0.5 break-all text-[13px] max-desktop:font-mono max-desktop:text-foreground"
-        data-testid={testId}
-      >
+    <div className="min-w-0">
+      <div className="text-[11.5px] text-muted-foreground">{label}</div>
+      <div className="mt-0.5 text-[13px] break-all" data-testid={testId}>
         {value}
       </div>
     </div>
-  );
-}
-
-/** 手机卡片标题：短横线提供稳定的视觉锚点，中文标题不使用 uppercase。 */
-function SectionHeading({ children, mobile }: { children: string; mobile: boolean }) {
-  return mobile ? (
-    <h3 className="mb-3 flex items-center gap-2 text-[12px] font-semibold text-foreground/70">
-      <span aria-hidden="true" className="h-0.5 w-4 shrink-0 bg-primary/40" />
-      {children}
-    </h3>
-  ) : (
-    <h3 className="mb-2 text-[13px] font-semibold text-foreground">{children}</h3>
   );
 }
 
@@ -142,12 +117,6 @@ export function SettingsContent({
   onTerminalPreferencesChange,
 }: SettingsContentProps) {
   const { show } = useToast();
-  const mobileLayout = layout === 'stacked';
-  const pressClass = mobileLayout
-    ? 'transition-[transform,background-color] duration-100 ease-out active:scale-[0.99] active:bg-accent max-desktop:h-9'
-    : 'transition-colors';
-  const mobileCardClass = mobileLayout ? 'rounded-xl border border-border bg-card p-4' : '';
-  const mobileStackWrapperClass = mobileLayout ? 'space-y-4' : '';
   const [status, setStatus] = useState<ProxyStatus | null>(null);
   const [restart, setRestart] = useState<ProxyRestartResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -417,13 +386,9 @@ export function SettingsContent({
           <section
             aria-label="代理设置"
             data-testid="page-settings-proxy-section"
-            className={
-              mobileLayout
-                ? `${mobileCardClass} min-h-0 max-h-[70vh] shrink overflow-y-auto`
-                : 'min-h-0 max-h-[70vh] shrink overflow-y-auto mb-4'
-            }
+            className="min-h-0 max-h-[70vh] shrink overflow-y-auto mb-4"
           >
-            <SectionHeading mobile={mobileLayout}>代理设置</SectionHeading>
+            <h3 className="mb-2 text-[13px] font-semibold text-foreground">代理设置</h3>
 
             {loading && !status && (
               <p className="text-[12.5px] text-muted-foreground" data-testid="page-settings-loading">
@@ -451,12 +416,7 @@ export function SettingsContent({
                     value={describeCertificate(status.certificate_ready)}
                     testId="page-settings-certificate-ready"
                   />
-                  <Field
-                    label="代理访问地址"
-                    value={status.proxy_url}
-                    testId="page-settings-proxy-url"
-                    wide
-                  />
+                  <Field label="代理访问地址" value={status.proxy_url} testId="page-settings-proxy-url" />
                 </div>
               </div>
             )}
@@ -468,7 +428,7 @@ export function SettingsContent({
                 onClick={() => void load()}
                 disabled={loading || restarting}
                 data-testid="page-settings-refresh-button"
-                className={`inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-3 text-[13px] text-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-muted'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50`}
+                className="inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
               >
                 刷新状态
               </button>
@@ -477,7 +437,7 @@ export function SettingsContent({
                 onClick={() => void restartProxy()}
                 disabled={restarting}
                 data-testid="page-settings-restart-button"
-                className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-primary/80'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50`}
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
               >
                 {restarting ? (
                   <>
@@ -529,22 +489,22 @@ export function SettingsContent({
           </section>
 
           {/* 缓存镜像清单（打开加载 + 手动刷新，零轮询）：撑满剩余高度，表格内部滚。 */}
-          <CacheImagesTable open={open} layout={layout} mobile={mobileLayout} />
+          <CacheImagesTable open={open} layout={layout} />
     </>
   );
 
   const templatesPanel = (
     <>
-          <section aria-label="启动模板" className={mobileCardClass}>
-            <TemplateManager mobile={mobileLayout} />
+          <section aria-label="启动模板">
+            <TemplateManager />
           </section>
     </>
   );
 
   const voicePanel = (
     <>
-          <section aria-label="语音设置" data-testid="page-settings-voice-section" className={mobileCardClass}>
-            <SectionHeading mobile={mobileLayout}>语音设置</SectionHeading>
+          <section aria-label="语音设置" data-testid="page-settings-voice-section">
+            <h3 className="mb-2 text-[13px] font-semibold text-foreground">语音设置</h3>
             <div className="space-y-3">
               <div>
                 <label
@@ -592,7 +552,7 @@ export function SettingsContent({
                     type="button"
                     aria-label={voiceTokenVisible ? '隐藏 API Token' : '显示 API Token'}
                     onClick={() => setVoiceTokenVisible((visible) => !visible)}
-                    className={`absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground ${mobileLayout ? '' : 'hover:text-foreground'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-desktop:size-8 max-desktop:p-0`}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-desktop:size-8 max-desktop:p-0"
                     data-testid="page-settings-voice-token-visibility-button"
                   >
                     {voiceTokenVisible ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
@@ -630,7 +590,7 @@ export function SettingsContent({
                 onClick={() => void testVoiceCredentials()}
                 disabled={voiceTesting || !voicePreferences.accountId.trim() || !voicePreferences.token.trim()}
                 data-testid="page-settings-voice-test-button"
-                className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-muted'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50`}
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
               >
                 {voiceTesting ? (
                   <>
@@ -669,11 +629,11 @@ export function SettingsContent({
 
   const generalPanel = (
     <>
-          <section aria-label="终端交互" data-testid="page-settings-terminal-interaction" className={mobileCardClass}>
-            <SectionHeading mobile={mobileLayout}>终端交互</SectionHeading>
+          <section aria-label="终端交互" data-testid="page-settings-terminal-interaction">
+            <h3 className="mb-2 text-[13px] font-semibold text-foreground">终端交互</h3>
             <div className="divide-y divide-border">
-              <label className={`flex items-center justify-between gap-4 py-2 ${mobileLayout ? 'min-h-12' : 'min-h-10'}`}>
-                <span className={mobileLayout ? 'text-[13px] text-muted-foreground' : 'text-[13px] text-foreground'}>Shift+Enter 换行</span>
+              <label className="flex min-h-10 items-center justify-between gap-4 py-2">
+                <span className="text-[13px] text-foreground">Shift+Enter 换行</span>
                 <Switch
                   checked={terminalPreferences.shiftEnterEscape}
                   onCheckedChange={(enabled) =>
@@ -686,8 +646,8 @@ export function SettingsContent({
                   data-testid="page-settings-terminal-shift-enter-switch"
                 />
               </label>
-              <label className={`flex items-center justify-between gap-4 py-2 ${mobileLayout ? 'min-h-12' : 'min-h-10'}`}>
-                <span className={mobileLayout ? 'text-[13px] text-muted-foreground' : 'text-[13px] text-foreground'}>右键复制 / 粘贴</span>
+              <label className="flex min-h-10 items-center justify-between gap-4 py-2">
+                <span className="text-[13px] text-foreground">右键复制 / 粘贴</span>
                 <Switch
                   checked={terminalPreferences.rightClickClipboard}
                   onCheckedChange={(enabled) =>
@@ -703,8 +663,8 @@ export function SettingsContent({
             </div>
           </section>
 
-          <section aria-label="连接配置" className={`${mobileLayout ? '' : 'mt-6'} ${mobileCardClass}`}>
-            <SectionHeading mobile={mobileLayout}>连接配置</SectionHeading>
+          <section aria-label="连接配置" className="mt-6">
+            <h3 className="mb-2 text-[13px] font-semibold text-foreground">连接配置</h3>
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -770,7 +730,7 @@ export function SettingsContent({
                   onClick={() => void testConnection()}
                   disabled={testing || saving}
                   data-testid="page-settings-connection-test-button"
-                  className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-muted'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50`}
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
                 >
                   {testing ? (
                     <>
@@ -785,7 +745,7 @@ export function SettingsContent({
                   type="submit"
                   disabled={testing || saving}
                   data-testid="page-settings-connection-save-button"
-                  className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-primary/80'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50`}
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
                 >
                   保存配置
                 </button>
@@ -794,7 +754,7 @@ export function SettingsContent({
                   target="_blank"
                   rel="noopener noreferrer"
                   data-testid="page-settings-connection-download-link"
-                  className={`inline-flex h-8 items-center justify-center rounded-lg px-3 text-[12.5px] text-muted-foreground ${pressClass} ${mobileLayout ? '' : 'hover:bg-muted hover:text-foreground'} focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none`}
+                  className="inline-flex h-8 items-center justify-center rounded-lg px-3 text-[12.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
                   安装桌面端
                 </a>
@@ -836,18 +796,18 @@ export function SettingsContent({
   ) : (
     <div
       data-testid="page-settings-stacked-content"
-      className="min-w-0 space-y-4 p-4 pb-8"
+      className="min-w-0 space-y-8 p-4 pb-8"
     >
-      <section data-testid="page-settings-general-section" aria-label="通用设置" className={mobileStackWrapperClass}>
+      <section data-testid="page-settings-general-section" aria-label="通用设置">
         {generalPanel}
       </section>
-      <section data-testid="page-settings-proxy-stack" aria-label="代理设置区" className={mobileStackWrapperClass}>
+      <section data-testid="page-settings-proxy-stack" aria-label="代理设置区">
         {proxyPanel}
       </section>
-      <section data-testid="page-settings-templates-section" aria-label="启动模板区" className={mobileStackWrapperClass}>
+      <section data-testid="page-settings-templates-section" aria-label="启动模板区">
         {templatesPanel}
       </section>
-      <section data-testid="page-settings-voice-stack" aria-label="语音设置区" className={mobileStackWrapperClass}>
+      <section data-testid="page-settings-voice-stack" aria-label="语音设置区">
         {voicePanel}
       </section>
     </div>
