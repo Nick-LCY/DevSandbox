@@ -226,6 +226,19 @@ describe('终端视图的 pwd 通道接线', () => {
     vi.unstubAllGlobals();
   });
 
+  it('终端表面固定使用终端背景与前景令牌', () => {
+    render(
+      <ToastProvider>
+        <TerminalView sessionId="sess-pwd" onStateChange={() => {}} />
+      </ToastProvider>,
+    );
+
+    const surface = screen.getByTestId('page-sandbox-detail-terminal-surface');
+    // 终端背景固定深色，前景不得继承应用正文色，否则浅色主题下不可读。
+    expect(surface.className).toContain('bg-terminal-bg');
+    expect(surface.className).toContain('text-terminal-fg');
+  });
+
   it('字节流里的 OSC 1337 ⇒ 按会话记进 pwd 缓存', async () => {
     render(
       <ToastProvider>

@@ -1410,7 +1410,7 @@ export function TerminalView({
      */}
     <div
       className={cn(
-        'm-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-border bg-terminal-bg',
+        'm-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-border bg-terminal-bg text-terminal-fg',
         !mobile && !fullscreen && 'rounded-xl p-3',
         flushRight && !mobile && !fullscreen && 'rounded-r-none',
         mobile && 'max-desktop:rounded-none max-desktop:border-0 max-desktop:p-0 max-desktop:select-none max-desktop:[-webkit-touch-callout:none]',
