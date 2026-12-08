@@ -33,6 +33,8 @@ interface TerminalStackProps {
   mobile?: boolean;
   /** 是否处于桌面全屏终端。 */
   fullscreen?: boolean;
+  /** 文件窗格折叠时让桌面终端表面右缘收成直角。 */
+  flushRight?: boolean;
   /** 终端视图上报状态（按会话区分——后台会话也报）。 */
   onStateChange: (sessionId: string, state: TerminalState) => void;
   /** 终端交互偏好；未传时使用默认关闭值。 */
@@ -52,6 +54,7 @@ export const TerminalStack = forwardRef<TerminalStackHandle, TerminalStackProps>
     visible = true,
     mobile = false,
     fullscreen = false,
+    flushRight = false,
   },
   ref,
 ) {
@@ -142,6 +145,7 @@ export const TerminalStack = forwardRef<TerminalStackHandle, TerminalStackProps>
             terminalPreferences={terminalPreferences}
             mobile={mobile}
             fullscreen={fullscreen}
+            flushRight={flushRight}
             onPasteHandle={registerPasteHandle}
             onStateChange={(state) => {
               onStateChange(sessionId, state);

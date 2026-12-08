@@ -146,6 +146,8 @@ interface TerminalViewProps {
   mobile?: boolean;
   /** 是否处于桌面全屏终端；全屏时表面取消圆角与内缩。 */
   fullscreen?: boolean;
+  /** 文件窗格折叠时让桌面终端表面右缘收成直角。 */
+  flushRight?: boolean;
   /** 将当前 xterm 的粘贴能力注册给外层终端栈。 */
   onPasteHandle?: (sessionId: string, handle: TerminalPasteHandle | null) => void;
   onStateChange: (state: TerminalState) => void;
@@ -192,6 +194,7 @@ export function TerminalView({
   terminalPreferences,
   mobile = false,
   fullscreen = false,
+  flushRight = false,
   onPasteHandle,
   onStateChange,
 }: TerminalViewProps) {
@@ -1364,12 +1367,14 @@ export function TerminalView({
      *   fit 量的是父容器的**边框盒**且只减终端元素自身的 padding，
      *   放在这一层才量得到真实可用空间（外层的 padding 与 border 不再被漏算）。
      *
-     * 右缘直角（文件窗格贴上来时）由 TerminalPanel 外层任意变体覆盖实现（[&_[data-testid=page-sandbox-detail-terminal-surface]]:rounded-r-none 盖掉这里的 rounded-xl 右侧），见 TerminalPanel.tsx:709-716。
+     * `flushRight` 由 TerminalPanel 经过 TerminalStack 显式传入，只在桌面非全屏
+     * 且文件窗格折叠时启用；手机和全屏仍由各自的类保持原有形态。
      */}
     <div
       className={cn(
         'm-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-border bg-terminal-bg',
         !mobile && !fullscreen && 'rounded-xl p-3',
+        flushRight && !mobile && !fullscreen && 'rounded-r-none',
         mobile && 'max-desktop:rounded-none max-desktop:border-0 max-desktop:p-0 max-desktop:select-none max-desktop:[-webkit-touch-callout:none]',
         fullscreen && 'rounded-none border-0 p-0',
         'max-desktop:touch-none max-desktop:overscroll-none',

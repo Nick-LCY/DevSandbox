@@ -828,6 +828,7 @@ export function TerminalPanel({
             terminalPreferences={terminalPreferences}
             mobile={mobile}
             fullscreen={fullscreen}
+            flushRight={!mobile && !fullscreen && paneVisible && paneCollapsed}
             visible={activeTabKind === 'terminal' || mobile}
             onStateChange={handleStateChange}
           />
@@ -874,17 +875,11 @@ export function TerminalPanel({
                 左：终端面板。**最小宽度钳位**（`minWidth`）——拖分隔条时
                 终端不会被压没（钳位口径在 `src/lib/file-pane.ts`）。
 
-                视觉合并（用户浏览器复验修复轮）：窗格贴上来时终端的右缘改
-                **直角**（`TerminalView` 不在本轮改动面，这里从外层用任意变体
-                选择性地盖掉表面的右圆角——特异度高于表面自身的 `rounded-xl`），
-                左右两块合成一个「外圆内方」的整体轮廓。
+                `paneCollapsed` 通过 `flushRight` 显式传到 TerminalStack / TerminalView，
+                只让桌面非全屏且折叠窗格时的终端表面收成右直角。
               */}
               <div
-                className={cn(
-                  'flex min-h-0 min-w-0 flex-1 flex-col',
-                  paneVisible &&
-                    '[&_[data-testid=page-sandbox-detail-terminal-surface]]:rounded-r-none',
-                )}
+                className="flex min-h-0 min-w-0 flex-1 flex-col"
                 style={{ minWidth: FILE_PANE_MIN_TERMINAL_WIDTH_PX }}
                 data-testid="page-terminal-split-terminal"
               >
