@@ -36,7 +36,14 @@ DEFAULT_PROXY_PORT = 3128
 # 所以守护进程访问代理要用宿主回环地址。slirp 网关 10.0.2.2 只在沙箱容器内可达。
 DEFAULT_PROXY_ADDRESS = "127.0.0.1"
 # 被代理拦截并缓存的镜像仓库清单（docker.io 由代理内部内置处理）
-DEFAULT_PROXY_REGISTRIES = ("docker.io", "ghcr.io", "quay.io", "gcr.io", "registry.k8s.io")
+DEFAULT_PROXY_REGISTRIES = (
+    "docker.io",
+    "ghcr.io",
+    "quay.io",
+    "gcr.io",
+    "registry.k8s.io",
+    "mcr.microsoft.com",
+)
 # 宿主系统 CA 束（与代理 CA 合并成单个文件后注入沙箱守护进程）
 DEFAULT_SYSTEM_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 

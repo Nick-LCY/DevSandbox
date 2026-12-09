@@ -266,7 +266,7 @@ def test_ensure_running_mounts_cache_and_ca(manager: RegistryProxyManager, monke
     created = " ".join(fake.creations()[0])
     assert PROXY_CACHE_MOUNT in created
     assert PROXY_CA_MOUNT in created
-    assert "REGISTRIES=docker.io ghcr.io quay.io gcr.io registry.k8s.io" in created
+    assert "REGISTRIES=docker.io ghcr.io quay.io gcr.io registry.k8s.io mcr.microsoft.com" in created
     assert "127.0.0.1:3128:3128" in created
 
 
@@ -375,6 +375,45 @@ def test_ensure_running_rebuilds_container_with_stale_env(
     assert len(fake.creations()) == 1, "env 漂移必须重建容器"
     created = " ".join(fake.creations()[0])
     assert "MANIFEST_CACHE_SECONDARY_TIME=180d" in created
+
+
+def test_ensure_running_rebuilds_container_when_registries_are_stale(
+    manager: RegistryProxyManager, monkeypatch
+) -> None:
+    """旧默认值升级到新默认值时必须重建代理容器，并注入新白名单。"""
+    fake = FakeDocker()
+    old_registries = " ".join(
+        ["docker.io", "ghcr.io", "quay.io", "gcr.io", "registry.k8s.io"]
+    )
+    current_env = manager._container_env()
+    current_env["REGISTRIES"] = old_registries
+    fake.containers[manager.container_name] = {
+        "running": True,
+        "mounts": [
+            (str(manager.config.proxy_cache_dir), PROXY_CACHE_MOUNT),
+            (str(manager.config.proxy_ca_dir), PROXY_CA_MOUNT),
+        ],
+        "env": [f"{key}={value}" for key, value in current_env.items()],
+    }
+    monkeypatch.setattr("sandbox_platform.proxy.run", fake)
+    monkeypatch.setattr(
+        manager,
+        "probe",
+        lambda: ProxyProbe(tcp=True, http=True, detail="ok"),
+    )
+    monkeypatch.setattr(manager, "host_image_exists", lambda: True)
+
+    assert manager.ensure_running(timeout=5) is True
+    assert any(cmd[:2] == ["docker", "rm"] for cmd in fake.commands), (
+        "旧 REGISTRIES 容器必须先删除"
+    )
+    assert len(fake.creations()) == 1, "旧默认值升级时必须重建容器"
+    created = fake.creations()[0]
+    created_registries = next(
+        item.split("=", 1)[1] for item in created if item.startswith("REGISTRIES=")
+    )
+    assert created_registries == " ".join(manager.config.proxy_registries)
+    assert "mcr.microsoft.com" in created_registries
 
 
 def test_restart_recreates_container_when_env_differs(

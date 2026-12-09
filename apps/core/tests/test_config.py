@@ -86,6 +86,7 @@ def test_proxy_defaults() -> None:
         "quay.io",
         "gcr.io",
         "registry.k8s.io",
+        "mcr.microsoft.com",
     )
 
 
