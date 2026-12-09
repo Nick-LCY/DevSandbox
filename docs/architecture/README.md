@@ -3,7 +3,7 @@
 本目录存放系统设计与架构决策（稳定层，很少变更）。
 
 ## 内容
-- [[architecture/overview.md]] — 系统总览（分层结构、核心模块、关键决策）
+- [[architecture/overview.md]] — 系统总览（代码布局、分层结构、运行链路、控制台能力、托管部署与边界约束）
 - [[architecture/decisions/README.md]] — 架构决策记录（ADR）清单与模板
 
 ## 清单
@@ -36,7 +36,7 @@
 | 0024 | [[architecture/decisions/0024-手机端视觉口径-绿色顶栏与列表卡片.md\|手机端视觉口径：绿色顶栏 + 列表卡片 + 外环选中]] | 已接受 |
 | 0025 | [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md\|桌面打包版禁止 Tauri 修改 `style-src`]] | 已接受 |
 
-结论摘要见 [[architecture/overview.md#关键决策]]，决策背景与代价见 [[architecture/decisions/README.md|ADR 清单]]。
+架构决策清单见 [[architecture/decisions/README.md]]。
 
 ## ADR 格式
 见 [[architecture/decisions/README.md]]。
