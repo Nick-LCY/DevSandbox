@@ -267,7 +267,13 @@ def test_ensure_running_mounts_cache_and_ca(manager: RegistryProxyManager, monke
     assert PROXY_CACHE_MOUNT in created
     assert PROXY_CA_MOUNT in created
     assert "REGISTRIES=docker.io ghcr.io quay.io gcr.io registry.k8s.io mcr.microsoft.com" in created
+    assert "DISABLE_IPV6=true" in created
     assert "127.0.0.1:3128:3128" in created
+
+
+def test_container_env_disables_ipv6_resolution(manager: RegistryProxyManager) -> None:
+    """守住代理容器无 IPv6 出口，必须让 resolver 只用 A 记录。"""
+    assert manager._container_env()["DISABLE_IPV6"] == "true"
 
 
 def test_ensure_running_rebuilds_container_with_stale_mounts(
@@ -441,20 +447,14 @@ def test_restart_reuses_container_when_env_matches(
 ) -> None:
     """env 一致 → 原地 ``docker restart``（不重建容器）。"""
     fake = FakeDocker()
+    expected_env = manager._container_env()
     fake.containers[manager.container_name] = {
         "running": True,
         "mounts": [
             (str(manager.config.proxy_cache_dir), PROXY_CACHE_MOUNT),
             (str(manager.config.proxy_ca_dir), PROXY_CA_MOUNT),
         ],
-        "env": [
-            "ENABLE_MANIFEST_CACHE=true",
-            "MANIFEST_CACHE_PRIMARY_TIME=180d",
-            "MANIFEST_CACHE_SECONDARY_TIME=180d",
-            "MANIFEST_CACHE_DEFAULT_TIME=180d",
-            "CACHE_INACTIVE=180d",
-            f"REGISTRIES={' '.join(manager.config.proxy_registries)}",
-        ],
+        "env": [f"{key}={value}" for key, value in expected_env.items()],
     }
     monkeypatch.setattr("sandbox_platform.proxy.run", fake)
     monkeypatch.setattr(
@@ -480,20 +480,15 @@ def test_registries_order_does_not_count_as_env_drift(
     一个健康的容器（重建是破坏性操作：容器 id 与进程都换掉）。
     """
     fake = FakeDocker()
+    expected_env = manager._container_env()
+    expected_env["REGISTRIES"] = " ".join(reversed(manager.config.proxy_registries))
     fake.containers[manager.container_name] = {
         "running": True,
         "mounts": [
             (str(manager.config.proxy_cache_dir), PROXY_CACHE_MOUNT),
             (str(manager.config.proxy_ca_dir), PROXY_CA_MOUNT),
         ],
-        "env": [
-            "ENABLE_MANIFEST_CACHE=true",
-            "MANIFEST_CACHE_PRIMARY_TIME=180d",
-            "MANIFEST_CACHE_SECONDARY_TIME=180d",
-            "MANIFEST_CACHE_DEFAULT_TIME=180d",
-            "CACHE_INACTIVE=180d",
-            f"REGISTRIES={' '.join(reversed(manager.config.proxy_registries))}",
-        ],
+        "env": [f"{key}={value}" for key, value in expected_env.items()],
     }
     monkeypatch.setattr("sandbox_platform.proxy.run", fake)
     monkeypatch.setattr(

@@ -400,6 +400,7 @@ locale：`bash -c 'echo "$LANG|$LC_ALL"'` ⇒ `C.UTF-8|C.UTF-8`。
 | 监听 | 宿主 `127.0.0.1:3128` → 容器 3128 | 上游只暴露 3128；绑回环不对外 |
 | 必填环境变量 | `REGISTRIES="docker.io ghcr.io quay.io gcr.io registry.k8s.io"` | 上游拦截清单；docker.io 由上游内置（`registry-1.docker.io` / `auth.docker.io`） |
 | 其它环境变量 | `ENABLE_MANIFEST_CACHE=true` | 上游默认 false；开启后 manifest 也缓存，Docker Hub 限流友好 |
+| 其它环境变量 | `DISABLE_IPV6=true` | 容器无 IPv6 出口，避免 resolver 返回 AAAA 导致 CONNECT 失败；该值只在容器创建时影响 `resolvers.conf` 生成 |
 | 卷 | `/var/lib/sandbox-platform/registry-proxy/cache` → `/docker_mirror_cache`；`/var/lib/sandbox-platform/registry-proxy/ca` → `/ca` | 上游约定；两个卷都必须持久化 |
 | CA 证书 | `/ca/ca.crt`（同时经 `http://127.0.0.1:3128/ca.crt` 提供） | 上游 entrypoint 生成 |
 | CA 私钥 | `/ca/ca.key`，权限 **0600** | 平台在代理就绪后显式收紧 |

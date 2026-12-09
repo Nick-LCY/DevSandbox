@@ -460,12 +460,15 @@ class RegistryProxyManager:
     def _container_env(self) -> dict[str, str]:
         """平台托管的容器 env（启动时以 ``-e`` 显式传入的那几个）。
 
-        平台只管这几个：仓库清单、manifest 缓存开关、manifest 三层有效期、
-        nginx inactive 回收阈值。镜像自带的其余 env（两个分层正则等）平台
-        不接管。
+        平台只管这几个：仓库清单、禁用 IPv6 解析、manifest 缓存开关、manifest
+        三层有效期、nginx inactive 回收阈值。镜像自带的其余 env（两个分层正则
+        等）平台不接管。
         """
         return {
             "REGISTRIES": " ".join(self.config.proxy_registries),
+            # 容器无 IPv6 出口，resolver 若先返回 AAAA 会让 CONNECT 不可达并报 502；
+            # 此 env 让入口脚本生成 ipv6=off，仅在创建时生效，依赖 env 漂移重建落地。
+            "DISABLE_IPV6": "true",
             "ENABLE_MANIFEST_CACHE": "true",
             "MANIFEST_CACHE_PRIMARY_TIME": MANIFEST_CACHE_PRIMARY_TIME,
             "MANIFEST_CACHE_SECONDARY_TIME": MANIFEST_CACHE_SECONDARY_TIME,
