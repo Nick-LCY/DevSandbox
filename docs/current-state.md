@@ -6,7 +6,7 @@
 
 ## 活跃需求
 
-- **控制台终端语音输入（voice-input）**：`v0.4.1` Windows 打包版已由用户实测测试密钥通过、语音链路正常；未完成事项仍为 06：[[tasks/voice-input/06-desktop-verification.md|Windows 桌面自定义协议形态实机验证包]]，麦克风四态、CORS / CSP 证据与 bracketed paste 尚未逐条留证；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
+- **控制台终端语音输入（voice-input）**：自 `v0.4.1` 起，Windows 打包版语音已由用户实测可用；06 仅剩麦克风四态逐条留证与 bracketed paste 显式确认。详见 [[tasks/voice-input/06-desktop-verification.md|Windows 桌面自定义协议形态实机验证包]]；全轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]。
 - **手机端支持（mobile-support）**：未闭合遗留为：iOS Safari 合成 wheel 与无双倍滚动、iOS 中文输入法组合态与 xterm 5.5、iOS Safari 工具栏 / 软键盘变化下的 visualViewport 抖动，以及剪贴板（手机触屏没有右键，长按被 xterm 文本选择占用；本轮不实现长按菜单或补偿按钮）。详见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
 
 ## 规划
@@ -22,7 +22,7 @@
 
 **待发布**
 
-- **`v0.4.2` 待发布**：正式包 DevTools（`F12` / `Ctrl+Shift+I`）、终端前景令牌修正、打包版 CSP 修复三项已在当前 HEAD，尚未发布。
+- （当前无待发布版本。）
 
 ## TODO / 阻塞
 
@@ -41,5 +41,5 @@
 - [ ] **代理 referrers 兜底残留（不阻断）**：① 兜底响应不入缓存；② 每次查询仍先撞上游；③ 缓存扫描器将 referrers 键计入 `skipped`；④ 仅覆盖 502/503/504/超时，其他失败码原样透传。
 - [ ] **前端单测固定时长等待**：`TerminalView.test.tsx` 与 `TerminalView.mobile.test.tsx` 中仍有多处 `setTimeout` 固定等待；该等待曾在 Windows runner 上放大为不稳定，后续改为条件等待。
 - [ ] **移动端 pointer 传播真实覆盖**：jsdom 无法覆盖真实的「xterm 子节点 → surface capture」传播与 pointer capture；后续需依赖 Playwright 移动用例与真机补齐真实覆盖。
-- [ ] **`v0.4.2` Windows 打包版动态样式残留复验**：发布后需在正式包检查终端 ANSI、toast / 拖拽 / 进度 / Shiki / visualViewport 等依赖运行时样式的能力，并优先核对主文档 `content-security-policy`；防回归门禁见 [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md|ADR 0025]]。
+- [ ] **Windows 打包版动态样式残留：`v0.4.2` 已发布，待逐项复验**：用户已确认正式包终端 ANSI 颜色恢复、语音输入正常；toast 圆环、拖拽宽度、进度条、Shiki 高亮、visualViewport / 语音浮层位置等依赖运行时样式的能力仍未由用户逐项确认；防回归门禁见 [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md|ADR 0025]]。
 - [ ] **语音错误分类缺少诊断维度**：当前无法区分“请求未到达 Worker / CSP 拦截 / 本地 404 / 非 JSON”与真实网络故障，建议补可诊断的错误码。
