@@ -1,6 +1,6 @@
 # 控制台终端语音输入任务集
 
-本轮定位：把控制台终端的 BYOK 按住说话能力落成“官方域名构建 + Worker 代发 + 批量转写 + 捕获粘贴句柄绑定”的可执行任务链；自托管 / 换域名部署不提供语音能力。
+本轮定位：把控制台终端的 BYOK 按住说话能力落成“官方域名构建 + Worker 代发 + 批量转写 + 捕获粘贴句柄绑定”的可执行任务链；自托管 / 换域名部署不提供语音能力。`v0.4.1` Windows 打包版已由用户实测测试密钥通过、语音链路正常，但 06 的麦克风四态、CORS / CSP 与 bracketed paste 尚未逐条留证。
 
 需求来源见 [[prds/voice-input.md|控制台终端语音输入 PRD]]。本任务集于 **2026-12-07** 拆分，当前 **01~05 已完成，06 保持 todo**；本轮留档见 [[tasks/voice-input/RESULTS.md|RESULTS.md]]，看板见 [[current-state.md|当前状态]]。
 
@@ -9,7 +9,7 @@
 | 编号 | 任务 | 状态 | 交付内容 |
 |---|---|---|---|
 | [[tasks/voice-input/01-prototype-and-contract.md\|01]] | 语音链路打样与平台前置验证 | **done** | 上游 JSON + base64 WAV 音频体已实测接受并返回 200 与文本；桌面 dev 形态用户自测通过，Windows 打包权限验证留给 06 |
-| [[tasks/voice-input/02-worker-endpoint-and-route.md\|02]] | Worker 端点与构建期路由 | **done** | `/edge/stt`、构建期绝对端点契约（`v0.4.0` 发布产物曾发生实现漂移，已由 `946a09f` 修复，待 `v0.4.1` 发布）、两次调用组合密钥测试、CORS / CSP、静态资产路由与 Terraform 所有权边界已落地 |
+| [[tasks/voice-input/02-worker-endpoint-and-route.md\|02]] | Worker 端点与构建期路由 | **done** | `/edge/stt`、构建期绝对端点契约（`v0.4.0` 发布产物曾发生实现漂移，已由 `946a09f` 修复并随 `v0.4.1` 发布）、两次调用组合密钥测试、CORS / CSP、静态资产路由与 Terraform 所有权边界已落地 |
 | [[tasks/voice-input/03-config-and-capture.md\|03]] | BYOK 配置与录音采集 | **done** | localStorage 配置、语言参数、Blob 分段、跨块连续重采样、WAV / base64、本地静音过滤、按住说话与切换语义已落地 |
 | [[tasks/voice-input/04-terminal-binding-and-lifecycle.md\|04]] | 终端绑定与悬浮框生命周期 | **done** | 56px 圆形控件、位置持久化与钳制、8px / 120ms 拖拽取消、水波录音态、捕获粘贴句柄、bracketed paste 与实例失效静默丢弃已落地 |
 | [[tasks/voice-input/05-acceptance-and-docs.md\|05]] | 验收回归与文档收口 | **done** | 网页回归、PRD 核销、RESULTS、current-state、任务清单与 ADR 0022 / 0023 已同步；全量 e2e 差异与环境限制如实留档 |
@@ -24,9 +24,9 @@
 
 - **01 的上游硬前置已闭合**：实测 Worker 以 JSON `{ audio: <base64 WAV> }` 调用 `@cf/openai/whisper-large-v3-turbo` 返回 200 与文本，不需要为音频体形态改造整体缓冲策略。
 - **桌面权限仍分层记录**：用户桌面 dev 形态自测通过，但未记录操作系统与是否为打包形态；Windows 打包安装形态及 WebView2 四种权限表现由 06 在 Windows 真机验证。
-- **02~05 已收口**：官方构建的目标契约是绝对 Worker 端点；`v0.4.0` 发布产物曾实际退化为相对路径 + origin 解析，导致 Windows 打包版测试密钥失败。`946a09f` 已通过 `.env.production` 单点定义与构建产物门禁修复，尚待 `v0.4.1` 发布；录音跨块连续重采样与本地静音过滤已落地；圆形拖拽控件与捕获粘贴句柄已落地；全量门禁差异见 [[tasks/voice-input/RESULTS.md|本轮收口留档]]。
+- **02~05 已收口**：官方构建的目标契约是绝对 Worker 端点；`v0.4.0` 发布产物曾实际退化为相对路径 + origin 解析，导致 Windows 打包版测试密钥失败。`946a09f` 已通过 `.env.production` 单点定义与构建产物门禁修复，并随 `v0.4.1` 发布；录音跨块连续重采样与本地静音过滤已落地；圆形拖拽控件与捕获粘贴句柄已落地；全量门禁差异见 [[tasks/voice-input/RESULTS.md|本轮收口留档]]。
 
-- **发布后订正（2026-12-08）**：本页关于“官方构建使用绝对 Worker 端点”的表述保留为目标契约与当前修复方向，不改写 2026-12-07 的历史收口记录。实际 `v0.4.0` 打包产物的相对端点缺陷、网页验收为何未暴露，以及 `946a09f` 的修复和 `v0.4.1` 待发状态，统一见 [[tasks/voice-input/RESULTS.md|本轮收口留档]]。
+- **发布后订正（2026-12-08）**：本页关于“官方构建使用绝对 Worker 端点”的表述保留为目标契约与当前修复方向，不改写 2026-12-07 的历史收口记录。实际 `v0.4.0` 打包产物的相对端点缺陷、网页验收为何未暴露，以及 `946a09f` 的修复和历史收口记录中的 `v0.4.1` 待发状态，统一见 [[tasks/voice-input/RESULTS.md|本轮收口留档]]。`v0.4.1` 已发布后，用户在 Windows 打包版实测测试密钥通过且语音链路正常；06 仍为 `todo`，四态与 bracketed paste 尚未逐条留证。
 
 ## 硬前置说明
 
@@ -56,7 +56,8 @@
 ## 待沉淀
 
 - 已新增并接受 [[architecture/decisions/0022-控制台语音输入采用构建期绝对端点与BYOK代发.md|ADR 0022]]：构建期绝对端点与 BYOK Worker 代发。
-- 已新增并接受 [[architecture/decisions/0023-控制台语音插入采用捕获粘贴句柄与转写期钉住.md|ADR 0023]]：捕获粘贴句柄与转写期钉住。
+- [[architecture/decisions/0023-控制台语音插入采用捕获粘贴句柄与转写期钉住.md|ADR 0023]]：捕获粘贴句柄与转写期钉住。
+- [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md|ADR 0025]]：桌面打包版 `style-src` 例外与动态样式验收规则。
 
 ## 相关文档
 

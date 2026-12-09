@@ -93,5 +93,9 @@
 | [[architecture/decisions/0019-控制台前端托管到CloudflareWorkers.md\|0019 控制台前端托管到 Cloudflare Workers]] | 前端托管到 **Cloudflare Workers + 静态资产**（**不是 Pages**），域名 `dev.sankabox.com`；后端**纯 API 化**（只提供 `/api`，`/api/health` 删 `console_mounted`，**破坏性变更、无兼容层**）；验收套件迁**独立本地静态源**（页面 origin ≠ 后端 origin，与生产跨源同构）；**单一所有者原则**——Terraform 只管域名层、脚本与资产归 `wrangler`；顺序 `wrangler deploy` → `terraform apply`；**单向取代 0013 第 6 节**（历史表述不改写）。**2026-11-12 全轮收口**：用户真实浏览器八步验收全过，见 [[tasks/console-cloudflare/RESULTS.md\|全轮收口留档]] |
 | [[architecture/decisions/0020-控制台终端采用后端模拟器与快照接入.md\|0020 控制台终端采用后端模拟器与快照接入]] | 每个终端会话在服务进程内常驻一份 **pyghostty 终端模拟器**（终端状态权威）；附着时 `attach` 报尺寸 → 对齐几何 → 静默窗口 → 下发 `snapshot` **VT 恢复流**（48 KiB 分片、带 pwd）→ 续实时流；**恢复介质从「历史字节」换成「当前状态」**（探测不再进任何回放、模拟器应答不外出；两红线：逐字段显式 ctype / 不注册应答回调）；旧客户端 1 s 超时回退、迟到 attach 补发快照、`SANDBOX_TERMINAL_EMULATOR` 可关停；同轮落地**终端标签间实例常驻**（Obsidian 往返仍整体卸载）；**根治 pi × 控制台终端四项待办 ①②**，③④ 仍待立项 |
 | [[architecture/decisions/0021-文件注入副本刷新采用显式触发与原位写.md\|0021 文件注入副本刷新采用显式触发与原位写]] | 文件注入**创建仍是快照**（延伸 0012，不重写），只加一条**用户显式触发**的刷新通道；**单文件原位写**（同一 inode，不承诺原子性）、**目录递归镜像**（保留挂载根、增 / 改 / 删、真实空目录保留，非事务）；**无备份、无回滚**，写入阶段失败报「可能部分更新」；元数据 **additive**，旧实例无刷新入口；接口**只收条目标识**；helper **随包内置**、**特权通道不放宽**；**受信控制面与宽 sudo 边界沿用未收窄** |
+| [[architecture/decisions/0022-控制台语音输入采用构建期绝对端点与BYOK代发.md\|0022 控制台语音输入采用构建期绝对端点与 BYOK 代发]] | 官方构建使用绝对 Worker 端点；语音与测试密钥由 Worker 代发 BYOK |
+| [[architecture/decisions/0023-控制台语音插入采用捕获粘贴句柄与转写期钉住.md\|0023 控制台语音插入采用捕获粘贴句柄与转写期钉住]] | 按下时捕获 xterm 粘贴句柄并钉住到转写结束；实例失效时静默丢弃 |
+| [[architecture/decisions/0024-手机端视觉口径-绿色顶栏与列表卡片.md\|0024 手机端视觉口径：绿色顶栏 + 列表卡片 + 外环选中]] | 手机保留主题绿顶栏、列表卡片 / 等宽标识符 / soft 徽标 / 外环选中；桌面零变化 |
+| [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md\|0025 桌面打包版禁止 Tauri 修改 `style-src`]] | 桌面打包版禁止 Tauri 修改 `style-src`，保持 `'unsafe-inline'` 以支持 xterm 与现有动态样式；发布门禁断言策略不漂移 |
 
 决策背景与代价见 [[architecture/decisions/README.md|架构决策记录清单]]；术语统一见 [[glossary.md|词汇表]]。

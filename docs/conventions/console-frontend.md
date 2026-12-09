@@ -186,6 +186,12 @@
 - **两种形态在连接配置上没有差别**：同一份前端产物（网页端与桌面端）都能配任意后端地址；**唯一的形态差异是运行机制**——桌面壳的动态 CSP 要按后端主机在**运行期**生成（Rust 侧 `set_backend_base_url` → `csp_needs_reload` → 必要时重载主文档，**顺序不能反**）。**Rust 侧不落盘令牌**（令牌每次经 IPC 传入，只活在内存）。
 - **桌面形态首次配置走「待验证草稿」**：跨主机的健康检查会被 CSP 拦死（主文档的 CSP 里还没有后端主机），必须先把后端主机告诉桌面壳并重载主文档；重载会把内存状态清掉，所以草稿先落 `sandbox-console-connection-pending`，**体检通过才提升为生效配置**（不通过就不保存、不挂载工作台）。
 
+## 桌面打包版 CSP 与动态样式
+
+- **桌面打包版的 CSP 必须保持 `style-src 'self' 'unsafe-inline'`，不得让 Tauri 向 `style-src` 注入 nonce 或 hash**；不得用全局关闭资产 CSP 修改的方式绕过该约束。
+- 验收终端 ANSI、运行时 `<style>`、行内 `style` 或其他动态样式类功能时，**必须在 Windows 打包版验证**；网页形态与 Tauri dev 通过不构成打包版证据。
+- 具体决策、CSP3 中 nonce / hash 使 `'unsafe-inline'` 失效的原因，以及 `scripts/verify-desktop-csp.mjs` 防回归门禁见 [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md|ADR 0025 桌面打包版禁止 Tauri 修改 `style-src`]]。
+
 ## 端口转发
 
 - **界面位置**：**沙箱详情抽屉底部**的「端口转发」区（`src/components/workbench/PortForwardPanel.tsx`，由 `SandboxDetailDialog.tsx` 挂载）。**不新增第四个抽屉**。
@@ -238,6 +244,7 @@
 - [[tasks/phase2-console/07-console-ui-overhaul.md|07 控制台 UI 全面改造]] — 本套约定的由来（单页工作台与新视觉底座的落地任务）。
 - [[tasks/phase2-console/04-console-frontend.md|04 网页控制台前端]] — 前端工程的首个落地任务。
 - [[tasks/phase3-desktop/06-port-forward-desktop.md|06 端口转发桌面侧]] — 端口转发区（本机端口规则、两形态差异）与桌面 IPC 的落地任务。
+- [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md|0025 桌面打包版禁止 Tauri 修改 `style-src`]] — 桌面打包版 CSP 与动态样式验收规则。
 - [[tasks/runtime-file-transfer/04-frontend-file-panel.md|04 前端文件浏览面板]] — 文件浏览面板（入口按钮 / 抽屉 / 面包屑 / 三列列表 / 上传下载进度）的落地任务；「界面文案与操作语义」一节的两条约定与「交互与状态」一节的**同路径强制重读**约定均出自该轮（含收口后修复轮）；该轮的抽屉形态已随文件窗格轮退役。
 - [[prds/file-pane-obsidian.md|文件窗格与 Obsidian 阅读器 PRD]] — 「文件窗格与 Obsidian 阅读器」一节各条约定的口径来源。
 - [[tasks/file-pane-obsidian/04-file-pane-split.md|04 文件窗格分屏骨架]] — 伴生形态、分屏 / 折叠 / 空态、全屏范围改造的落地任务。

@@ -33,6 +33,8 @@
 | 0021 | [[architecture/decisions/0021-文件注入副本刷新采用显式触发与原位写.md\|文件注入副本刷新采用显式触发与原位写]] | 已接受 |
 | 0022 | [[architecture/decisions/0022-控制台语音输入采用构建期绝对端点与BYOK代发.md\|控制台语音输入采用构建期绝对端点与 BYOK 代发]] | 已接受 |
 | 0023 | [[architecture/decisions/0023-控制台语音插入采用捕获粘贴句柄与转写期钉住.md\|控制台语音插入采用捕获粘贴句柄与转写期钉住]] | 已接受 |
+| 0024 | [[architecture/decisions/0024-手机端视觉口径-绿色顶栏与列表卡片.md\|手机端视觉口径：绿色顶栏 + 列表卡片 + 外环选中]] | 已接受 |
+| 0025 | [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md\|桌面打包版禁止 Tauri 修改 `style-src`]] | 已接受 |
 
 结论摘要见 [[architecture/overview.md#关键决策]]，决策背景与代价见 [[architecture/decisions/README.md|ADR 清单]]。
 

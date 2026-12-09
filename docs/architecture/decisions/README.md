@@ -51,5 +51,6 @@
 | 0022 | [[architecture/decisions/0022-控制台语音输入采用构建期绝对端点与BYOK代发.md\|控制台语音输入采用构建期绝对端点与 BYOK 代发]] | 2026-12-07 | 已接受 | 官方构建使用绝对 Worker 端点；语音与测试密钥由 Worker 代发 BYOK，请求不走浏览器直连 Cloudflare API |
 | 0023 | [[architecture/decisions/0023-控制台语音插入采用捕获粘贴句柄与转写期钉住.md\|0023 控制台语音插入采用捕获粘贴句柄与转写期钉住]] | 2026-12-07 | 已接受 | 按下时捕获 xterm 粘贴句柄并钉住到转写结束；沿实例粘贴路径插入，实例失效时静默丢弃 |
 | 0024 | [[architecture/decisions/0024-手机端视觉口径-绿色顶栏与列表卡片.md\|0024 手机端视觉口径：绿色顶栏 + 列表卡片 + 外环选中]] | 2026-12-08 | 已接受 | 手机保留主题绿顶栏、列表卡片 / 等宽标识符 / soft 徽标 / 外环选中；终端铺满、功能键条常驻、手机无全屏入口；桌面零变化 |
+| 0025 | [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md\|0025 桌面打包版禁止 Tauri 修改 `style-src`]] | 2026-12-08 | 已接受 | 桌面打包版禁止 Tauri 修改 `style-src`，保持 `'unsafe-inline'` 以支持 xterm 与现有动态样式；以精确配置与发布门禁防回归 |
 
 索引页见 [[architecture/README.md|架构目录]]，术语见 [[glossary.md|词汇表]]。

@@ -121,6 +121,14 @@ pnpm tauri dev
 
 > 开发模式下前端跑在 `http://localhost:5173`，生产模式跑在 Tauri 自定义协议下（Windows 上是 `http://tauri.localhost`）。两者的资源路径解析差异由前端 `base` 决定，见「已知边界」。
 
+## 正式包 WebView2 DevTools
+
+正式包启用了 Tauri 的 `devtools` 编译期 feature，并提供幂等的 Rust `open_devtools` 命令。运行 Windows 安装包时，按 `F12` 或 `Ctrl+Shift+I` 即可打开 WebView2 DevTools；这两个快捷键只在桌面形态注册，并在卸载时移除。
+
+终端区域若开启设置里的「右键复制/粘贴」，终端会在捕获阶段接管并吞掉右键事件，此时不要依赖右键菜单，直接使用 `F12` 或 `Ctrl+Shift+I` 打开 DevTools。
+
+排查打包版样式类问题时，优先在 DevTools 的 Network 面板查看主文档响应中的 `content-security-policy` 响应头，再判断运行时样式节点是否被策略拒绝。
+
 ## WebView2 三项冒烟（P2 真机操作步骤）
 
 在 **Windows 真机 + WebView2** 上跑（不接受「桌面版 Chromium 里过了就算过」）。每项都要留下「现象截图或输出」。

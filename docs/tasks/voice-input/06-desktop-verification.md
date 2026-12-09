@@ -23,15 +23,21 @@ status: todo
 - [[tasks/voice-input/03-config-and-capture.md|03 BYOK 配置与录音采集]]。
 - [[tasks/voice-input/04-terminal-binding-and-lifecycle.md|04 终端绑定与悬浮框生命周期]]。
 
-## 已完成的验证（2026-12-08）
+## v0.4.0 打包版失败验证（历史记录，2026-12-08）
 
 - 已用 `v0.4.0` Windows 打包版实测到设置页「测试密钥」步骤；界面实际失败，文案为“语音转写网络请求失败，请检查网络连接后重试”。同一组 Account ID + API Token 在网页端完全正常，失败现象已证明不是账户凭据本身不可用。
 - 根因是端点解析缺陷：打包版前端把相对路径 `/edge/stt` 解析到 `http://tauri.localhost` 的 Tauri 本地资源服务，拿不到 Worker JSON；这不是 06 原先假设的 WebView2 权限问题。此前桌面 dev 形态自测通过仍需保留，因为其 `http://localhost:5173` 经 Vite 代理访问本地 `127.0.0.1:8787`，与打包产物访问生产 Worker 不是同一条路径。
 - 该次打包版失败实测是本任务目前唯一闭合的桌面失败实证；不能据此把 Windows 桌面形态写成通过。
 
-## 仍未完成的验证
+## 发布前仍未完成的验证（历史记录）
 
 - `946a09f` 已修正生产构建端点并加入构建产物门禁，但尚未随 `v0.4.1` 发布；修复后的 Windows 打包版仍需重新安装并实机复验。
 - 修复后仍需分别完成麦克风首次授权、重复授权、拒绝授权、无设备四态；并补齐 `tauri://localhost` 安全上下文、CORS / host 级 CSP 放行及来源拒绝对照证据。
 - 仍需在桌面真机观察 bracketed paste：转写结果写入按下时捕获的原终端、不自动回车，且粘贴语义生效。
 - 本任务保持 `status: todo`；测试密钥失败实证已完成，但不能替代修复后的麦克风四态、CORS / CSP 与 bracketed paste 验证。
+
+## 发布后补充（2026-12-08）
+
+- Windows 打包版已在 `v0.4.1` 上由用户实测：设置页「测试密钥」通过，语音请求与转写链路正常。该实测证明 `946a09f` 修复后的正式构建语音端点可用。
+- 本次用户实测**没有逐条留证**麦克风首次授权、重复授权、拒绝授权、无麦克风设备四态，也没有逐条留证 `tauri://localhost` 安全上下文、CORS / CSP 放行与来源拒绝对照，或 bracketed paste 写入按下时捕获的原终端且不自动回车。因此不能把 06 写成完成。
+- 结论：frontmatter `status` 继续为 `todo`；06 的剩余验证仍需独立证据。动态样式与打包版 `style-src` 的长期约束见 [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md|ADR 0025]]。
