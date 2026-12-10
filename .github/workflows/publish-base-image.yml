@@ -82,7 +82,7 @@ jobs:
             --build-arg BASE_VERSION="$BASE_VERSION" \
             --tag "$verify_image" \
             --file base-image/Dockerfile \
-            .
+            base-image
 
           BASE_IMAGE="$verify_image" bash base-image/verify.sh
 
@@ -109,7 +109,7 @@ jobs:
         # docker/build-push-action v6.11.0
         uses: docker/build-push-action@b32b51a8eda65d6793cd0494a773d4f6bcef32dc
         with:
-          context: .
+          context: base-image
           file: base-image/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
