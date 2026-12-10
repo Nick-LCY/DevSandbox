@@ -1,0 +1,132 @@
+name: Publish Base Image
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to validate and build (vX.Y.Z)
+        required: true
+        type: string
+      promote_latest:
+        description: Also publish the validated base image as latest
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockerhub-base-publish
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      base_version: ${{ steps.verify.outputs.base_version }}
+      image: ${{ steps.verify.outputs.image }}
+      push_latest: ${{ steps.verify.outputs.push_latest }}
+    steps:
+      - name: Checkout workflow ref
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Verify base image release
+        id: verify
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          INPUT_PROMOTE_LATEST: ${{ github.event_name == 'workflow_dispatch' && inputs.promote_latest || false }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'release tag must match vMAJOR.MINOR.PATCH (stable versions only)' >&2
+            exit 1
+          fi
+          node scripts/verify-base-image-release.mjs "$RELEASE_TAG"
+
+  publish:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout workflow ref
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Set up QEMU
+        # docker/setup-qemu-action v3.6.0
+        uses: docker/setup-qemu-action@29109295f81e9208d7d86ff1c6c12d2833863392
+        with:
+          platforms: all
+
+      - name: Set up Docker Buildx
+        # docker/setup-buildx-action v3.11.1
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435
+
+      - name: Build and verify amd64 image before push
+        env:
+          BASE_VERSION: ${{ needs.validate.outputs.base_version }}
+          IMAGE: ${{ needs.validate.outputs.image }}
+        run: |
+          set -euo pipefail
+          verify_image="${IMAGE}:ci-verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker image rm "$verify_image" >/dev/null 2>&1 || true' EXIT
+
+          docker buildx build \
+            --platform linux/amd64 \
+            --load \
+            --build-arg DOCKER_CLI_VERSION=29.6.2 \
+            --build-arg BASE_VERSION="$BASE_VERSION" \
+            --tag "$verify_image" \
+            --file base-image/Dockerfile \
+            .
+
+          BASE_IMAGE="$verify_image" bash base-image/verify.sh
+
+          docker run --rm --entrypoint /bin/bash "$verify_image" -c 'test -f /entrypoint.sh && test -x /entrypoint.sh'
+          docker_version="$(docker run --rm --entrypoint /bin/bash "$verify_image" -c 'docker --version')"
+          printf '%s\n' "$docker_version"
+          grep -Fq '29.6.2' <<<"$docker_version"
+          cached_images_path="$(docker run --rm --entrypoint /bin/bash "$verify_image" -c 'command -v cached-images')"
+          test -n "$cached_images_path"
+          printf 'cached-images: %s\n' "$cached_images_path"
+
+          image_version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$verify_image")"
+          test "$image_version" = "$BASE_VERSION"
+          printf 'org.opencontainers.image.version: %s\n' "$image_version"
+
+      - name: Log in to Docker Hub
+        # docker/login-action v3.6.0
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push multi-architecture base image
+        # docker/build-push-action v6.11.0
+        uses: docker/build-push-action@b32b51a8eda65d6793cd0494a773d4f6bcef32dc
+        with:
+          context: .
+          file: base-image/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            DOCKER_CLI_VERSION=29.6.2
+            BASE_VERSION=${{ needs.validate.outputs.base_version }}
+          tags: ${{ needs.validate.outputs.push_latest == 'true' && format('{0}:{1},{0}:latest', needs.validate.outputs.image, needs.validate.outputs.base_version) || format('{0}:{1}', needs.validate.outputs.image, needs.validate.outputs.base_version) }}
+          cache-from: type=gha,scope=base-image
+          cache-to: type=gha,scope=base-image,mode=max
+
+      - name: Verify pushed image platforms
+        env:
+          BASE_VERSION: ${{ needs.validate.outputs.base_version }}
+          IMAGE: ${{ needs.validate.outputs.image }}
+        run: |
+          set -euo pipefail
+          inspect_output="$(docker buildx imagetools inspect "${IMAGE}:${BASE_VERSION}")"
+          printf '%s\n' "$inspect_output"
+          grep -Fq 'linux/amd64' <<<"$inspect_output"
+          grep -Fq 'linux/arm64' <<<"$inspect_output"
