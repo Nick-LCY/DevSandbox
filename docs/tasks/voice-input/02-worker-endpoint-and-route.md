@@ -21,7 +21,7 @@ status: done
 
 ## 依赖
 
-- [[tasks/voice-input/01-prototype-and-contract.md|01 语音链路打样与平台前置验证]]；上游音频体结论已闭合，桌面完整 Windows 打包验证仍由 [[tasks/voice-input/06-desktop-verification.md|06 桌面自定义协议形态实机验证包]] 独立收口。
+- [[tasks/voice-input/01-prototype-and-contract.md|01 语音链路打样与平台前置验证]]；上游音频体结论已闭合，桌面完整 Windows 打包验证原由 06 桌面自定义协议形态实机验证包独立收口，该验证任务已于 2026-12-10 由用户决定撤销。
 
 ## 进展（2026-12-07 收口）
 
@@ -33,6 +33,12 @@ status: done
 
 本任务的目标契约仍是“构建期注入绝对 HTTPS 端点”，但 `v0.4.0` 期间的实际前端实现曾退化为 `apps/web/frontend/src/lib/voice-endpoint.ts` 默认相对路径 `/edge/stt`，并用 `window.location.origin` 解析请求地址。网页 origin 恰好是 Worker 域名 `https://dev.sankabox.com`，因此网页端碰巧正常；Windows 打包版的 origin 是 `http://tauri.localhost`，请求被送到 Tauri 本地资源服务，拿不到 JSON，最终被界面归类为“语音转写网络请求失败，请检查网络连接后重试”。桌面 dev 形态的 `http://localhost:5173` 则经 Vite 代理到 `127.0.0.1:8787`，不能证明打包产物访问生产 Worker 的路径正确。
 
-`946a09f` 将该契约落实为 `apps/web/frontend/.env.production` 单点定义的 `VITE_VOICE_ENDPOINT=https://dev.sankabox.com/edge/stt`；网页构建与 Tauri `beforeBuildCommand` 共同执行 `vite build`，因此自动继承同一绝对端点，显式配置时不再参与 origin 解析。同时新增 `scripts/verify-voice-endpoint.mjs` 的三项断言（环境变量必须是绝对 HTTPS、Rust 默认来源同源、构建产物 JS 必须实际包含该绝对地址），并接入 release workflow 的 Tauri 构建后、artifact 上传前门禁；注释掉 `.env.production` 后构建按预期被门禁拒绝。该修复已随 `v0.4.1` 发布；Windows 打包版实机复验及其证据仍由 [[tasks/voice-input/06-desktop-verification.md|06 桌面自定义协议形态实机验证包]] 独立负责。
+`946a09f` 将该契约落实为 `apps/web/frontend/.env.production` 单点定义的 `VITE_VOICE_ENDPOINT=https://dev.sankabox.com/edge/stt`；网页构建与 Tauri `beforeBuildCommand` 共同执行 `vite build`，因此自动继承同一绝对端点，显式配置时不再参与 origin 解析。同时新增 `scripts/verify-voice-endpoint.mjs` 的三项断言（环境变量必须是绝对 HTTPS、Rust 默认来源同源、构建产物 JS 必须实际包含该绝对地址），并接入 release workflow 的 Tauri 构建后、artifact 上传前门禁；注释掉 `.env.production` 后构建按预期被门禁拒绝。该修复已随 `v0.4.1` 发布；Windows 打包版实机复验及其证据仍由 06 桌面自定义协议形态实机验证包独立负责。
 
 维护约束：改官方语音端点时，必须同步修改 `apps/web/frontend/.env.production` 与 `csp.rs` 中的 `DEFAULT_VOICE_ENDPOINT` 两处；前端 `VITE_VOICE_ENDPOINT` 与 Rust `VOICE_ENDPOINT` / CSP 来源不可再各自漂移。错误分类的诊断缺口（CSP 拦截、请求未发出、本地 404、非 JSON 响应与真实网络故障被压成同一句文案）另列为未完成 TODO。
+
+## 追加订正（2026-12-10）
+
+- 用户已在 Windows 打包版实测 `v0.4.1` 测试密钥通过、语音链路正常，桌面自定义协议形态视为可用。
+- 据此，原 06 桌面自定义协议形态实机验证任务已于 2026-12-10 由用户决定撤销；上文「仍由 06 独立负责」为 2026-12-08 的历史记录。
+- 该撤销不等于麦克风四态、CORS / CSP 与 bracketed paste 已逐条留证，这两类逐条留证不再要求。

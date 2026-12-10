@@ -32,6 +32,19 @@
 - `apps/desktop/src-tauri/tauri.conf.json`
 - `apps/desktop/src-tauri/Cargo.toml`
 
+## 基础镜像发布
+
+基础镜像发布由独立的 `.github/workflows/publish-base-image.yml` 负责，构建与推送只在 GitHub Actions 发生：
+
+- **触发方式与源码来源**：推送 `v*.*.*` tag 自动触发，workflow 从触发的 tag 构建；也可用 `workflow_dispatch` 手动触发，必须填写要校验的 `release_tag`，并从用户在 Actions 页面选择的 ref 构建（默认 `main`）。手动输入的 `release_tag` 只参与版本校验，不参与 checkout；这是为了避免输入值把无关源码带入持有 Docker Hub 凭据的发布流程。是否更新 `latest` 由 `promote_latest` 显式勾选决定，tag 触发成功时自动更新 `latest`。
+- **版本校验**：`scripts/verify-base-image-release.mjs` 读取 `base-image/Dockerfile` 的 `ARG BASE_VERSION`；release tag 与 `BASE_VERSION` 均只接受稳定版本 `v?MAJOR.MINOR.PATCH`，拒绝预发布后缀与 `+` 构建元数据，且两者主次版本必须一致，修订号可独立递增。镜像 tag 使用 `BASE_VERSION`，Docker CLI 版本不进入 tag。
+- **凭据**：使用仓库级 secrets `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`。仓库没有 `production` Environment；现有 `CLOUDFLARE_API_TOKEN` 同样是仓库级 secret。
+- **并发与缓存**：基础镜像发布组串行执行，`cancel-in-progress: false`；Buildx 使用 GitHub Actions cache，scope 为 `base-image`。
+- **推送前门禁**：先执行 `docker buildx build --platform linux/amd64 --load` 在本地产出镜像，固定传入 `DOCKER_CLI_VERSION=29.6.2`，再运行 `base-image/verify.sh` 与入口、Docker CLI 版本、`cached-images`、OCI label 等 amd64 冒烟自检；全部通过后才推送 `linux/amd64` + `linux/arm64`。
+- **架构验证边界**：运行验证只在已加载的 `linux/amd64` 镜像上完成；`linux/arm64` 只经过构建与发布后 manifest 存在性核对，不做 arm64 运行时验证。
+- **发布后核对**：发布成功后需用 `docker buildx imagetools inspect nicklin9907/sandbox-platform-base:<版本>` 核对 manifest 同时包含 `linux/amd64` 与 `linux/arm64`。
+- **失败隔离**：基础镜像发布失败不阻塞 Windows 安装包与 Worker 部署；它们属于独立发布链，分别按各自门禁处理。
+
 ## 产物与已知限制
 
 - Windows x64 NSIS 安装包**未签名可接受**；SmartScreen 告警属于已知限制，**不作为发布失败条件**。

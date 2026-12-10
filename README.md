@@ -84,6 +84,44 @@ cd apps/core && uv run pytest -m root    # 额外跑需要真实 root 的宿主�
 cd apps/web/backend && uv run pytest     # 控制台服务端
 ```
 
+## 从 Docker Hub 使用基础镜像
+
+在 Linux 宿主上按以下顺序使用公开的基础镜像：
+
+1. 拉取指定版本：
+
+   ```bash
+   docker pull nicklin9907/sandbox-platform-base:<版本>
+   ```
+
+2. 打开控制台：`https://dev.sankabox.com/`。
+3. 在创建页的镜像列表中选择宿主本地镜像。创建页只列宿主本地已有镜像，平台不会替你 `pull` 镜像；因此要先在运行控制台的 Linux 宿主上完成拉取或自行构建。
+4. 创建沙箱并进入网页终端。
+
+需要自装工具链时，可以在自己的 Dockerfile 中继承基础镜像：
+
+```dockerfile
+FROM nicklin9907/sandbox-platform-base:<版本>
+
+# 在这里安装自己的语言运行时、依赖和工具
+```
+
+基础镜像默认使用 `DOCKER_CLI_VERSION=29.6.2`。如果它与宿主 `dockerd` 版本不匹配，使用者自行重建，例如：
+
+```bash
+docker build \
+  --build-arg DOCKER_CLI_VERSION=<宿主匹配的版本> \
+  --build-arg BASE_VERSION=<版本> \
+  -t nicklin9907/sandbox-platform-base:<版本> \
+  .
+```
+
+已知限制：
+
+- 需要 Linux 宿主；
+- 公开发布的是平台基础镜像，没有默认全栈沙箱镜像；
+- MinIO 已从 Docker Hub 下架，quay 与 ghcr 没有可用的同名公网仓库，本轮不托管第三方镜像，也不改依赖机制。
+
 ## 控制台服务启动方式
 
 二期把控制面核心包常驻为 HTTP 服务（FastAPI + uvicorn）：**命令行与服务端共用同一套核心接口，行为等价**。

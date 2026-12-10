@@ -47,4 +47,4 @@
 - [[architecture/decisions/0015-桌面壳与连接配置抽象.md|0015 桌面壳与连接配置抽象]] — 定义桌面壳的动态 CSP、主文档重载与 `connect-src` host 级放行；本决策补充其 `style-src` 的打包版例外。
 - [[architecture/decisions/0019-控制台前端托管到CloudflareWorkers.md|0019 控制台前端托管到 Cloudflare Workers]] — 说明网页采用独立静态源，网页与打包版不共享 Tauri 资产策略处理链。
 - [[conventions/console-frontend.md|网页控制台前端约定]] — 固化桌面打包版 `style-src` 与动态样式验收规则。
-- [[tasks/voice-input/06-desktop-verification.md|voice-input 06 桌面自定义协议形态实机验证包]] — 语音功能的 Windows 打包版实机验证仍按独立证据包管理。
+- 语音功能的 Windows 打包版实机验证原按独立证据包（语音输入轮的 06 桌面自定义协议形态实机验证包）管理；该验证任务已于 2026-12-10 由用户决定撤销，语音功能已由用户在 Windows 打包版真机实测通过。

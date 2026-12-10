@@ -1,10 +1,10 @@
-# 平台基础镜像 `sandbox-platform/base`
+# 平台基础镜像 `nicklin9907/sandbox-platform-base`
 
 所有沙箱镜像的唯一底座。只含五样东西：**bash、docker 客户端、通用工具层（9 个包）、纯 bash 入口脚本、`cached-images` 缓存清单命令**，外加一个容器层临时目录 `/workspace`。
 
 不含任何业务运行时（无 node / pnpm / python3 / psql / mc），也不内置任何 volume 挂载点。
 
-> **目录位置**：本目录 2026-11-01 由 `platform/base-image/` 上移到仓库根 `base-image/`；镜像名 `sandbox-platform/base:<版本>` 与构建口径均未变。
+> **目录位置**：本目录 2026-11-01 由 `platform/base-image/` 上移到仓库根 `base-image/`；镜像名 `nicklin9907/sandbox-platform-base:<版本>` 与构建口径均未变。
 
 > **0.4.2 起 `cached-images` 输出仅表体**：表格视图（`?format=text&tags=only`）
 > 只剩列头行 + 数据行（缓存为空时仅列头行，docker images 同款语义）：轻表头
@@ -24,7 +24,7 @@
 
 | 路径 | 内容 | 说明 |
 |------|------|------|
-| `/usr/local/bin/docker` | docker 客户端 | 静态编译的 Go 二进制，版本必须与宿主守护进程一致 |
+| `/usr/local/bin/docker` | docker 客户端 | 静态编译的 Go 二进制，默认由构建参数固定为 29.6.2；使用者版本不匹配时自行重建 |
 | `/usr/bin/git`、`/usr/bin/ssh`、`/usr/bin/vim`、`/usr/bin/curl`、`/usr/bin/unzip`、`/usr/bin/xz`、`/usr/bin/ps`、`/usr/bin/less` | 通用工具层 | apt 装的 9 个通用工具包；`ca-certificates` 不提供命令，只提供 `/etc/ssl/certs/ca-certificates.crt` |
 | `/entrypoint.sh` | 入口脚本 | 纯 bash，只依赖 bash 与 docker |
 | `/usr/local/bin/cached-images` | 缓存清单命令（0.4.0 新增） | 纯 bash + curl，零 jq、零 JSON 解析；三态退出码 0 / 2 / 3 |
@@ -136,7 +136,7 @@ ENV LC_ALL=C.UTF-8
 # 在仓库根目录执行；构建期需要外网（apt 拉取通用工具包）
 docker build \
   --build-arg DOCKER_CLI_VERSION=29.6.2 \
-  -t sandbox-platform/base:0.4.2 \
+  -t nicklin9907/sandbox-platform-base:0.4.2 \
   base-image
 ```
 
@@ -146,29 +146,55 @@ docker build \
 2. `FROM debian:bookworm-slim` —— 最终底座（体积优先；bookworm-slim 自带 bash，无需额外安装）。
 
 **构建期需要外网**：apt 要拉 9 个通用工具包，构建命令不再带 `--network=none`（该参数是 0.2.0 时代的口径，已作废）。
-离线环境请继续使用 `sandbox-platform/base:0.2.0`（它是最后一个零网络构建的版本）。
+离线环境请继续使用 `nicklin9907/sandbox-platform-base:0.2.0`（它是最后一个零网络构建的版本）。
 
 ### 构建参数
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
-| `DOCKER_CLI_VERSION` | `29.6.2` | docker 客户端版本，**必须与宿主守护进程版本一致**（client/server 版本一致性是验收判据） |
+| `DOCKER_CLI_VERSION` | `29.6.2` | docker 客户端版本，默认固定为 29.6.2；不写入镜像 tag，使用者与宿主守护进程版本不匹配时自行用 `--build-arg` 重建 |
 | `BASE_IMAGE` | `debian:bookworm-slim` | 底座发行版 |
 | `BASE_VERSION` | `0.4.2` | 只写入 OCI label |
 
-宿主守护进程升级后，必须用新版本号重建基础镜像，否则容器内 `docker version` 的客户端与服务端版本会不一致。
+若使用者的宿主守护进程与镜像内 Docker CLI 版本不匹配，请在自己的构建中传入新的 `DOCKER_CLI_VERSION` 重建基础镜像；正式发布不按宿主 dockerd 版本拆分 tag。
 
 ## 镜像标签规则
 
-- 命名：`sandbox-platform/base:<平台语义化版本>`，例如 `sandbox-platform/base:0.4.2`。
-- 版本号语义：`<主>.<次>.<修订>`，主次跟随平台自身版本，修订号在**依赖离线包更新**或**入口脚本行为变更**时递增。
+- 命名：`nicklin9907/sandbox-platform-base:<平台语义化版本>`，例如 `nicklin9907/sandbox-platform-base:0.4.2`。
+- 版本号语义：`<主>.<次>.<修订>`；镜像 tag 取 `base-image/Dockerfile` 的 `ARG BASE_VERSION`，CI 要求它与 release tag 的主次版本一致，修订号可独立递增。
+- `vX.Y.Z` tag 触发成功时更新 `latest`；手动触发只有显式勾选 `promote_latest` 才更新 `latest`。
 - 0.2.0 的修订原因：废弃离线包机制（ADR 0008），镜像内不再携带依赖镜像 tar。
 - 0.3.0 的修订原因：新增通用工具层（9 个包），构建口径从零网络改为联网 apt 拉包。
 - 0.3.1 的修订原因：新增 OSC 1337 pwd 上报注入段（`/etc/bash.bashrc`）与两条 UTF-8 locale `ENV`。
 - 0.4.0 的修订原因（minor bump）：新增 `cached-images` 缓存清单命令（`/usr/local/bin/cached-images`，镜像缓存清单轮任务 04）。
 - 0.4.1 的修订原因（patch bump）：`cached-images` 命令行为变更——请求改为 `?format=text&tags=only` 表格视图、`--help` 逐字替换为新文本（三态退出码与引导回退语义不变）。
 - 0.4.2 的修订原因（patch bump）：`cached-images` 正常态输出清理——表格仅表体（服务端去轻表头/尾注）且命令不再追加尾部引导行（引导约定只由 `--help` 承载）；三态退出码、`--noproxy` 与 5s/10s 封顶不变。
-- docker 客户端版本**不写进 tag**，它是构建参数；版本不匹配时重建同名 tag 即可。
+- docker 客户端版本固定为构建参数 `DOCKER_CLI_VERSION=29.6.2`，不写进 tag；版本不匹配时由使用者用 `--build-arg DOCKER_CLI_VERSION=...` 重建同一版本的镜像。
+- 旧 tag 只存在于开发机与新仓库的历史 tag，未发布到 Docker Hub；需要时自行 retag。
+
+## 公开发布
+
+公开仓库为 `nicklin9907/sandbox-platform-base`，只发布平台基础镜像，不发布已退役的官方默认全栈沙箱镜像。
+
+拉取指定版本：
+
+```bash
+docker pull nicklin9907/sandbox-platform-base:0.4.2
+```
+
+镜像 tag 取 `base-image/Dockerfile` 的 `ARG BASE_VERSION`。推送 `vX.Y.Z` tag 的工作流成功时会同步更新 `latest`；手动运行 `.github/workflows/publish-base-image.yml` 时，只有显式勾选 `promote_latest` 才更新 `latest`。构建与推送只在 GitHub Actions：先构建并验证 `linux/amd64`，通过 `verify.sh` 与冒烟自检后，再推送 `linux/amd64` + `linux/arm64`。
+
+如果 Docker CLI 与宿主 `dockerd` 版本不匹配，使用者自行重建：
+
+```bash
+docker build \
+  --build-arg DOCKER_CLI_VERSION=29.6.2 \
+  --build-arg BASE_VERSION=0.4.2 \
+  -t nicklin9907/sandbox-platform-base:0.4.2 \
+  base-image
+```
+
+旧 tag 只存在于开发机与新仓库的历史 tag，未发布到 Docker Hub，需要时自行 retag。
 
 ## 挂载点约定
 
@@ -185,7 +211,7 @@ docker build \
 # 套接字属主是守护进程用户、权限 0660，容器内需以 root 运行才能访问
 docker run -it --rm \
   -v /run/user/<uid>/docker.sock:/var/run/docker.sock \
-  sandbox-platform/base:0.4.2
+  nicklin9907/sandbox-platform-base:0.4.2
 ```
 
 ## 入口行为
@@ -213,7 +239,7 @@ docker run -it --rm \
 基础镜像就是普通底座，用户镜像直接 `FROM` 它：
 
 ```dockerfile
-FROM sandbox-platform/base:0.4.2
+FROM nicklin9907/sandbox-platform-base:0.4.2
 
 # 用户自己的层：代码、配置、其它工具
 COPY ./app /opt/app
@@ -241,8 +267,8 @@ docker build -t my-sandbox:0.1.0 -f ./Dockerfile .
 
 ```bash
 cd base-image
-./verify.sh                                   # 镜像级判定（默认 sandbox-platform/base:0.4.2）
-BASE_IMAGE=sandbox-platform/base:0.4.2 ./verify-rootless.sh   # 免 root 联调（测完自动回收）
+./verify.sh                                   # 镜像级判定（默认 nicklin9907/sandbox-platform-base:0.4.2）
+BASE_IMAGE=nicklin9907/sandbox-platform-base:0.4.2 ./verify-rootless.sh   # 免 root 联调（测完自动回收）
 ```
 
 正常态 / 不可达态的「活后端」形态属真机验证（需服务端端点与受限令牌在场），不塞 `verify.sh`；`verify.sh` 里的不可达判定用零依赖的「拒连」形态（URL 指向本机必死端口）。实测数据见 [RESULTS.md](RESULTS.md)。
