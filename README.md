@@ -86,6 +86,8 @@ cd apps/web/backend && uv run pytest     # 控制台服务端
 
 ## 从 Docker Hub 使用基础镜像
 
+当前已公开发布的基础镜像版本为 `nicklin9907/sandbox-platform-base:0.4.2`；Docker Hub 当前只有 `0.4.2` 一个 tag，`latest` 不存在。
+
 在 Linux 宿主上按以下顺序使用公开的基础镜像：
 
 1. 拉取指定版本：

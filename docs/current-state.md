@@ -2,9 +2,11 @@
 
 **当前版本：`v0.4.2`（已发布）**；网页控制台为主入口，桌面壳为可选连接器。
 
+基础镜像公开发布已于 **2026-12-10** 完成：Docker Hub 当前只有 `nicklin9907/sandbox-platform-base:0.4.2`，`latest` 不存在；真实发布实证见 [[tasks/base-image-publish/RESULTS.md|基础镜像发布 RESULTS]]。
+
 ## 在途
 
-- **基础镜像公开发布**：本轮命名统一、CI-only 构建与推送工作流、版本校验、文档与任务集均已完成；唯一未完成项是用户在 Actions 页面从所选 ref（默认 `main`）手动触发一次，输入 `release_tag=v0.4.2` 仅用于版本校验，并核对 Docker Hub 上 `linux/amd64` + `linux/arm64` 的 manifest。其余暂无已立项的在途开发任务；语音输入的桌面验证事项已闭合，手机端仍有已知遗留，见「活跃需求」。
+本轮无在途开发任务。
 
 本轮任务集见 [[tasks/base-image-publish/README.md|基础镜像公开发布任务集]]，决策见 [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md|ADR 0026]]。
 

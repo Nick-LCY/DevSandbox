@@ -170,11 +170,11 @@ docker build \
 - 0.4.1 的修订原因（patch bump）：`cached-images` 命令行为变更——请求改为 `?format=text&tags=only` 表格视图、`--help` 逐字替换为新文本（三态退出码与引导回退语义不变）。
 - 0.4.2 的修订原因（patch bump）：`cached-images` 正常态输出清理——表格仅表体（服务端去轻表头/尾注）且命令不再追加尾部引导行（引导约定只由 `--help` 承载）；三态退出码、`--noproxy` 与 5s/10s 封顶不变。
 - docker 客户端版本固定为构建参数 `DOCKER_CLI_VERSION=29.6.2`，不写进 tag；版本不匹配时由使用者用 `--build-arg DOCKER_CLI_VERSION=...` 重建同一版本的镜像。
-- 旧 tag 只存在于开发机与新仓库的历史 tag，未发布到 Docker Hub；需要时自行 retag。
+- 历史 tag `0.2.0`、`0.3.0`、`0.3.1`、`0.4.0`、`0.4.1` 只存在于开发机，未发布到 Docker Hub；`0.4.2` 已于 2026-12-10 首次发布。需要其它历史版本时由使用者自行 retag。
 
 ## 公开发布
 
-公开仓库为 `nicklin9907/sandbox-platform-base`，只发布平台基础镜像，不发布已退役的官方默认全栈沙箱镜像。
+公开仓库为 `nicklin9907/sandbox-platform-base`，只发布平台基础镜像，不发布已退役的官方默认全栈沙箱镜像。**截至 2026-12-10，Docker Hub 当前只有 `0.4.2` 一个 tag；`latest` 不存在。**
 
 拉取指定版本：
 
@@ -182,7 +182,7 @@ docker build \
 docker pull nicklin9907/sandbox-platform-base:0.4.2
 ```
 
-镜像 tag 取 `base-image/Dockerfile` 的 `ARG BASE_VERSION`。推送 `vX.Y.Z` tag 的工作流成功时会同步更新 `latest`；手动运行 `.github/workflows/publish-base-image.yml` 时，只有显式勾选 `promote_latest` 才更新 `latest`。构建与推送只在 GitHub Actions：先构建并验证 `linux/amd64`，通过 `verify.sh` 与冒烟自检后，再推送 `linux/amd64` + `linux/arm64`。
+镜像 tag 取 `base-image/Dockerfile` 的 `ARG BASE_VERSION`。推送 `vX.Y.Z` tag 的工作流成功时会同步更新 `latest`；手动运行 `.github/workflows/publish-base-image.yml` 时，只有显式勾选 `promote_latest` 才更新 `latest`。**本次 `v0.4.2` 手动发布未执行 promote，因此 `latest` 当前不存在。**构建与推送只在 GitHub Actions：先构建并验证 `linux/amd64`，通过 `verify.sh` 与冒烟自检后，再推送 `linux/amd64` + `linux/arm64`。
 
 如果 Docker CLI 与宿主 `dockerd` 版本不匹配，使用者自行重建：
 
@@ -194,7 +194,7 @@ docker build \
   base-image
 ```
 
-旧 tag 只存在于开发机与新仓库的历史 tag，未发布到 Docker Hub，需要时自行 retag。
+- 历史 tag `0.2.0`、`0.3.0`、`0.3.1`、`0.4.0`、`0.4.1` 只存在于开发机，未发布到 Docker Hub；`0.4.2` 已发布。需要其它历史版本时由使用者自行 retag。
 
 ## 挂载点约定
 
