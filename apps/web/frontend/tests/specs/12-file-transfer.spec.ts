@@ -101,7 +101,7 @@ import { sandboxExec } from '../helpers/host';
 import { readFixtures } from '../helpers/sandbox';
 
 /** 平台基础镜像：宿主已构建，属平台自建镜像（`/workspace` 空目录由镜像提供）。 */
-const IMAGE = 'sandbox-platform/base:0.3.1';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.1';
 /** 主链路沙箱（容器内 workdir 显式给 `/workspace`，窗格从它起手）。 */
 const SANDBOX_MAIN = 'acc-files';
 /** 负例沙箱（会被停掉，所以与主链路分开）。 */

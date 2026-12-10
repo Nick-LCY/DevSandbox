@@ -31,7 +31,7 @@
  * 五、**抽屉退役**：工作区头部不再有「文件」按钮、全局文件抽屉标识不复存在
  *    （PRD FP-02；退役标识见前端 README 的「退役标识」段）。
  *
- * 镜像：`sandbox-platform/base:0.3.1`（本轮 base image，含 OSC 1337 pwd 注入）。
+ * 镜像：`nicklin9907/sandbox-platform-base:0.3.1`（本轮 base image，含 OSC 1337 pwd 注入）。
  * 沙箱走既有的接口直建通道（`helpers/api.createSandbox`），用例结束必删。
  *
  * 口径说明（折叠态的持久化）：折叠态按**应用**记在 localStorage
@@ -59,7 +59,7 @@ import { readFixtures } from '../helpers/sandbox';
 import { openTerminal } from '../helpers/terminal';
 
 /** 本轮 base image（0.3.1：locale ENV + bashrc OSC 1337 pwd 注入）。 */
-const IMAGE = 'sandbox-platform/base:0.3.1';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.1';
 /** 主链路沙箱。 */
 const SANDBOX = 'acc-pane';
 /** 容器内 workdir（显式给，起手目录确定）。 */

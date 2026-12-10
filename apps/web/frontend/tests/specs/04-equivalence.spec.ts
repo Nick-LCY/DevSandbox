@@ -32,7 +32,7 @@ import {
 import { sandboxContainerState, sandboxExec, userUid } from '../helpers/host';
 import { createWorkspace, removeWorkspace } from '../helpers/workspace';
 
-const IMAGE = 'sandbox-platform/base:0.2.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.2.0';
 
 interface CliMetadata {
   name: string;

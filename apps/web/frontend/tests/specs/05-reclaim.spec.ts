@@ -34,7 +34,7 @@ import {
 import { createWorkspace, fingerprintDir, removeWorkspace } from '../helpers/workspace';
 
 const SANDBOX_NAME = 'acc-reclaim';
-const IMAGE = 'sandbox-platform/base:0.2.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.2.0';
 
 test.describe('删除回收复验', () => {
   test('回收清单里的平台资源全部回收，用户挂载目录原样保留', async ({ page }) => {

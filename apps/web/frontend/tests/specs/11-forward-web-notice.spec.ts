@@ -37,7 +37,7 @@ import { readFixtures } from '../helpers/sandbox';
 /** 验收沙箱名（收尾清理只碰 `acc-` 前缀，不动别人的沙箱）。 */
 const SANDBOX_NAME = 'acc-fwdweb';
 /** 平台基础镜像：宿主已构建，属平台自建镜像，宿主导出注入即可。 */
-const IMAGE = 'sandbox-platform/base:0.2.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.2.0';
 /** 工作台的合并轮询周期（与前端 `Workbench.tsx` 的 DETAIL_POLL_INTERVAL 对齐）。 */
 const POLL_INTERVAL_MS = 10_000;
 

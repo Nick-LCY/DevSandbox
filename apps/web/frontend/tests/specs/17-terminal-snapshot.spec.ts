@@ -66,7 +66,7 @@ import {
 /** 验收沙箱名（acc- 前缀：收尾清理只碰这个前缀）。 */
 const SANDBOX_NAME = 'acc-snapshot';
 /** 平台基础镜像（宿主已有）：本用例只关心终端现场，不依赖任何个人镜像。 */
-const IMAGE = 'sandbox-platform/base:0.3.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.0';
 
 /**
  * 后台进程打出来的「模式序列已送达」记号。

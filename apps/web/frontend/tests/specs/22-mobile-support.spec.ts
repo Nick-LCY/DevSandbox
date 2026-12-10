@@ -14,7 +14,7 @@ import { clearTerminalSessions, createSandbox, deleteSandbox, listSandboxes } fr
 import { expectTerminalConnected, openTerminal, surfaceOf } from '../helpers/terminal';
 
 const SANDBOX_NAME = `acc-mob-${process.pid}-${randomUUID().replaceAll('-', '').slice(0, 6)}`;
-const IMAGE = 'sandbox-platform/base:0.3.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.0';
 
 let sandboxClaimed = false;
 

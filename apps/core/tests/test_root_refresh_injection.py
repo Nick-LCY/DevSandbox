@@ -11,7 +11,7 @@
   其它注入条目与普通挂载不受影响；
 - 刷新入口的拒绝口径：未知条目 / 停机沙箱 / 类型改变。
 
-镜像一律用平台基础镜像 ``sandbox-platform/base:0.3.0``（宿主上没有就跳过），
+镜像一律用平台基础镜像 ``nicklin9907/sandbox-platform-base:0.3.0``（宿主上没有就跳过），
 不依赖任何个人镜像。测试数据全部落在 ``tmp_path``，测试自带清理。
 """
 
@@ -35,7 +35,7 @@ from sandbox_platform.userspace import SystemUser, UserSpaceManager
 pytestmark = pytest.mark.root
 
 #: 平台基础镜像：容器内需要 bash 与基础工具做读写断言
-BASE_IMAGE = "sandbox-platform/base:0.3.0"
+BASE_IMAGE = "nicklin9907/sandbox-platform-base:0.3.0"
 
 
 def _base_image() -> str:

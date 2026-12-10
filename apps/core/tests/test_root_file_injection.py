@@ -5,7 +5,7 @@
 宿主路径不存在拒绝、复制中途失败不留半截副本、停止→启动期间副本保留、
 副本被清理后启动报错、删除沙箱后副本随家目录消失。
 
-镜像一律用平台基础镜像 ``sandbox-platform/base:0.3.0``（宿主上没有就跳过），
+镜像一律用平台基础镜像 ``nicklin9907/sandbox-platform-base:0.3.0``（宿主上没有就跳过），
 不依赖任何个人镜像。测试数据全部落在 ``tmp_path``，测试自带清理。
 """
 
@@ -35,7 +35,7 @@ from sandbox_platform.userspace import SystemUser, UserSpaceManager
 pytestmark = pytest.mark.root
 
 # 平台基础镜像：容器内需要 bash 与基础工具做读写断言
-BASE_IMAGE = "sandbox-platform/base:0.3.0"
+BASE_IMAGE = "nicklin9907/sandbox-platform-base:0.3.0"
 
 
 def _base_image() -> str:

@@ -7,12 +7,12 @@
 # 依赖命令：bash + docker（宿主守护进程）。
 #
 # 用法：
-#   ./verify.sh                      # 默认校验 sandbox-platform/base:0.4.2
-#   BASE_IMAGE=sandbox-platform/base:0.1.0 ./verify.sh
+#   ./verify.sh                      # 默认校验 nicklin9907/sandbox-platform-base:0.4.2
+#   BASE_IMAGE=nicklin9907/sandbox-platform-base:0.1.0 ./verify.sh
 
 set -uo pipefail
 
-BASE_IMAGE="${BASE_IMAGE:-sandbox-platform/base:0.4.2}"
+BASE_IMAGE="${BASE_IMAGE:-nicklin9907/sandbox-platform-base:0.4.2}"
 
 CHECK_TOTAL=0
 CHECK_FAILED=0

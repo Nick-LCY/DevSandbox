@@ -302,7 +302,7 @@ fi
 # 进来，脚本是**固定文本**、**不拼接路径也不拼接数值**。
 #
 # **为什么用 ``wc -c < "$1"``**（而不是 ``stat -c %s``）：01 轮打样实测**四个镜像
-# 都有 ``wc``**（``sandbox-platform/base:0.3.0`` / ``debian:bookworm-slim`` /
+# 都有 ``wc``**（``nicklin9907/sandbox-platform-base:0.3.0`` / ``debian:bookworm-slim`` /
 # ``alpine:latest`` / ``alpine/socat:1.8.1.3``），而 ``wc -c < file`` 是 **POSIX
 # 写法**、dash 与 busybox ash 行为一致。代价是**要读完整个文件**（O(n)，与探测
 # 脚本里 ``stat`` 的 O(1) 不同）——上传场景下文件刚写完、页缓存里，代价可接受。

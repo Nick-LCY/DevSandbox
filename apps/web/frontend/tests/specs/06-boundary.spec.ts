@@ -18,7 +18,7 @@ import { run, sandboxExec, userUid } from '../helpers/host';
 import { readFixtures, staticBaseUrl } from '../helpers/sandbox';
 
 const SANDBOX_NAME = 'acc-proxy';
-const IMAGE = 'sandbox-platform/base:0.2.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.2.0';
 /** 拉一个沙箱内没有的小镜像：拉取必然要出网，出网只可能经代理。 */
 const PULL_IMAGE = 'busybox:1.37';
 const PROXY_CONTAINER = 'sandbox-platform-registry-proxy';

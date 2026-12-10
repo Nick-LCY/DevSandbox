@@ -41,7 +41,7 @@ import {
 import { createSecretFile, removeSecretFile } from '../helpers/workspace';
 
 /** 平台基础镜像（宿主已有）：注入用例只关心文件行为，不依赖任何个人镜像。 */
-const IMAGE = 'sandbox-platform/base:0.3.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.0';
 /** 注入副本在容器内的落点。 */
 const CONTAINER_PATH = '/run/injected/key';
 /** 注入源在沙箱用户家目录里的暂存目录名（与核心包的常量一致）。 */

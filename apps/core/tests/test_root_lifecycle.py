@@ -27,7 +27,7 @@ def _docker_cli_image() -> str:
     优先用平台基础镜像：它在宿主已构建好，属平台自建镜像，由宿主导入即可，
     不用经代理下载（大镜像走代理会明显拖慢测试）。
     """
-    for candidate in ("sandbox-platform/base:0.2.0",):
+    for candidate in ("nicklin9907/sandbox-platform-base:0.2.0",):
         inspect = subprocess.run(
             ["docker", "image", "inspect", candidate],
             capture_output=True,

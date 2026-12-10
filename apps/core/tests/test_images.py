@@ -129,7 +129,7 @@ def test_image_prefix_no_longer_decides_source(manager: ImageManager, monkeypatc
     monkeypatch.setattr(manager, "host_image_exists", lambda image: True)
     monkeypatch.setattr(manager, "inject_from_host", lambda image, d: "injected")
     assert manager.ensure_image("my-registry/app:1.0", daemon) == "injected"
-    assert manager.ensure_image("sandbox-platform/base:0.2.0", daemon) == "injected"
+    assert manager.ensure_image("nicklin9907/sandbox-platform-base:0.2.0", daemon) == "injected"
 
 
 # ---------------------------------------------------------------- 镜像来源开关

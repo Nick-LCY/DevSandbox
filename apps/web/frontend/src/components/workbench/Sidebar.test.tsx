@@ -38,7 +38,7 @@ function makeSummary(overrides: Partial<SandboxSummary> = {}): SandboxSummary {
     name: 'demo-01',
     state: 'running',
     state_label: '运行中',
-    image: 'sandbox-platform/base:0.2.0',
+    image: 'nicklin9907/sandbox-platform-base:0.2.0',
     created_at: '2026-10-30T01:00:00+00:00',
     ...overrides,
   };
@@ -95,7 +95,7 @@ describe('Sidebar', () => {
     expect(screen.getByTestId('page-sandbox-list-item-name').textContent).toBe('acc-demo');
     expect(screen.getByTestId('page-sandbox-list-item-state').textContent).toBe('运行中');
     expect(screen.getByTestId('page-sandbox-list-item-image').textContent).toBe(
-      'sandbox-platform/base:0.2.0',
+      'nicklin9907/sandbox-platform-base:0.2.0',
     );
   });
 

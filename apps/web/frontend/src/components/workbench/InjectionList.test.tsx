@@ -94,7 +94,7 @@ function makeDetail(overrides?: Partial<SandboxDetail>): SandboxDetail {
     name: 'demo-01',
     state: 'running',
     state_label: '运行中',
-    image: 'sandbox-platform/base:0.2.0',
+    image: 'nicklin9907/sandbox-platform-base:0.2.0',
     image_source: 'host',
     created_at: '2026-11-23T01:00:00+00:00',
     updated_at: '2026-11-23T01:00:00+00:00',

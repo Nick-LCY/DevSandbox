@@ -25,7 +25,7 @@ import {
 } from '../helpers/terminal';
 
 const SANDBOX_NAME = `acc-${process.pid}-${randomUUID().replaceAll('-', '').slice(0, 11)}`;
-const IMAGE = 'sandbox-platform/base:0.3.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.0';
 const SHIFT_ENTER_KEY = 'sandbox-console-terminal-shift-enter-escape';
 const RIGHT_CLICK_KEY = 'sandbox-console-terminal-right-click-clipboard';
 

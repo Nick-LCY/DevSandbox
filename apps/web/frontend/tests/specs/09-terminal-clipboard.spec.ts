@@ -34,7 +34,7 @@ import {
 /** 验收沙箱名（acc- 前缀：收尾清理只碰这个前缀）。 */
 const SANDBOX_NAME = 'acc-clipboard';
 /** 平台基础镜像（宿主已有）：本用例只关心终端快捷键，不依赖任何个人镜像。 */
-const IMAGE = 'sandbox-platform/base:0.3.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.0';
 
 /** 读系统剪贴板（页面上下文里读；读不到时把原因带回来，别让断言只显示"空"）。 */
 async function readClipboard(page: Page): Promise<string> {

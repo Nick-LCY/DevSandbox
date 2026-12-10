@@ -35,7 +35,7 @@ import {
 import { restartConsoleServer } from '../helpers/server';
 
 const SANDBOX_NAME = 'acc-term';
-const IMAGE = 'sandbox-platform/base:0.2.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.2.0';
 
 /**
  * 终端区域的滚动条形态：截图留档文件名。

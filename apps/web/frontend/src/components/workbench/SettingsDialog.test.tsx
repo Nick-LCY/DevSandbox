@@ -195,7 +195,7 @@ function makeTemplate(overrides: Record<string, unknown> = {}) {
   return {
     id: 'tpl_0123456789ab',
     name: '开发环境',
-    config: { image: 'sandbox-platform/base:0.3.0' },
+    config: { image: 'nicklin9907/sandbox-platform-base:0.3.0' },
     created_at: '2026-10-31T01:00:00+00:00',
     updated_at: '2026-10-31T02:00:00+00:00',
     ...overrides,

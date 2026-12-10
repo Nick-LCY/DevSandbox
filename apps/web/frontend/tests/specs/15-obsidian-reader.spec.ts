@@ -54,7 +54,7 @@ import { readFixtures } from '../helpers/sandbox';
 import { expectTerminalConnected, openTerminal } from '../helpers/terminal';
 
 /** 本轮 base image（0.3.1）。 */
-const IMAGE = 'sandbox-platform/base:0.3.1';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.1';
 /** Obsidian 用例专用的沙箱。 */
 const SANDBOX = 'acc-obsidian';
 /** vault 根 = 沙箱工作目录。 */

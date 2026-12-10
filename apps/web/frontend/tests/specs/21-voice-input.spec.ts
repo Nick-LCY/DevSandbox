@@ -18,7 +18,7 @@ import {
 } from '../helpers/terminal';
 
 const SANDBOX_NAME = `acc-v${process.pid}-${randomUUID().replaceAll('-', '').slice(0, 8)}`;
-const IMAGE = 'sandbox-platform/base:0.3.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.0';
 const VOICE_STORAGE_KEY = 'sandbox-console-voice-preferences-v1';
 const CREDENTIALS = {
   accountId: '0123456789abcdef0123456789abcdef',

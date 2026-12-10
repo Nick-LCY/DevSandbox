@@ -65,7 +65,7 @@ import {
 /** 验收沙箱名（`acc-` 前缀：收尾清理只碰这个前缀）。 */
 const SANDBOX_NAME = 'acc-inj-refresh';
 /** 平台基础镜像（宿主已有）：只关心文件与容器事实，不依赖个人镜像。 */
-const IMAGE = 'sandbox-platform/base:0.3.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.0';
 /** 注入副本在容器内的落点（一条文件、一条目录）。 */
 const FILE_CONTAINER = '/run/injected/secret.txt';
 const DIR_CONTAINER = '/run/injected/bundle';

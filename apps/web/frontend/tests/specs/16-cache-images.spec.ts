@@ -33,7 +33,7 @@
  *    搜索过滤（纯本地，不发请求）、手动刷新后数据仍在（60 秒 TTL 内刷新拿
  *    同一份缓存，属预期）。
  *
- * 镜像：显式 pin `sandbox-platform/base:0.4.2`（0.4.1：`cached-images` 消费
+ * 镜像：显式 pin `nicklin9907/sandbox-platform-base:0.4.2`（0.4.1：`cached-images` 消费
  * `tags=only` 表格视图随它发布；0.4.2：输出仅表体、正常态零追加随它发布；
  * 既有 spec 各钉各自轮次的版本、不回改，
  * 14/15 钉 0.3.1 同款惯例）。
@@ -72,7 +72,7 @@ import {
 } from '../helpers/terminal';
 
 /** 本轮 base image（0.4.2：`cached-images` 输出仅表体、正常态零追加随它发布）。 */
-const IMAGE = 'sandbox-platform/base:0.4.2';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.4.2';
 /** 主链路沙箱（console 抽屉创建，用例后必删）。 */
 const SANDBOX = 'acc-cache-images';
 /** 容器内输出文件（stdout / stderr 分开，文件通道取回全量字节）。 */

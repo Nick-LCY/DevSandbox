@@ -59,7 +59,7 @@ vi.mock('../../api/client', async (importOriginal) => {
 });
 
 /** 宿主上的一张本地镜像。 */
-const IMAGE = 'sandbox-platform/base:0.2.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.2.0';
 /** 第二张镜像：用来验证「输入即本地筛选」确实只剩命中项。 */
 const OTHER_IMAGE = 'sandbox-console-acceptance/local-test:0.1.0';
 /** 宿主上的镜像列表（两张）。 */

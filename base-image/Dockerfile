@@ -1,4 +1,4 @@
-# 平台基础镜像 sandbox-platform/base
+# 平台基础镜像 nicklin9907/sandbox-platform-base
 # （不写 # syntax 指令：BuildKit 内置前端即可满足，无外网构建时不必去仓库拉取前端镜像）
 # 内容：bash + docker 客户端 + 通用工具层（9 个包）+ 纯 bash 入口脚本 + /workspace 便捷空目录
 # 约束：
@@ -11,7 +11,7 @@
 # 构建：
 #   docker build \
 #     --build-arg DOCKER_CLI_VERSION=29.6.2 \
-#     -t sandbox-platform/base:0.4.2 base-image
+#     -t nicklin9907/sandbox-platform-base:0.4.2 base-image
 
 # 客户端版本：与宿主 dockerd 版本保持一致（client/server 版本一致性是验收判据）
 ARG DOCKER_CLI_VERSION=29.6.2
@@ -40,7 +40,7 @@ RUN set -eux; \
 ARG DOCKER_CLI_VERSION
 ARG BASE_VERSION
 
-LABEL org.opencontainers.image.title="sandbox-platform/base" \
+LABEL org.opencontainers.image.title="nicklin9907/sandbox-platform-base" \
       org.opencontainers.image.description="平台基础镜像：bash + docker 客户端 + 通用工具层 + /workspace 便捷空目录" \
       org.opencontainers.image.version="${BASE_VERSION}" \
       io.sandbox-platform.docker-client.version="${DOCKER_CLI_VERSION}"

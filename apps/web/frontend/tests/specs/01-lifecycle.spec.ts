@@ -40,7 +40,7 @@ import { createWorkspace, fingerprintDir, removeWorkspace } from '../helpers/wor
 
 const SANDBOX_NAME = 'acc-lifecycle';
 /** 平台基础镜像：宿主已构建，属平台自建镜像，宿主导出注入即可。 */
-const IMAGE = 'sandbox-platform/base:0.2.0';
+const IMAGE = 'nicklin9907/sandbox-platform-base:0.2.0';
 
 test.describe('网页控制台全流程', () => {
   test('下拉选镜像 → 创建（带挂载）→ 终端执行命令 → 停止 → 再启动 → 删除', async ({ page }) => {

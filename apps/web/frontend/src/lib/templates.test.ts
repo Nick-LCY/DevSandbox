@@ -253,7 +253,7 @@ describe('collectTemplateConfig', () => {
   it('有值的字段进配置', () => {
     const config = collectTemplateConfig(
       emptyForm({
-        image: 'sandbox-platform/base:0.3.0',
+        image: 'nicklin9907/sandbox-platform-base:0.3.0',
         mounts: [{ hostPath: '/data', containerPath: '/workspace', readOnly: true }],
         command: 'sleep infinity',
         workdir: '/workspace',
@@ -262,7 +262,7 @@ describe('collectTemplateConfig', () => {
       }),
     );
     expect(config).toEqual({
-      image: 'sandbox-platform/base:0.3.0',
+      image: 'nicklin9907/sandbox-platform-base:0.3.0',
       mounts: ['/data:/workspace:ro'],
       command: 'sleep infinity',
       workdir: '/workspace',
@@ -273,12 +273,12 @@ describe('collectTemplateConfig', () => {
 
   it('收集与合并是一对逆操作（出现即替换 / 缺失即保持）', () => {
     const form = emptyForm({
-      image: 'sandbox-platform/base:0.3.0',
+      image: 'nicklin9907/sandbox-platform-base:0.3.0',
       command: 'sleep infinity',
     });
     const config = collectTemplateConfig(form);
     const applied = applyTemplateConfig(emptyForm({ workdir: '/kept' }), config);
-    expect(applied.form.image).toBe('sandbox-platform/base:0.3.0');
+    expect(applied.form.image).toBe('nicklin9907/sandbox-platform-base:0.3.0');
     expect(applied.form.command).toBe('sleep infinity');
     expect(applied.form.workdir).toBe('/kept');
   });
