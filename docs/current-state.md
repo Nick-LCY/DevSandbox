@@ -1,16 +1,12 @@
 # 当前状态
 
-**当前软件版本：`v0.4.2`（已发布）**；`main` 已包含 `v0.5.0` 的版本号提交，但 `v0.5.0` 尚未创建或推送 tag，Release 流水线尚未运行。网页控制台为主入口，桌面壳为可选连接器。
+**当前软件版本：`v0.5.0`（已发布，2026-12-11）**；`v0.5.0` annotated tag 已推送，Release Actions run `48746441816` 已成功完成，GitHub Release 已创建并标记为 Latest。网页控制台为主入口，桌面壳为可选连接器。
 
 基础镜像公开发布已于 **2026-12-10** 完成：Docker Hub 当前只有 `nicklin9907/sandbox-platform-base:0.4.2`，`latest` 不存在；真实发布实证见 [[tasks/base-image-publish/RESULTS.md|基础镜像发布 RESULTS]]。
 
 ## 在途
 
-软件 `v0.5.0` 发布准备进行中：`main` 已推送到远端，当前 HEAD 为 `194102ff`；该提交将 5 个软件版本文件升到 `0.5.0`，`Cargo.lock` 本包条目已同步，`node scripts/verify-release-version.mjs v0.5.0` 校验通过。`v0.5.0` tag 尚未创建或推送，Release 流水线尚未运行。本轮只发布软件包，不发布基础镜像。
-
-基础镜像发布契约已由提交 `de268891` 落地：workflow 只支持手动 `workflow_dispatch`，输入 `version` 与 `promote_latest`（默认 `false`）；`base-image/Dockerfile` 的 `BASE_VERSION` 保持 `0.4.2`，Docker Hub 当前只有 `nicklin9907/sandbox-platform-base:0.4.2`，没有 `latest`。
-
-手机端功能增强轮已完成，任务集见 [[tasks/mobile-enhancement/README.md|手机端功能增强轮任务集]]；此前 4 个手机端相关提交已推送：`7b9ef6b`、`071ef51`、`cca24a4`、`4d304ee`。上轮基础镜像公开发布任务集见 [[tasks/base-image-publish/README.md|基础镜像公开发布任务集]]，决策见 [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md|ADR 0026]]。
+无进行中开发任务。
 
 ## 活跃需求
 
@@ -19,9 +15,10 @@
 
 ## 已完成（近期）
 
+- **基础镜像版本解耦**：提交 `de268891` 已将基础镜像发布改为仅支持手动 `workflow_dispatch`，输入 `version` 与 `promote_latest`（默认 `false`）；`base-image/Dockerfile` 的 `BASE_VERSION` 保持 `0.4.2`，Docker Hub 仍只有 `nicklin9907/sandbox-platform-base:0.4.2`，没有 `latest`。本轮 `v0.5.0` 不发布基础镜像。决策见 [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md|ADR 0026]]。
 - **手机端输入增强**：功能键条已扩为固定十键两行，新增退格长按连发、回车和小键盘开关；手机点击终端不自动弹键盘，修饰键粘滞与连发回归已修复。交付记录见 [[tasks/mobile-enhancement/02-mobile-terminal.md|手机端终端输入增强]]。
 - **语音输入交互简化**：按下立即录音，拖动不停止或丢弃录音，`pointercancel` 等价于松手；保留整段静音门控，未实现片段级静音裁剪，也未新增取消入口。交付记录见 [[tasks/mobile-enhancement/01-voice-interaction.md|语音输入交互简化]]。
-- **手机端功能补齐与反馈修补**：已完成手机端 Obsidian 阅读器、文件上传 / 下载 / 文本预览；当前手机文件列表行不显示下载按钮，文本预览工具栏提供下载，不支持预览的文件只在空态显示「下载文件」，桌面列表 hover 下载保留。功能键居中、手机文件窗格 / Obsidian 铺满、返回上一级首行、Obsidian logo 与换根取消路径的修补已完成。触屏无右键的替代交互不扩展为通用长按菜单或补偿按钮。交付记录见 [[tasks/mobile-enhancement/03-workspace-navigation.md|手机端工作区视图与 Obsidian 导航]] 与 [[tasks/mobile-enhancement/04-user-feedback-fixes.md|用户实测反馈修补]]。
+- **手机端功能增强整轮与按真机反馈修补**：已完成手机端语音立即录音、固定十键两行功能键条、工作区视图与笔记，以及 Obsidian 阅读器、文件上传 / 下载 / 文本预览和按真机反馈的文件、笔记、顶栏、功能键居中、文件窗格 / Obsidian 铺满、返回上一级首行、Obsidian logo 与换根取消路径修补。当前手机文件列表行不显示下载按钮，文本预览工具栏提供下载，不支持预览的文件只在空态显示「下载文件」，桌面列表 hover 下载保留。触屏无右键的替代交互不扩展为通用长按菜单或补偿按钮。交付记录见 [[tasks/mobile-enhancement/03-workspace-navigation.md|手机端工作区视图与 Obsidian 导航]] 与 [[tasks/mobile-enhancement/04-user-feedback-fixes.md|用户实测反馈修补]]。
 
 ## 规划（未立项）
 
@@ -61,6 +58,7 @@
 - [ ] **文件行键盘路径 e2e**：补充文件行 Enter / Space 与下载按钮冒泡隔离的最小真机 e2e 覆盖。
 - [ ] **终端键盘协议协商应答（已知边界，不阻断）**：终端不提供 kitty 键盘协议协商应答，依赖扩展协议的其他按键仍需由前端逐个合成。
 - [ ] **代理镜像配置的缓存超时不应写死**：代理镜像 `nginx.conf` 中的缓存超时固定为 60 天，导致调整口径不明确；改为有明确来源且可调整的配置，验收缓存超时的来源可追溯并能按约定调整。
+- [ ] **宿主侧代理修复尚待人工上线**：`apps/core` 的代理修复（白名单加入 `mcr.microsoft.com`、禁用 IPv6 解析以修掉拉取 502）尚未人工上线到宿主；验收为宿主更新后线上代理拉取 MCR 不再 502。
 - [ ] **lint 词级禁令过宽**：lint 的词级禁令范围过宽，可能误伤合法表达；收窄禁令，验收合法表达不再被误报且应拦截的违规仍能被拦截。
 - [ ] **死常量缺少注记**：不再使用但仍需保留的常量缺少用途或保留原因注记，维护者难以判断其必要性；补充注记，验收每个此类常量均能查到用途或保留原因。
 - [ ] **锁内多次 inspect**：同一锁内多次执行 `inspect`，增加持锁期间工作量；合并重复操作，验收重复 `inspect` 被消除且相关行为不变。
