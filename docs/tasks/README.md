@@ -128,7 +128,7 @@ status: todo        # todo | doing | done | blocked
 - [[tasks/syntax-highlight/03-obsidian-fenced-preview.md]] — Obsidian fenced 代码高亮：共享 `SyntaxHighlightedCodeBlock`、无语言 fenced 的 `language-text` remark 标记、渲染 / 源码 / inline code 语义（**done**）
 - [[tasks/syntax-highlight/04-browser-build-acceptance.md]] — 真浏览器与构建验收：14/15 定向 e2e **16 / 16**、typecheck / 单测 / build / 最终全量 e2e **90 / 90**、主 chunk 与 grammar 分包核查（**done**）
 - [[tasks/mobile-support/README.md|手机端支持任务集]] — **初轮已实现，01～08 全部 done；用户手工验收已通过（2026-12-08）**；按详细留档，代码当时尚未合入 `main`、未打 tag / 部署，生产 `/edge/stt` 仍未部署；本轮后续演进见 [[tasks/mobile-enhancement/README.md|手机端功能增强轮任务集]]；全轮留档见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
-- [[tasks/mobile-enhancement/README.md|手机端功能增强轮任务集]] — **01～03 全部 done（2026-12-11）**：语音立即录音与拖动不中断、终端十键 / 小键盘开关、手机四区工作区导航 / 文件视图 / Obsidian 预览与文件树；前端 **94 个测试文件 / 1366 个用例全通过**、typecheck 双零错、build 成功、后端会话测试 **67 passed**；Playwright 全量及相关移动 / 语音 spec 未执行，源码无自动化证据；工作树未提交；全轮留档见 [[tasks/mobile-enhancement/RESULTS.md|RESULTS.md]]。
+- [[tasks/mobile-enhancement/README.md|手机端功能增强轮任务集]] — **01～04 全部 done（2026-12-11）**：语音立即录音与拖动不中断、终端十键 / 小键盘开关、手机四区工作区导航 / 文件视图 / Obsidian 预览与文件树；真机反馈修补：文件窗格布局、列表行无下载按钮、文本预览工具栏下载、不可预览文件走空态下载、返回上一级、Obsidian logo 与换根取消、手机顶栏显示沙箱名、功能键图标居中；前端 **95 个测试文件 / 1389 个用例全通过**、typecheck 双零错、build 成功、后端会话测试 **67 passed**；Playwright 全量及相关移动 / 语音 spec 未执行，源码无自动化证据；工作树未提交；全轮留档见 [[tasks/mobile-enhancement/RESULTS.md|RESULTS.md]]。
 - [[tasks/base-image-publish/README.md|基础镜像公开发布任务集]] — **01~03 全部 done，任务集已收口**：Docker Hub 命名统一、本地六个历史 tag retag、CI-only 多架构发布工作流、版本校验与文档收口已完成；首次真实发布已于 **2026-12-10** 完成，Actions run `48478336821` 成功，Docker Hub 当前只有 `0.4.2` tag、`latest` 不存在；全轮留档见 [[tasks/base-image-publish/RESULTS.md|RESULTS.md]]。
 
 ## 看板
