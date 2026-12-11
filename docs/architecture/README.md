@@ -36,6 +36,7 @@
 | 0024 | [[architecture/decisions/0024-手机端视觉口径-绿色顶栏与列表卡片.md\|手机端视觉口径：绿色顶栏 + 列表卡片 + 外环选中]] | 已接受 |
 | 0025 | [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md\|桌面打包版禁止 Tauri 修改 `style-src`]] | 已接受 |
 | 0026 | [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md\|基础镜像公开发布与命名、tag 契约]] | 已接受 |
+| 0027 | [[architecture/decisions/0027-手机工作区导航模型与终端常驻.md\|手机工作区导航模型与终端常驻]] | 已接受 |
 
 架构决策清单见 [[architecture/decisions/README.md]]。
 

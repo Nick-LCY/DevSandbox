@@ -36,7 +36,8 @@
 ## 组件与路由
 
 - **弹窗与抽屉各一套实现**：确认类弹窗（删除沙箱 / 停止沙箱 / 关闭终端会话 / 保存为模板 / 删除模板）走 `src/components/workbench/ModalShell.tsx`，底层是 Base UI Dialog（焦点陷阱、Esc 关闭、点遮罩关闭、焦点归位）；三个大面板（新建沙箱 / 沙箱详情 / 设置）走 `src/components/workbench/DrawerShell.tsx`，底层是 Base UI Drawer（右侧滑出、宽度可拖拽）。
-- 路由只有两层：`#/` 与 `#/sandboxes/<沙箱名>[/<终端会话标识>]`。**抽屉与弹窗都不入路由**（新建沙箱、沙箱详情、设置等开关状态不入 URL）。
+- **默认终端地址**保持 `#/sandboxes/<沙箱名>[/<终端会话标识>]`；手机端非默认工作区视图才进入地址，文件 / Obsidian 预览 / Obsidian 文件树分别使用 `/files`、`/obsidian`、`/obsidian/tree`。进入非默认视图压历史，回到默认终端替换地址；`obsidian` 是保留段。桌面解析这些非默认段后归一化回默认终端地址，tabs 与抽屉仍由组件状态控制，详见 [[architecture/decisions/0027-手机工作区导航模型与终端常驻.md|ADR 0027]]。
+- **抽屉与弹窗不入路由**（新建沙箱、沙箱详情、设置等开关状态不入 URL）。
 - 地址里的百分号解码失败一律退回工作台，不抛异常打断渲染。
 - 前端只做编排与展示：错误消息直接展示后端 `{"detail": "中文消息"}` 里的 `detail`，**不另造说法**。
 - **操作结果反馈一律走右上角 toast**（`src/components/Toast.tsx`，底座是 Base UI 的 Toast 原语）：成功绿 / 失败红 / 提示蓝，5 秒自然消失，关闭键带与消失同步的倒计时圆环。页面里**不再挂内嵌的结果横幅**；**七处豁免**：本地表单校验红字（留在抽屉内就地展示）、删除确认弹窗里的**安全提示块**（`page-sandbox-detail-delete-untouched-note`，「用户挂载的宿主机目录不受影响」）、新建沙箱抽屉里镜像列表读取失败的**就地环境状态说明**（`page-sandbox-create-image-status`，`role="status"`；它是环境状态不是操作结果，但 toast 5 秒就消失，只留 toast 会让空的选择器没有解释）、新建沙箱抽屉里模板列表读取失败的**就地环境状态说明**（`page-sandbox-create-template-status`，`role="status"`；与镜像列表同一口径）、设置抽屉里模板列表读取失败的**就地环境状态说明**（`page-settings-template-status`，`role="status"`；管理区在设置抽屉里，同样要就地解释空列表）、**端口转发行内失败原因**（`page-forward-item-error`，`role="alert"`；toast 5 秒即逝，失败原因需留场直至用户下一步操作）、**文件面板的目录读取失败**（`page-file-browser-error`，`role="alert"`；列表读不出来时面板会空着，需就地解释）。

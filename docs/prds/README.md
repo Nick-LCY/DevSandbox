@@ -39,4 +39,4 @@
 - [[prds/voice-input.md]] — 控制台终端语音输入：BYOK 调用 Cloudflare Workers AI，将按住说话后的批量转写结果插入绑定终端会话。
 - [[prds/syntax-highlight.md]] — 文件预览语法高亮轮：文件窗格文本预览 + Obsidian 渲染态 fenced code block 使用 Shiki 高亮；源码态与 inline code 保持既有语义，Worker 按需加载 grammar / theme，未知语言纯文本回退；**2026-11-28 收口**，验收标准 **20 / 20 自动化核销**，任务 01~04 全部 done；5 个提交已在 `origin/main`（至 `1464087`），代码未发布，用户真机验收已于 **2026-11-28** 通过；全轮留档见 [[tasks/syntax-highlight/RESULTS.md|RESULTS]]。
 - [[prds/file-row-action-swap.md]] — 文件行交互反转小轮：文件行单击预览、hover 下载，目录行不变，网页 / 桌面共用组件；**2026-11-28** 用户拍板，代码已完成，用户验收待执行，代码未提交未发布；任务集见 [[tasks/file-row-action-swap/README.md|任务集]]。
-- [[prds/mobile-support.md]] — 手机端支持：网页浏览器手机布局、连接配置、终端、沙箱列表与设置全屏路由、终端功能键条与触摸滚动；**已实现，用户手工验收已通过（2026-12-08）**：01～08 全部 done，代码在 `feat/mobile-support` 分支，未合并、未打 tag、未部署；生产 `/edge/stt` 仍返回 404；全轮逐条核销与遗留见 [[tasks/mobile-support/RESULTS.md|RESULTS.md]]。
+- [[prds/mobile-support.md]] — 手机端支持：初轮网页浏览器手机布局、连接配置、终端、沙箱列表与设置全屏路由、终端功能键条与触摸滚动已于 2026-12-08 收口；**2026-12-11 后续演进见 [[tasks/mobile-enhancement/README.md|手机端功能增强轮任务集]]**，补齐语音交互简化、十键终端输入、文件视图与 Obsidian 预览 / 文件树；本轮未新建 PRD，Playwright 全量与相关移动 / 语音 spec 未执行，完整边界见 [[tasks/mobile-enhancement/RESULTS.md|RESULTS.md]]。
