@@ -84,10 +84,13 @@ function LoadingRing({ className = '' }: { className?: string }) {
   );
 }
 
-function ObsidianLoadingFallback() {
+function ObsidianLoadingFallback({ mobile = false }: { mobile?: boolean }) {
   return (
     <div
-      className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-border bg-card"
+      className={cn(
+        'flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-card',
+        mobile ? 'h-full w-full rounded-none border-0' : 'rounded-xl border border-border',
+      )}
       role="status"
       aria-live="polite"
       aria-busy="true"
@@ -924,7 +927,7 @@ export function TerminalPanel({
             <RetryableLazy
               key={sandboxName}
               load={LazyObsidianWorkspace}
-              fallback={<ObsidianLoadingFallback />}
+              fallback={<ObsidianLoadingFallback mobile={mobile} />}
               props={{
                 sandbox: sandboxName,
                 workdir: sandboxWorkdir ?? '',

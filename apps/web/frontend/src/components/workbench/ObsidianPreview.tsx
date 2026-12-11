@@ -100,6 +100,8 @@ export interface ObsidianPreviewProps {
   onBack: () => void;
   /** wikilink 命中的目标：父组件负责压栈（大文件还要先走二次确认）。 */
   onOpenTarget: (target: ObsidianPreviewTarget) => void;
+  /** 移动端换 vault 根入口；桌面端不传，保持原工具栏。 */
+  onChangeRoot?: () => void;
 }
 
 /**
@@ -441,6 +443,7 @@ export function ObsidianPreview({
   canGoBack,
   onBack,
   onOpenTarget,
+  onChangeRoot,
 }: ObsidianPreviewProps) {
   const { show } = useToast();
   /** 渲染 / 源码：**每个文件回到渲染态**（渲染是主视图）。 */
@@ -828,6 +831,16 @@ export function ObsidianPreview({
             <Copy className="size-4" aria-hidden="true" />
           )}
         </button>
+        {onChangeRoot && (
+          <button
+            type="button"
+            onClick={onChangeRoot}
+            data-testid="page-sandbox-detail-obsidian-preview-change-root-button"
+            className="shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            更改
+          </button>
+        )}
       </div>
 
       {/* 正文顶部就地错误条（浅红）：链接目标不存在，可手动关闭，不弹 toast。 */}

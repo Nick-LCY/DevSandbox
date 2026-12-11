@@ -209,7 +209,7 @@ test.describe('手机端支持主验收', () => {
     await typeInTerminal(
       page,
       sessionId,
-      "printf '# C2 Mobile' > /tmp/c2-mobile.md && printf C2_MOBILE_READY",
+      "cd /tmp && printf '# C2 Mobile' > /tmp/c2-mobile.md && printf C2_MOBILE_READY",
     );
     await expectTerminalText(page, sessionId, 'C2_MOBILE_READY');
 
@@ -219,6 +219,8 @@ test.describe('手机端支持主验收', () => {
     await expect(picker.getByTestId('page-mobile-workspace-tab-picker-obsidian')).toBeVisible();
     await picker.getByTestId('page-mobile-workspace-tab-picker-obsidian').click();
     await expect(page).toHaveURL(new RegExp(`#\/sandboxes\/${SANDBOX_NAME}\/obsidian$`));
+    await expect(page.getByTestId('page-mobile-workspace-tabs-obsidian-logo')).toHaveCount(1);
+    await expect(page.getByTestId('page-mobile-workspace-tabs-lifecycle')).toHaveCount(0);
     await expect(page.getByTestId('page-mobile-workspace-tabs-secondary')).toBeDisabled();
 
     await expect(page.getByTestId('page-sandbox-detail-obsidian-onboarding')).toBeVisible();
@@ -233,6 +235,8 @@ test.describe('手机端支持主验收', () => {
     await page.getByTestId('page-mobile-workspace-tabs-secondary').click();
     await expect(page).toHaveURL(new RegExp(`#\/sandboxes\/${SANDBOX_NAME}\/obsidian\/tree$`));
     await expect(page.getByTestId('page-sandbox-detail-obsidian-vault-tree')).toBeVisible();
+    await expect(page.getByTestId('page-sandbox-detail-obsidian')).toHaveClass(/rounded-none/);
+    await expect(page.getByTestId('page-sandbox-detail-obsidian')).not.toHaveClass(/(^| )border( |$)/);
     await expect(page.getByTestId('page-sandbox-detail-obsidian-preview')).toHaveCount(0);
     await expect(page.getByTestId('page-sandbox-detail-obsidian-divider')).toHaveCount(0);
 
@@ -241,9 +245,35 @@ test.describe('手机端支持主验收', () => {
     await expect(page.getByTestId('page-sandbox-detail-obsidian-preview-title')).toHaveText(
       'c2-mobile.md',
     );
+    await expect(
+      page.getByTestId('page-sandbox-detail-obsidian-preview-change-root-button'),
+    ).toBeVisible();
+
+    await page.getByTestId('page-mobile-workspace-tabs-secondary').click();
+    await expect(page.getByTestId('page-sandbox-detail-obsidian-change-root-button')).toBeVisible();
+    await page.getByTestId('page-sandbox-detail-obsidian-change-root-button').click();
+    await expect(page.getByTestId('page-sandbox-detail-obsidian-root-input')).toBeVisible();
+    await page.getByTestId('page-sandbox-detail-obsidian-root-input').click();
+    await expect(page).toHaveURL(new RegExp(`#\/sandboxes\/${SANDBOX_NAME}\/obsidian\/tree$`));
 
     await page.goto(`/#/sandboxes/${SANDBOX_NAME}/${sessionId}/files`);
     await expect(page.getByTestId('page-mobile-file-browser-view')).toBeVisible();
+    await expect(page.getByTestId('page-file-pane-collapse-button')).toHaveCount(0);
+    const fileRow = page.locator(
+      '[data-testid="page-file-browser-row"][data-name="c2-mobile.md"]',
+    );
+    await expect(fileRow).toBeVisible();
+    await fileRow.click();
+    await expect(page.getByTestId('page-file-preview-body')).toBeVisible();
+    await expect(page.getByTestId('page-file-preview-toolbar-download-button')).toBeVisible();
+    await page.getByTestId('page-file-preview-back-button').click();
+    await expect(page.getByTestId('page-file-browser-parent-row')).toBeVisible();
+    await page.getByTestId('page-file-browser-parent-row').click();
+    await expect(
+      page.locator('[data-testid="page-file-browser-crumb"][aria-current="page"]'),
+    ).toHaveCount(1);
+    await expect(page.getByTestId('page-file-browser-parent-row')).toHaveCount(0);
+    await expect(page.getByTestId('page-file-browser-row-download-button')).toHaveCount(0);
     await expect(surfaceOf(page, sessionId)).toBeHidden();
 
     await page.goto(`/#/sandboxes/${SANDBOX_NAME}/${sessionId}`);
@@ -469,5 +499,21 @@ test.describe('手机端支持主验收', () => {
     await expectTerminalConnected(page);
     await expect(surfaceOf(page, sessionId)).toBeVisible();
     expect(pageErrors).toEqual([]);
+  });
+
+  test.describe('桌面文件列表', () => {
+    test.use({ ...devices['Desktop Chrome'], hasTouch: false });
+
+    test('桌面列表 hover 时仍有下载按钮', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      const sessionId = await openMobileTerminal(page);
+      await page.goto(`/#/sandboxes/${SANDBOX_NAME}/${sessionId}/files`);
+
+      const row = page.getByTestId('page-file-browser-row').first();
+      const download = row.getByTestId('page-file-browser-row-download-button');
+      await expect(row).toBeVisible();
+      await row.hover();
+      await expect(download).toBeVisible();
+    });
   });
 });

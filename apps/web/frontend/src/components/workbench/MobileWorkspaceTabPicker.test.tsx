@@ -35,9 +35,15 @@ describe('MobileWorkspaceTabPicker', () => {
   it('渲染当前沙箱全部会话与 Obsidian，且 Obsidian 没有关闭按钮', () => {
     renderPicker();
     const list = screen.getByTestId('page-mobile-workspace-tab-picker-list');
-    expect(within(list).getByTestId('page-mobile-workspace-tab-picker-obsidian')).toBeTruthy();
+    const obsidian = within(list).getByTestId('page-mobile-workspace-tab-picker-obsidian');
+    expect(within(obsidian).getByTestId('page-mobile-workspace-tab-picker-obsidian-logo')).toBeTruthy();
+    expect(within(obsidian).queryByTestId('page-mobile-workspace-tab-picker-session-lifecycle')).toBeNull();
     expect(within(list).getAllByTestId('page-mobile-workspace-tab-picker-session')).toHaveLength(2);
     expect(within(list).getAllByTestId('page-mobile-workspace-tab-picker-close')).toHaveLength(2);
+    for (const session of within(list).getAllByTestId('page-mobile-workspace-tab-picker-session')) {
+      expect(within(session).getByTestId('page-mobile-workspace-tab-picker-session-lifecycle')).toBeTruthy();
+      expect(within(session).getByTestId('page-mobile-workspace-tab-picker-close')).toBeTruthy();
+    }
     expect(within(list).getByText('终端 1')).toBeTruthy();
     expect(within(list).getByText('终端 2')).toBeTruthy();
   });

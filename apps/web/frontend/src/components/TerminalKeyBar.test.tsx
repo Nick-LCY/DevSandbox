@@ -92,6 +92,28 @@ describe('TerminalKeyBar', () => {
     expect(bar.className).toContain('grid');
     expect(bar.className).not.toContain('fixed');
     expect(bar.className).toContain('shrink-0');
+    const backspace = screen.getByTestId('terminal-key-Backspace');
+    expect(backspace.className).toContain('inline-flex');
+    expect(backspace.className).toContain('items-center');
+    expect(backspace.className).toContain('justify-center');
+    expect(backspace.querySelector('svg')).toBeTruthy();
+    const keyboardToggle = screen.getByTestId('page-terminal-keyboard-toggle');
+    expect(keyboardToggle.className).toContain('grid');
+    expect(keyboardToggle.className).toContain('place-items-center');
+  });
+
+  it('文字功能键保留原有结构与尺寸类，不因图标居中修复改变文字基线', () => {
+    renderBar();
+    for (const key of ['Escape', 'ctrl', 'shift', 'Tab', 'Enter']) {
+      const button = screen.getByTestId(`terminal-key-${key}`);
+      expect(button.className).not.toContain('inline-flex');
+      expect(button.className).toContain('min-h-8');
+      expect(button.className).toContain('min-w-8');
+      expect(button.className).toContain('px-1');
+      expect(button.className).toContain('text-[13px]');
+      expect(button.className).toContain('font-medium');
+      expect(button.querySelector('svg')).toBeNull();
+    }
   });
 
   it('键盘开关表达状态、点击回调且触控目标至少 32px', () => {

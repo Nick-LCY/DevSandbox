@@ -1,5 +1,6 @@
 import { ChevronDown, File, FolderTree, Monitor, Network } from 'lucide-react';
 
+import obsidianLogoUrl from '../../assets/brand/obsidian.svg';
 import { cn } from '../../lib/cn';
 import type { WorkspaceView } from '../../lib/router';
 import { dotClass, type TerminalTabItem } from './TerminalTabs';
@@ -40,7 +41,21 @@ export function MobileWorkspaceTabs({
         className="flex min-w-0 flex-1 items-center gap-2 px-1"
         data-testid="page-mobile-workspace-tabs-current"
       >
-        <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', dotClass(state))} />
+        {obsidian ? (
+          <img
+            src={obsidianLogoUrl}
+            alt=""
+            aria-hidden="true"
+            data-testid="page-mobile-workspace-tabs-obsidian-logo"
+            className="size-[14px] shrink-0"
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            data-testid="page-mobile-workspace-tabs-lifecycle"
+            className={cn('size-2 shrink-0 rounded-full', dotClass(state))}
+          />
+        )}
         <span className="min-w-0 truncate text-foreground">{label}</span>
       </div>
       <button

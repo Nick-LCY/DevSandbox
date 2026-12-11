@@ -1,5 +1,6 @@
 import { Loader2, X } from 'lucide-react';
 
+import obsidianLogoUrl from '../../assets/brand/obsidian.svg';
 import { cn } from '../../lib/cn';
 import type { WorkspaceView } from '../../lib/router';
 import { ModalShell } from './ModalShell';
@@ -90,7 +91,13 @@ export function MobileWorkspaceTabPicker({
             'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
           )}
         >
-          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-status-running" />
+          <img
+            src={obsidianLogoUrl}
+            alt=""
+            aria-hidden="true"
+            data-testid="page-mobile-workspace-tab-picker-obsidian-logo"
+            className="size-[14px] shrink-0"
+          />
           <span className="min-w-0 flex-1 truncate">Obsidian</span>
         </button>
         {tabs.map((tab) => (
@@ -107,7 +114,11 @@ export function MobileWorkspaceTabPicker({
                 : 'text-foreground hover:bg-muted',
             )}
           >
-            <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', dotClass(tab.state))} />
+            <span
+              aria-hidden="true"
+              data-testid="page-mobile-workspace-tab-picker-session-lifecycle"
+              className={cn('size-2 shrink-0 rounded-full', dotClass(tab.state))}
+            />
             <button
               type="button"
               role="option"

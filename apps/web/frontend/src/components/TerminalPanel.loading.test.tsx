@@ -34,7 +34,11 @@ vi.mock('./LazyLoadBoundary', () => ({
 import { TerminalPanel } from './TerminalPanel';
 import { ToastProvider } from './Toast';
 
-function renderPanel(activeSessionId: string | null) {
+function renderPanel(
+  activeSessionId: string | null,
+  mobile = false,
+  mobileView: 'terminal' | 'obsidian' | 'tree' | 'files' = 'terminal',
+) {
   return render(
     <ToastProvider>
       <TerminalPanel
@@ -42,6 +46,8 @@ function renderPanel(activeSessionId: string | null) {
         sandboxRunning
         activeSessionId={activeSessionId}
         onActiveSessionChange={vi.fn()}
+        mobile={mobile}
+        mobileView={mobileView}
       />
     </ToastProvider>,
   );
@@ -63,6 +69,28 @@ describe('TerminalPanel 懒加载 fallback', () => {
     expect(fallback.getAttribute('role')).toBe('status');
     expect(fallback.getAttribute('aria-live')).toBe('polite');
     expect(fallback.getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('手机 Obsidian fallback 铺满且没有圆角与外边框，桌面形态保持原样', async () => {
+    mocks.listTerminalSessions.mockResolvedValue([]);
+    renderPanel(null, true, 'obsidian');
+
+    const mobileFallback = await screen.findByTestId('page-sandbox-detail-obsidian-loading');
+    expect(mobileFallback.className).toContain('h-full');
+    expect(mobileFallback.className).toContain('w-full');
+    expect(mobileFallback.className).toContain('rounded-none');
+    expect(mobileFallback.className).toContain('border-0');
+    expect(mobileFallback.className).not.toContain('rounded-xl');
+    expect(mobileFallback.className).not.toContain('border-border');
+
+    cleanup();
+    mocks.listTerminalSessions.mockResolvedValue([]);
+    renderPanel(null);
+    fireEvent.click(await screen.findByTestId('page-sandbox-detail-obsidian-tab-select'));
+    const desktopFallback = await screen.findByTestId('page-sandbox-detail-obsidian-loading');
+    expect(desktopFallback.className).toContain('rounded-xl');
+    expect(desktopFallback.className).toContain('border');
+    expect(desktopFallback.className).toContain('border-border');
   });
 
   it('文件窗格 fallback 是可访问的加载状态', async () => {

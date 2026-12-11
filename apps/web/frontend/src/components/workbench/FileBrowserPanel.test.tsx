@@ -314,6 +314,80 @@ describe('列表与导航', () => {
     expect(list.contains(screen.getByText('名称'))).toBe(false);
   });
 
+  it.each([false, true] as const)('列表首行返回上一级：%s 端可回父目录，根目录隐藏', async (mobile) => {
+    mocks.listFiles.mockResolvedValue([entry({ name: 'a.txt' })]);
+    renderPanel({ mobile });
+
+    const parent = await waitFor(() => screen.getByTestId('page-file-browser-parent-row'));
+    expect(screen.getByTestId('page-file-browser-list').firstElementChild).toBe(parent);
+
+    fireEvent.click(parent);
+    await waitFor(() => expect(mocks.listFiles).toHaveBeenLastCalledWith('demo-01', '/home'));
+
+    fireEvent.click(crumbAt(-1));
+    await waitFor(() => expect(mocks.listFiles).toHaveBeenLastCalledWith('demo-01', '/'));
+    expect(screen.queryByTestId('page-file-browser-parent-row')).toBeNull();
+  });
+
+  it.each([
+    ['/home/acc-demo/', '/home', 'mouse'],
+    ['/home/acc-demo/', '/home', 'enter'],
+    ['/home/acc-demo/', '/home', 'space'],
+    ['/one', '/', 'mouse'],
+    ['/one', '/', 'enter'],
+    ['/one', '/', 'space'],
+    ['/a//b///', '/a', 'mouse'],
+    ['/a//b///', '/a', 'enter'],
+    ['/a//b///', '/a', 'space'],
+  ] as const)('返回项：%s 通过 %s 激活只读取一次父目录 %s', async (path, parentPath, activation) => {
+    renderPanel({ workdir: path });
+
+    const parent = await screen.findByTestId('page-file-browser-parent-row');
+    expect(parent.getAttribute('aria-label')).toBe('返回上一级');
+    expect(screen.getByTestId('page-file-browser-list').firstElementChild).toBe(parent);
+
+    if (activation === 'mouse') {
+      fireEvent.click(parent);
+    } else {
+      fireEvent.keyDown(parent, { key: activation === 'enter' ? 'Enter' : ' ' });
+    }
+
+    await waitFor(() =>
+      expect(mocks.listFiles).toHaveBeenCalledWith('demo-01', parentPath),
+    );
+    expect(
+      mocks.listFiles.mock.calls.filter(([, directory]) => directory === parentPath),
+    ).toHaveLength(1);
+  });
+
+  it('根目录不渲染返回上一级项', async () => {
+    renderPanel({ workdir: '/' });
+    await waitFor(() => expect(mocks.listFiles).toHaveBeenCalledWith('demo-01', '/'));
+    expect(screen.queryByTestId('page-file-browser-parent-row')).toBeNull();
+  });
+
+  it('列表读取中返回项仍在首位且可用', async () => {
+    mocks.listFiles.mockReturnValue(new Promise(() => {}));
+    renderPanel({ workdir: '/one' });
+
+    const parent = screen.getByTestId('page-file-browser-parent-row');
+    expect(screen.getByTestId('page-file-browser-list').firstElementChild).toBe(parent);
+    fireEvent.keyDown(parent, { key: 'Enter' });
+    expect(mocks.listFiles).toHaveBeenCalledWith('demo-01', '/');
+  });
+
+  it('列表读取失败返回项仍在首位且可用', async () => {
+    mocks.listFiles.mockRejectedValue(new Error('读取失败'));
+    renderPanel({ workdir: '/one' });
+
+    const error = await screen.findByTestId('page-file-browser-error');
+    const parent = screen.getByTestId('page-file-browser-parent-row');
+    expect(error).toBeTruthy();
+    expect(screen.getByTestId('page-file-browser-list').firstElementChild).toBe(parent);
+    fireEvent.keyDown(parent, { key: ' ' });
+    await waitFor(() => expect(mocks.listFiles).toHaveBeenCalledWith('demo-01', '/'));
+  });
+
   it('面包屑父级可点击，点上级目录重新读取列表', async () => {
     renderPanel();
     expect(screen.getAllByTestId('page-file-browser-crumb')).toHaveLength(3);
@@ -2029,6 +2103,8 @@ describe('预览（窗格内的第二视图）', () => {
     const empty = await waitFor(() => screen.getByTestId('page-file-preview-unsupported'));
     expect(empty.textContent).toContain('二进制文件无法预览');
     expect(screen.queryByTestId('page-file-preview-body')).toBeNull();
+    expect(screen.queryByTestId('page-file-preview-toolbar-download-button')).toBeNull();
+
     // 按钮是描边样式（border + background 类，不是主色实心）
     const downloadButton = screen.getByTestId('page-file-preview-download-button');
     expect(downloadButton.textContent).toBe('下载文件');
@@ -2040,6 +2116,59 @@ describe('预览（窗格内的第二视图）', () => {
     fireEvent.click(downloadButton);
     await waitFor(() => expect(mocks.downloadFile).toHaveBeenCalledTimes(1));
     expect(mocks.downloadFile.mock.calls[0][1]).toBe('/home/acc-demo/a.bin');
+  });
+
+  it('文本预览工具栏下载按钮在复制按钮左侧，点击下载且不触发行预览', async () => {
+    mocks.listFiles.mockResolvedValue([entry({ name: 'a.txt', size: 5 })]);
+    mocks.readFile.mockResolvedValue({
+      text: 'hello',
+      binary: false,
+      size: 5,
+      bytes: 5,
+      truncated: false,
+    } satisfies ReadFileResult);
+    renderPanel();
+    await waitFor(() => expect(screen.getAllByTestId('page-file-browser-row')).toHaveLength(1));
+
+    fireEvent.click(fileRowOf('a.txt'));
+    await waitFor(() => expect(screen.getByTestId('page-file-preview-body')).toBeTruthy());
+    const toolbar = screen.getByTestId('page-file-preview').firstElementChild as HTMLElement;
+    const downloadButton = screen.getByTestId('page-file-preview-toolbar-download-button') as HTMLButtonElement;
+    const copyButton = screen.getByTestId('page-file-preview-copy-button') as HTMLButtonElement;
+    expect(Array.from(toolbar.querySelectorAll('button'))).toContain(downloadButton);
+    expect(Array.from(toolbar.querySelectorAll('button')).indexOf(downloadButton)).toBeLessThan(
+      Array.from(toolbar.querySelectorAll('button')).indexOf(copyButton),
+    );
+
+    fireEvent.click(downloadButton);
+    await waitFor(() => expect(mocks.downloadFile).toHaveBeenCalledTimes(1));
+    expect(mocks.downloadFile.mock.calls[0][1]).toBe('/home/acc-demo/a.txt');
+    expect(mocks.readFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('桌面形态：预览工具栏下载走原生保存链路，重复点击只启动一次', async () => {
+    mocks.listFiles.mockResolvedValue([entry({ name: 'a.txt', kind: 'file', size: 5 })]);
+    mocks.readFile.mockResolvedValue({
+      text: 'hello',
+      binary: false,
+      size: 5,
+      bytes: 5,
+      truncated: false,
+    } satisfies ReadFileResult);
+    desktopMocks.pickDownloadPath.mockResolvedValue('C:\\Users\\me\\a.txt');
+
+    renderPanel({ desktop: true });
+    await waitFor(() => expect(screen.getAllByTestId('page-file-browser-row')).toHaveLength(1));
+    fireEvent.click(fileRowOf('a.txt'));
+    await screen.findByTestId('page-file-preview-body');
+
+    const download = screen.getByTestId('page-file-preview-toolbar-download-button');
+    fireEvent.click(download);
+    fireEvent.click(download);
+
+    await waitFor(() => expect(desktopMocks.pickDownloadPath).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(desktopMocks.downloadToDisk).toHaveBeenCalledTimes(1));
+    expect(mocks.downloadFile).not.toHaveBeenCalled();
   });
 
   it('非 UTF-8（解码失败）：同样按「无法展示」处理（空态 + 下载钮）', async () => {
@@ -2212,7 +2341,7 @@ describe('预览（窗格内的第二视图）', () => {
    * 组件测试里复现与 dev 环境完全相同的行为；**不要**因为「应用根已经有
    * StrictMode 了」而删掉这层包裹或本用例。
    */
-  it('移动端文件下载按钮常显，目录没有下载按钮且下载点击不进入预览', async () => {
+  it('移动端列表不显示下载按钮，点击文件行进入预览；目录没有下载按钮', async () => {
     mocks.listFiles.mockResolvedValue([
       entry({ name: 'a.txt', kind: 'file' }),
       entry({ name: 'sub', kind: 'dir', size: 0 }),
@@ -2220,12 +2349,16 @@ describe('预览（窗格内的第二视图）', () => {
     renderPanel({ mobile: true });
     await waitFor(() => expect(screen.getAllByTestId('page-file-browser-row')).toHaveLength(2));
 
-    const button = downloadButtonOf('a.txt');
-    expect(classTokens(button)).toContain('opacity-100');
+    expect(screen.queryByTestId('page-file-pane-collapse-button')).toBeNull();
+    const pane = screen.getByTestId('page-file-pane-content');
+    expect(classTokens(pane)).not.toContain('rounded-r-xl');
+    expect(classTokens(pane)).not.toContain('border');
+
+    expect(screen.queryByTestId('page-file-browser-row-download-button')).toBeNull();
     expect(within(rowOf('sub')).queryByTestId('page-file-browser-row-download-button')).toBeNull();
-    fireEvent.click(button);
-    await waitFor(() => expect(mocks.downloadFile).toHaveBeenCalledTimes(1));
-    expect(mocks.readFile).not.toHaveBeenCalled();
+    fireEvent.click(rowOf('a.txt'));
+    await waitFor(() => expect(mocks.readFile).toHaveBeenCalledTimes(1));
+    expect(mocks.downloadFile).not.toHaveBeenCalled();
   });
 
   it('桌面端下载按钮仍使用 hover 显示类', async () => {

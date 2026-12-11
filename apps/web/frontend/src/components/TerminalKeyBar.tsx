@@ -188,7 +188,7 @@ export function TerminalKeyBar({
     >
       <button
         type="button"
-        className="absolute left-1/2 top-0 z-10 min-h-8 min-w-8 -translate-x-1/2 -translate-y-1/2 rounded-full border border-primary bg-card px-3 text-xs font-medium text-foreground shadow-md active:bg-muted"
+        className="absolute left-1/2 top-0 z-10 grid min-h-8 min-w-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-primary bg-card px-3 text-xs font-medium text-foreground shadow-md active:bg-muted"
         data-testid="page-terminal-keyboard-toggle"
         aria-label={keyboardOpen ? '隐藏键盘' : '显示键盘'}
         aria-pressed={keyboardOpen}
@@ -207,6 +207,7 @@ export function TerminalKeyBar({
             type="button"
             className={cn(
               'min-h-8 min-w-8 touch-manipulation rounded-md border px-1 text-[13px] font-medium',
+              Icon && 'inline-flex items-center justify-center',
               modifier
                 ? 'border-primary bg-primary text-primary-foreground shadow-sm active:bg-primary/90'
                 : 'border-border bg-background text-foreground active:bg-muted',

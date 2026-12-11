@@ -40,6 +40,19 @@ describe('MobileWorkspaceTabs', () => {
     expect(screen.getByTestId('page-mobile-workspace-tabs-secondary').getAttribute('aria-pressed')).toBe('false');
   });
 
+  it('切到 Obsidian 显示本地 logo，不显示终端生命周期圆点', () => {
+    renderTabs({ view: 'obsidian' });
+    expect(screen.getByTestId('page-mobile-workspace-tabs-obsidian-logo')).toBeTruthy();
+    expect(screen.queryByTestId('page-mobile-workspace-tabs-lifecycle')).toBeNull();
+    expect(screen.getByTestId('page-mobile-workspace-tabs-current').textContent).toContain('Obsidian');
+  });
+
+  it('终端会话仍显示生命周期圆点', () => {
+    renderTabs();
+    expect(screen.getByTestId('page-mobile-workspace-tabs-lifecycle')).toBeTruthy();
+    expect(screen.queryByTestId('page-mobile-workspace-tabs-obsidian-logo')).toBeNull();
+  });
+
   it('标记当前视图并回调主视图、次视图、标签切换', () => {
     const props = renderTabs({ view: 'files' });
     expect(screen.getByTestId('page-mobile-workspace-tabs-secondary').getAttribute('data-active')).toBe('true');

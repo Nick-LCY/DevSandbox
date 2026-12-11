@@ -39,6 +39,7 @@ import {
   formatFileSize,
   joinContainerPath,
   normalizeContainerPath,
+  parentContainerPath,
   parseContentDispositionFilename,
   resolveEntryIcon,
   resolveFileIconName,
@@ -77,7 +78,7 @@ interface FileBrowserPanelProps {
   onToggleCollapsed: () => void;
   /** 是否运行在桌面壳里（桌面形态下载 = 原生保存框 + Rust 落盘，见 `desktop-file.ts`）。 */
   desktop: boolean;
-  /** 移动端文件下载按钮常显；桌面端仍仅 hover / focus 显示。 */
+  /** 移动端隐藏列表行下载按钮；文本预览工具栏与不支持预览空态仍提供下载。 */
   mobile?: boolean;
 }
 
@@ -336,6 +337,21 @@ function FilePreviewView({
         >
           {formatFileSize(target.size)}
         </span>
+        {view.status !== 'unsupported' && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onDownload();
+            }}
+            title="下载"
+            aria-label="下载"
+            data-testid="page-file-preview-toolbar-download-button"
+            className={toolButton}
+          >
+            <Download className="size-4" aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onCopy}
@@ -831,7 +847,12 @@ export function FileBrowserPanel({
     goToPath('/');
   }, [goToPath]);
 
+  const navigateToParent = useCallback((): void => {
+    goToPath(parentContainerPath(pathRef.current));
+  }, [goToPath]);
+
   const segments = splitContainerPath(path);
+  const hasParentDirectory = segments.length > 0;
 
   /* ---------------------------------------------------------- 面包屑排版 */
 
@@ -1774,7 +1795,10 @@ export function FileBrowserPanel({
   if (collapsed) {
     return (
       <div
-        className="flex h-full min-h-0 w-full flex-col items-center overflow-hidden rounded-r-xl border border-border bg-card pt-2"
+        className={cn(
+          'flex h-full min-h-0 w-full flex-col items-center overflow-hidden bg-card pt-2',
+          mobile ? 'rounded-none border-0' : 'rounded-r-xl border border-border',
+        )}
         data-testid="page-file-pane-collapsed"
       >
         <button
@@ -1800,7 +1824,10 @@ export function FileBrowserPanel({
         下方列表整块直通滚动贴满窗格。
       */}
       <div
-        className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-r-xl border border-border bg-card"
+        className={cn(
+          'flex h-full min-h-0 w-full flex-col overflow-hidden bg-card',
+          mobile ? 'rounded-none border-0' : 'rounded-r-xl border border-border',
+        )}
         data-testid="page-file-pane-content"
       >
         {/*
@@ -1813,16 +1840,18 @@ export function FileBrowserPanel({
               复验修复轮·第二批 #1：折叠钮从工具条右端移到**最左**——窗格自身的
               开关与列表操作分开，右端让给「上传」。
             */}
-            <button
-              type="button"
-              onClick={onToggleCollapsed}
-              title="折叠文件窗格"
-              aria-label="折叠文件窗格"
-              data-testid="page-file-pane-collapse-button"
-              className="grid size-8 flex-none place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-            >
-              <PanelRightClose className="size-4" aria-hidden="true" />
-            </button>
+            {!mobile && (
+              <button
+                type="button"
+                onClick={onToggleCollapsed}
+                title="折叠文件窗格"
+                aria-label="折叠文件窗格"
+                data-testid="page-file-pane-collapse-button"
+                className="grid size-8 flex-none place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+              >
+                <PanelRightClose className="size-4" aria-hidden="true" />
+              </button>
+            )}
             <nav
               aria-label="路径"
               data-testid="page-file-browser-crumbs"
@@ -2107,6 +2136,34 @@ export function FileBrowserPanel({
               className="min-h-0 flex-1 overflow-y-auto"
             >
 
+            {hasParentDirectory && (
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={navigateToParent}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    navigateToParent();
+                  }
+                }}
+                data-testid="page-file-browser-parent-row"
+                data-name=".."
+                aria-label="返回上一级"
+                className={cn(
+                  rowGrid,
+                  'cursor-pointer border-b border-border px-3 py-2 transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+                )}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <ArrowLeft className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="truncate text-[13px]">返回上一级</span>
+                </div>
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+              </div>
+            )}
+
             {loading && entries.length === 0 && (
               <div
                 data-testid="page-file-browser-loading"
@@ -2297,6 +2354,7 @@ export function FileBrowserPanel({
                           目录行一样没有下载钮，原本「非文件行也隐藏时间、却没
                           有任何按钮」是个死角。
                         */
+                        !mobile &&
                         entry.kind === 'file' &&
                           'transition-opacity duration-150 group-hover:opacity-0',
                       )}
@@ -2311,7 +2369,7 @@ export function FileBrowserPanel({
                         浮现按钮；
                       - 它盖在修改时间那一格上，hover 时时间文字淡出，不叠字。
                     */}
-                    {entry.kind === 'file' && (
+                    {entry.kind === 'file' && !mobile && (
                       <button
                         type="button"
                         title="下载"
@@ -2325,8 +2383,7 @@ export function FileBrowserPanel({
                           event.stopPropagation();
                         }}
                         className={cn(
-                          'absolute right-0 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md text-muted-foreground transition-opacity duration-150 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
-                          mobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+                          'absolute right-0 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md text-muted-foreground transition-opacity duration-150 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none opacity-0 group-hover:opacity-100',
                         )}
                       >
                         <Download className="size-3.5" aria-hidden="true" />

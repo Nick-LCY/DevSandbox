@@ -759,7 +759,10 @@ function WorkbenchView({
     );
 
     return (
-      <MobileWorkbenchShell onMenuClick={() => navigate({ name: 'sandboxes' })}>
+      <MobileWorkbenchShell
+        onMenuClick={() => navigate({ name: 'sandboxes' })}
+        sandboxName={selectedName}
+      >
         {mobileRoutePage}
       </MobileWorkbenchShell>
     );

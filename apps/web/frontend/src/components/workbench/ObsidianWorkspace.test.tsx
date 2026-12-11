@@ -519,6 +519,111 @@ describe('更改根与选中态', () => {
     expect(mocks.listFiles).toHaveBeenCalledWith('demo', '/vault-two');
   });
 
+  it('手机预览态换根后取消：回预览并保留旧阅读栈与存储；离开树时复位引导态', async () => {
+    mockReaderVault();
+    writeStoredVaultRoot('demo', ROOT);
+    writeStoredSelection('demo', {
+      path: '/vault/index.md',
+      name: 'index.md',
+      size: READER_INDEX.length,
+    });
+
+    let currentView: 'preview' | 'tree' = 'preview';
+    let rendered: ReturnType<typeof renderWorkspace>;
+    const rerenderView = (next: 'preview' | 'tree') => {
+      currentView = next;
+      rendered.rerender(
+        <ToastProvider>
+          <ObsidianWorkspace
+            sandbox="demo"
+            workdir="/work"
+            mobile
+            mobileView={currentView}
+            onMobileViewChange={rerenderView}
+          />
+        </ToastProvider>,
+      );
+    };
+    rendered = renderWorkspace({
+      mobile: true,
+      mobileView: currentView,
+      onMobileViewChange: rerenderView,
+    });
+
+    await screen.findByTestId('page-sandbox-detail-obsidian-preview-title');
+    fireEvent.click(await wikilinkOf('target'));
+    await waitFor(() =>
+      expect(screen.getByTestId('page-sandbox-detail-obsidian-preview-title').textContent).toBe(
+        'target.md',
+      ),
+    );
+
+    fireEvent.click(screen.getByTestId('page-sandbox-detail-obsidian-preview-change-root-button'));
+    expect(currentView).toBe('tree');
+    expect(await screen.findByTestId('page-sandbox-detail-obsidian-root-input')).toBeTruthy();
+
+    // 主视图按钮离开 tree：未完成的换根引导不能污染回来的预览态。
+    rerenderView('preview');
+    expect(
+      (await screen.findByTestId('page-sandbox-detail-obsidian-preview-title')).textContent,
+    ).toContain('target.md');
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-root-cancel-button')).toBeNull();
+    expect(screen.getByTestId('page-sandbox-detail-obsidian-preview-back-button')).toBeTruthy();
+
+    // 再次从预览进入换根，取消应回预览且不清掉旧根 / 阅读栈。
+    fireEvent.click(screen.getByTestId('page-sandbox-detail-obsidian-preview-change-root-button'));
+    expect(await screen.findByTestId('page-sandbox-detail-obsidian-root-cancel-button')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('page-sandbox-detail-obsidian-root-cancel-button'));
+    await waitFor(() =>
+      expect(screen.getByTestId('page-sandbox-detail-obsidian-preview-title').textContent).toBe(
+        'target.md',
+      ),
+    );
+    expect(readStoredVaultRoot('demo')).toBe(ROOT);
+    expect(readStoredSelection('demo')?.path).toBe('/vault/target.md');
+    expect(screen.getByTestId('page-sandbox-detail-obsidian-preview-back-button')).toBeTruthy();
+  });
+
+  it('手机树视图换根后取消：回树并保留旧根与展开态存储', async () => {
+    mockVault();
+    writeStoredVaultRoot('demo', ROOT);
+    writeStoredExpandedPaths('demo', ['/vault/notes']);
+
+    renderWorkspace({ mobile: true, mobileView: 'tree' });
+    await screen.findByTestId('page-sandbox-detail-obsidian-vault-root');
+    await waitFor(() =>
+      expect(treeNode('page-sandbox-detail-obsidian-tree-file', '/vault/notes/daily.md')).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByTestId('page-sandbox-detail-obsidian-change-root-button'));
+    expect(await screen.findByTestId('page-sandbox-detail-obsidian-root-cancel-button')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('page-sandbox-detail-obsidian-root-cancel-button'));
+
+    expect(await screen.findByTestId('page-sandbox-detail-obsidian-vault-tree')).toBeTruthy();
+    expect(screen.getByTestId('page-sandbox-detail-obsidian-vault-root').textContent).toBe(
+      'vault 根：/vault',
+    );
+    expect(readStoredVaultRoot('demo')).toBe(ROOT);
+    expect(readStoredExpandedPaths('demo')).toEqual(['/vault/notes']);
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-root-input')).toBeNull();
+  });
+
+  it('手机树视图点击「更改」展开并聚焦输入框，不重复导航', async () => {
+    mockVault();
+    writeStoredVaultRoot('demo', ROOT);
+    const onMobileViewChange = vi.fn();
+
+    renderWorkspace({ mobile: true, mobileView: 'tree', onMobileViewChange });
+    await screen.findByTestId('page-sandbox-detail-obsidian-vault-root');
+
+    fireEvent.click(screen.getByTestId('page-sandbox-detail-obsidian-change-root-button'));
+    const input = await screen.findByTestId('page-sandbox-detail-obsidian-root-input');
+    expect((input as HTMLInputElement).value).toBe(ROOT);
+    expect(document.activeElement).toBe(input);
+    expect(onMobileViewChange).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-vault-tree')).toBeNull();
+  });
+
   it('换到更小的根：旧根下的展开项被裁掉（state + 存储），不再列举界外目录', async () => {
     mockVault();
     writeStoredVaultRoot('demo', ROOT);

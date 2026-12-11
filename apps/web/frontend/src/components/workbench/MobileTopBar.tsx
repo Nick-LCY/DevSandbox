@@ -2,10 +2,13 @@ import { Menu } from 'lucide-react';
 
 interface MobileTopBarProps {
   onMenuClick: () => void;
+  sandboxName?: string | null;
 }
 
-/** 手机工作台常驻顶栏。标题固定，菜单入口由外层决定打开哪条手机路由。 */
-export function MobileTopBar({ onMenuClick }: MobileTopBarProps) {
+/** 手机工作台常驻顶栏。标题取当前沙箱，菜单入口由外层决定打开哪条手机路由。 */
+export function MobileTopBar({ onMenuClick, sandboxName = null }: MobileTopBarProps) {
+  const title = sandboxName || '沙箱控制台';
+
   return (
     <header
       className="max-desktop:flex max-desktop:h-11 max-desktop:shrink-0 max-desktop:items-center max-desktop:border-b max-desktop:border-primary-hover max-desktop:bg-primary max-desktop:px-1 max-desktop:text-primary-foreground"
@@ -20,8 +23,12 @@ export function MobileTopBar({ onMenuClick }: MobileTopBarProps) {
       >
         <Menu className="size-5" aria-hidden="true" />
       </button>
-      <h1 className="max-desktop:min-w-0 max-desktop:flex-1 max-desktop:truncate max-desktop:text-center max-desktop:text-[14px] max-desktop:font-medium">
-        沙箱控制台
+      <h1
+        title={title}
+        aria-label={title}
+        className="max-desktop:min-w-0 max-desktop:flex-1 max-desktop:truncate max-desktop:text-center max-desktop:text-[14px] max-desktop:font-medium"
+      >
+        {title}
       </h1>
       <div aria-hidden="true" className="max-desktop:size-8 max-desktop:shrink-0" />
     </header>

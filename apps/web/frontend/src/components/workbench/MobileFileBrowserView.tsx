@@ -23,7 +23,7 @@ export function MobileFileBrowserView({
         load={LazyFileBrowserPanel}
         fallback={
           <div
-            className="flex min-h-0 min-w-0 flex-1 items-center justify-center border border-border bg-card"
+            className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-card"
             role="status"
             aria-busy="true"
           />

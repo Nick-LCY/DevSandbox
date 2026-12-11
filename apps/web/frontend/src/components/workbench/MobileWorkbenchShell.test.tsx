@@ -72,4 +72,21 @@ describe('MobileWorkbenchShell', () => {
     expect(screen.getByTestId('page-sandbox-detail-terminal-tabs')).toBeTruthy();
     expect(screen.getByTestId('page-sandbox-detail-terminal-tab')).toBeTruthy();
   });
+
+  it('把当前沙箱名传给手机顶栏，未选中时回退控制台标题', () => {
+    render(
+      <MobileWorkbenchShell onMenuClick={vi.fn()} sandboxName="selected-sandbox">
+        <div />
+      </MobileWorkbenchShell>,
+    );
+    expect(screen.getByRole('heading', { name: 'selected-sandbox' })).toBeTruthy();
+
+    cleanup();
+    render(
+      <MobileWorkbenchShell onMenuClick={vi.fn()} sandboxName={null}>
+        <div />
+      </MobileWorkbenchShell>,
+    );
+    expect(screen.getByRole('heading', { name: '沙箱控制台' })).toBeTruthy();
+  });
 });

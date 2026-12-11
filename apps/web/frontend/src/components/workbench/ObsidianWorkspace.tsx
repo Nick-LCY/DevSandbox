@@ -325,6 +325,8 @@ interface ObsidianPreviewViewProps {
   stackLength: number;
   changingRoot: boolean;
   onboarding: ReactNode;
+  mobile: boolean;
+  onChangeRoot: () => void;
   onBack: () => void;
   onOpenTarget: (target: VaultSelectedFile) => void;
 }
@@ -339,6 +341,8 @@ function ObsidianPreviewView({
   stackLength,
   changingRoot,
   onboarding,
+  mobile,
+  onChangeRoot,
   onBack,
   onOpenTarget,
 }: ObsidianPreviewViewProps) {
@@ -348,6 +352,18 @@ function ObsidianPreviewView({
       data-testid="page-sandbox-detail-obsidian-preview"
       data-selected-path={selected?.path ?? ''}
     >
+      {mobile && selected === null && !changingRoot && (
+        <div className={cn(OBSIDIAN_HEADER_CLASS, 'justify-end px-3')}>
+          <button
+            type="button"
+            onClick={onChangeRoot}
+            data-testid="page-sandbox-detail-obsidian-preview-change-root-button"
+            className="shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            更改
+          </button>
+        </div>
+      )}
       {changingRoot ? (
         onboarding
       ) : selected === null ? (
@@ -367,6 +383,7 @@ function ObsidianPreviewView({
           canGoBack={stackLength > 1}
           onBack={onBack}
           onOpenTarget={onOpenTarget}
+          onChangeRoot={mobile ? onChangeRoot : undefined}
         />
       )}
     </section>
@@ -396,6 +413,12 @@ export function ObsidianWorkspace({
   const [draftPath, setDraftPath] = useState('');
   /** 是否处在「更改根」的引导态（根还在，但右栏切回引导态）。 */
   const [changingRoot, setChangingRoot] = useState(false);
+  /** 手机端切换到树视图后，换根输入框的焦点目标。 */
+  const rootInputRef = useRef<HTMLInputElement | null>(null);
+  /** 手机换根前的视图：取消时回到进入换根引导态前的位置。 */
+  const mobileViewBeforeRootChangeRef = useRef<ObsidianMobileView | null>(null);
+  /** 只在手机视图真正离开 tree 时收掉未完成的换根引导。 */
+  const previousMobileViewRef = useRef<ObsidianMobileView>(mobileView);
   /**
    * 预览历史栈（**栈顶 = 当前在读的文件**）。
    *
@@ -608,6 +631,22 @@ export function ObsidianWorkspace({
     }
   }, [mobile, mobileView, onMobileViewChange, root]);
 
+  /** 换根入口展开后，把焦点交给手机端树视图里的路径输入框。 */
+  useEffect(() => {
+    if (mobile && changingRoot && mobileView === 'tree') {
+      rootInputRef.current?.focus();
+    }
+  }, [changingRoot, mobile, mobileView]);
+
+  useEffect(() => {
+    const previous = previousMobileViewRef.current;
+    previousMobileViewRef.current = mobileView;
+    if (mobile && changingRoot && previous !== mobileView && mobileView !== 'tree') {
+      setChangingRoot(false);
+      mobileViewBeforeRootChangeRef.current = null;
+    }
+  }, [changingRoot, mobile, mobileView]);
+
   /** 真正落到栈上（**大文件已经确认过**才走到这里）。 */
   const applyOpen = useCallback(
     (next: VaultSelectedFile, push: boolean) => {
@@ -690,15 +729,32 @@ export function ObsidianWorkspace({
       setRoot(normalized);
       setDraftPath('');
       setChangingRoot(false);
+      mobileViewBeforeRootChangeRef.current = null;
     },
     [sandbox],
   );
 
-  /** 「更改」：回引导态并预填原根。 */
+  /** 「更改」：回引导态并预填原根；手机预览态先切到承载输入框的树视图。 */
   const changeRoot = useCallback(() => {
     setDraftPath(root ?? '');
     setChangingRoot(true);
-  }, [root]);
+    if (mobile) {
+      mobileViewBeforeRootChangeRef.current = mobileView;
+    }
+    if (mobile && mobileView !== 'tree') {
+      onMobileViewChange?.('tree');
+    }
+  }, [mobile, mobileView, onMobileViewChange, root]);
+
+  /** 手机取消换根：保留根、阅读栈、展开态与存储，只退出引导并回原视图。 */
+  const cancelChangeRoot = useCallback(() => {
+    setChangingRoot(false);
+    const previousView = mobileViewBeforeRootChangeRef.current;
+    mobileViewBeforeRootChangeRef.current = null;
+    if (mobile && previousView !== null && previousView !== mobileView) {
+      onMobileViewChange?.(previousView);
+    }
+  }, [mobile, mobileView, onMobileViewChange]);
 
   /** 引导态「打开」：路径非法时按钮本就是禁用的，这里再兜一次。 */
   const submitDraft = useCallback(() => {
@@ -832,6 +888,7 @@ export function ObsidianWorkspace({
         </button>
         <div className="flex w-full items-center gap-2">
           <input
+            ref={rootInputRef}
             type="text"
             value={draftPath}
             onChange={(event) => {
@@ -859,6 +916,16 @@ export function ObsidianWorkspace({
             打开
           </button>
         </div>
+        {mobile && changingRoot && (
+          <button
+            type="button"
+            onClick={cancelChangeRoot}
+            data-testid="page-sandbox-detail-obsidian-root-cancel-button"
+            className="inline-flex h-8 items-center justify-center rounded-lg border border-border bg-transparent px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            取消
+          </button>
+        )}
         {draftInvalid && (
           <p
             role="alert"
@@ -876,7 +943,10 @@ export function ObsidianWorkspace({
   if (root === null) {
     return (
       <div
-        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card"
+        className={cn(
+          'flex min-h-0 flex-1 flex-col overflow-hidden bg-card',
+          mobile ? 'rounded-none border-0' : 'rounded-xl border border-border',
+        )}
         data-testid="page-sandbox-detail-obsidian"
       >
         {onboarding}
@@ -887,7 +957,10 @@ export function ObsidianWorkspace({
   return (
     <div
       ref={splitRef}
-      className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-card"
+      className={cn(
+        'flex min-h-0 flex-1 overflow-hidden bg-card',
+        mobile ? 'rounded-none border-0' : 'rounded-xl border border-border',
+      )}
       data-testid="page-sandbox-detail-obsidian"
     >
 
@@ -898,15 +971,19 @@ export function ObsidianWorkspace({
       */}
       {mobile ? (
         mobileView === 'tree' ? (
-          <VaultTreeView
-            root={root}
-            treeWidth={treeWidth}
-            desktop={false}
-            refreshingTree={refreshingTree}
-            treeContext={treeContext}
-            onRefresh={refreshTree}
-            onChangeRoot={changeRoot}
-          />
+          changingRoot ? (
+            onboarding
+          ) : (
+            <VaultTreeView
+              root={root}
+              treeWidth={treeWidth}
+              desktop={false}
+              refreshingTree={refreshingTree}
+              treeContext={treeContext}
+              onRefresh={refreshTree}
+              onChangeRoot={changeRoot}
+            />
+          )
         ) : (
           <ObsidianPreviewView
             sandbox={sandbox}
@@ -915,6 +992,8 @@ export function ObsidianWorkspace({
             stackLength={stack.length}
             changingRoot={changingRoot}
             onboarding={onboarding}
+            mobile
+            onChangeRoot={changeRoot}
             onBack={backFromPreview}
             onOpenTarget={openWikilinkTarget}
           />
@@ -949,6 +1028,8 @@ export function ObsidianWorkspace({
             stackLength={stack.length}
             changingRoot={changingRoot}
             onboarding={onboarding}
+            mobile={false}
+            onChangeRoot={changeRoot}
             onBack={backFromPreview}
             onOpenTarget={openWikilinkTarget}
           />
