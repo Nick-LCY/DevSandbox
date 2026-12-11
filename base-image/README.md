@@ -161,8 +161,8 @@ docker build \
 ## 镜像标签规则
 
 - 命名：`nicklin9907/sandbox-platform-base:<平台语义化版本>`，例如 `nicklin9907/sandbox-platform-base:0.4.2`。
-- 版本号语义：`<主>.<次>.<修订>`；镜像 tag 取 `base-image/Dockerfile` 的 `ARG BASE_VERSION`，CI 要求它与 release tag 的主次版本一致，修订号可独立递增。
-- `vX.Y.Z` tag 触发成功时更新 `latest`；手动触发只有显式勾选 `promote_latest` 才更新 `latest`。
+- 版本号语义：`<主>.<次>.<修订>`；镜像 tag 取 `base-image/Dockerfile` 的 `ARG BASE_VERSION`，手动发布输入的 `version` 必须与它的三个版本段完全一致。
+- 基础镜像只通过 `.github/workflows/publish-base-image.yml` 的 `workflow_dispatch` 发布；只有显式勾选 `promote_latest` 才同时更新 `latest`，软件版本 tag 不会触发基础镜像发布。
 - 0.2.0 的修订原因：废弃离线包机制（ADR 0008），镜像内不再携带依赖镜像 tar。
 - 0.3.0 的修订原因：新增通用工具层（9 个包），构建口径从零网络改为联网 apt 拉包。
 - 0.3.1 的修订原因：新增 OSC 1337 pwd 上报注入段（`/etc/bash.bashrc`）与两条 UTF-8 locale `ENV`。
@@ -182,7 +182,7 @@ docker build \
 docker pull nicklin9907/sandbox-platform-base:0.4.2
 ```
 
-镜像 tag 取 `base-image/Dockerfile` 的 `ARG BASE_VERSION`。推送 `vX.Y.Z` tag 的工作流成功时会同步更新 `latest`；手动运行 `.github/workflows/publish-base-image.yml` 时，只有显式勾选 `promote_latest` 才更新 `latest`。**本次 `v0.4.2` 手动发布未执行 promote，因此 `latest` 当前不存在。**构建与推送只在 GitHub Actions：先构建并验证 `linux/amd64`，通过 `verify.sh` 与冒烟自检后，再推送 `linux/amd64` + `linux/arm64`。
+镜像 tag 取 `base-image/Dockerfile` 的 `ARG BASE_VERSION`，手动运行 `.github/workflows/publish-base-image.yml` 时输入要发布的 `version`；只有显式勾选 `promote_latest` 才更新 `latest`，软件版本 tag 不会触发基础镜像发布。**本次 `v0.4.2` 手动发布未执行 promote，因此 `latest` 当前不存在。**构建与推送只在 GitHub Actions：先构建并验证 `linux/amd64`，通过 `verify.sh` 与冒烟自检后，再推送 `linux/amd64` + `linux/arm64`。
 
 如果 Docker CLI 与宿主 `dockerd` 版本不匹配，使用者自行重建：
 
