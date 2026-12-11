@@ -52,7 +52,7 @@
 | 0023 | [[architecture/decisions/0023-控制台语音插入采用捕获粘贴句柄与转写期钉住.md\|0023 控制台语音插入采用捕获粘贴句柄与转写期钉住]] | 2026-12-07 | 已接受 | 按下时捕获 xterm 粘贴句柄并钉住到转写结束；沿实例粘贴路径插入，实例失效时静默丢弃 |
 | 0024 | [[architecture/decisions/0024-手机端视觉口径-绿色顶栏与列表卡片.md\|0024 手机端视觉口径：绿色顶栏 + 列表卡片 + 外环选中]] | 2026-12-08 | 已接受 | 手机保留主题绿顶栏、列表卡片 / 等宽标识符 / soft 徽标 / 外环选中；终端铺满、功能键条常驻、手机无全屏入口；桌面零变化 |
 | 0025 | [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md\|0025 桌面打包版禁止 Tauri 修改 `style-src`]] | 2026-12-08 | 已接受 | 桌面打包版禁止 Tauri 修改 `style-src`，保持 `'unsafe-inline'` 以支持 xterm 与现有动态样式；以精确配置与发布门禁防回归 |
-| 0026 | [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md\|0026 基础镜像公开发布与命名、tag 契约]] | 2026-12-10 | 已接受 | 本地与 Docker Hub 统一命名；`BASE_VERSION` 权威、主次版本校验、tag 触发更新 `latest`；CI-only 推送 amd64 + arm64 基础镜像 |
+| 0026 | [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md\|0026 基础镜像公开发布与命名、tag 契约]] | 2026-12-10（修订 2026-12-11） | 已接受 | 本地与 Docker Hub 统一命名；基础镜像仅手动发布，输入版本必须与 `BASE_VERSION` 三段完全相等；与软件版本独立；`latest` 只由 `promote_latest` 决定；CI-only 推送 amd64 + arm64 基础镜像 |
 | 0027 | [[architecture/decisions/0027-手机工作区导航模型与终端常驻.md\|0027 手机工作区导航模型与终端常驻]] | 2026-12-11 | 已接受 | 手机 tabs 四区 + 会话浮层；仅非默认视图入哈希地址；push 进入、replace 回默认；桌面归一化；终端与语音跨视图常驻 |
 
 索引页见 [[architecture/README.md|架构目录]]，术语见 [[glossary.md|词汇表]]。

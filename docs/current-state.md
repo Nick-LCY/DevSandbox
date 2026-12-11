@@ -1,14 +1,16 @@
 # 当前状态
 
-**当前版本：`v0.4.2`（已发布）**；网页控制台为主入口，桌面壳为可选连接器。
+**当前软件版本：`v0.4.2`（已发布）**；`main` 已包含 `v0.5.0` 的版本号提交，但 `v0.5.0` 尚未创建或推送 tag，Release 流水线尚未运行。网页控制台为主入口，桌面壳为可选连接器。
 
 基础镜像公开发布已于 **2026-12-10** 完成：Docker Hub 当前只有 `nicklin9907/sandbox-platform-base:0.4.2`，`latest` 不存在；真实发布实证见 [[tasks/base-image-publish/RESULTS.md|基础镜像发布 RESULTS]]。
 
 ## 在途
 
-本轮无在途开发任务。
+软件 `v0.5.0` 发布准备进行中：`main` 已推送到远端，当前 HEAD 为 `194102ff`；该提交将 5 个软件版本文件升到 `0.5.0`，`Cargo.lock` 本包条目已同步，`node scripts/verify-release-version.mjs v0.5.0` 校验通过。`v0.5.0` tag 尚未创建或推送，Release 流水线尚未运行。本轮只发布软件包，不发布基础镜像。
 
-手机端功能增强轮已完成，任务集见 [[tasks/mobile-enhancement/README.md|手机端功能增强轮任务集]]；用户实测反馈修补已登记为 04 并完成本地门禁，开发工作树未提交，无 commit hash。上轮基础镜像公开发布任务集见 [[tasks/base-image-publish/README.md|基础镜像公开发布任务集]]，决策见 [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md|ADR 0026]]。
+基础镜像发布契约已由提交 `de268891` 落地：workflow 只支持手动 `workflow_dispatch`，输入 `version` 与 `promote_latest`（默认 `false`）；`base-image/Dockerfile` 的 `BASE_VERSION` 保持 `0.4.2`，Docker Hub 当前只有 `nicklin9907/sandbox-platform-base:0.4.2`，没有 `latest`。
+
+手机端功能增强轮已完成，任务集见 [[tasks/mobile-enhancement/README.md|手机端功能增强轮任务集]]；此前 4 个手机端相关提交已推送：`7b9ef6b`、`071ef51`、`cca24a4`、`4d304ee`。上轮基础镜像公开发布任务集见 [[tasks/base-image-publish/README.md|基础镜像公开发布任务集]]，决策见 [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md|ADR 0026]]。
 
 ## 活跃需求
 

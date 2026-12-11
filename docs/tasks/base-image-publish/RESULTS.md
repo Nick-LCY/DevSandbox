@@ -64,4 +64,6 @@
 
 ## 当前使用口径
 
+> **2026-12-11 修订注记：** 基础镜像发布已改为**仅 `workflow_dispatch` 手动触发**，`v*.*.*` tag 不再触发该工作流、也不再自动更新 `latest`；`latest` 只由 `promote_latest` 决定；输入参数名由 `release_tag` 改为 `version`；版本校验改为与 `ARG BASE_VERSION` 三段完全相等。下方原文保留为 2026-12-10 当时的发布实证。
+
 当前公开可拉取的版本是 `nicklin9907/sandbox-platform-base:0.4.2`。工作流仍保留 tag 触发自动 promote `latest`、手动触发由 `promote_latest` 控制的通用契约；本次手动发布未执行 promote。当前看板见 [[current-state.md]]，架构契约见 [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md]]。

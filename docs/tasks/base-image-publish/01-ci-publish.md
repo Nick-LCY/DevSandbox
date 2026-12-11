@@ -16,6 +16,8 @@ status: done
 - [x] 使用仓库级 `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`，基础镜像发布并发串行、使用 GitHub Actions cache。
 - [x] 新增 `scripts/verify-base-image-release.mjs`，正例与负例自测通过；workflow YAML 语法校验通过。
 
+> **2026-12-11 修订注记：** 上述“tag 触发、主次版本一致、修订号独立递增、tag 自动更新 `latest`”等完成标准已被 2026-12-11 的解耦决定取代。新口径为：仅 `workflow_dispatch` 手动触发，`v*.*.*` tag 不再触发该工作流或自动更新 `latest`，输入参数使用 `version` 与 `promote_latest`，`latest` 只由 `promote_latest` 决定，版本校验与 `ARG BASE_VERSION` 三段完全相等；原完成标准保留为历史记录。
+
 ## 依赖
 
 - 无

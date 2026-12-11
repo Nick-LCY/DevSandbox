@@ -4,6 +4,8 @@
 
 本轮自动化、命名同步、真实发布与文档工作已完成，3 个任务均为 `done`。**首次真实发布已于 2026-12-10 完成**：GitHub Actions run `48478336821` 以 `workflow_dispatch` 手动触发，`release_tag=v0.4.2`，未推送 `latest`；Docker Hub 当前只有 `0.4.2` tag。全轮真实证据见 [[tasks/base-image-publish/RESULTS.md|RESULTS.md]]。
 
+> **2026-12-11 修订注记：** 当前发布输入名为 `version`，不再使用 `release_tag`。
+
 ## 任务清单
 
 | 编号 | 任务 | 状态 | 交付物与门禁 |

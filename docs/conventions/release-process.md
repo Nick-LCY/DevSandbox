@@ -1,14 +1,14 @@
 # 发布流程约定
 
-桌面端与控制台前端的发布链约定。适用对象：`.github/workflows/release.yml`、`scripts/verify-release-version.mjs`、Cloudflare Worker 部署与 GitHub Release 创建。
+桌面端、控制台前端与基础镜像的发布链约定。本约定区分软件发布与基础镜像发布，两者版本独立演进。软件发布适用对象：`.github/workflows/release.yml`、`scripts/verify-release-version.mjs`、Cloudflare Worker 部署与 GitHub Release 创建；基础镜像发布适用对象：`.github/workflows/publish-base-image.yml` 与 `scripts/verify-base-image-release.mjs`。
 
 ## 维护模式与发布触发
 
 - **本仓库由单人维护**：没有多人评审流，也没有第二人把关环节。
-- **正式发布 = 推送一个 `vX.Y.Z` tag**：tag 版本与下列五个版本字段逐一一致即可推送，推送该 tag 即视为正式发布触发动作。
+- **软件正式发布 = 推送一个 `vX.Y.Z` tag**：tag 版本与下列五个版本字段逐一一致即可推送，推送该 tag 即视为软件发布触发动作。
 - **不配置 `production` Environment 的 required reviewers**。
-- **不配置 `v*.*.*` tag 保护 / 部署规则**（不做 tag 限制，也不做 tag 触发限制）。
-- 由此，**首次发布的唯一外部前置是「准备好版本号并 push tag」**，不存在「先在 GitHub Settings 配置审批与保护规则」这一步。
+- **不配置软件 `v*.*.*` tag 保护 / 部署规则**（不做软件 tag 限制，也不做软件 tag 触发限制）。
+- 由此，**软件首次发布的唯一外部前置是「准备好版本号并 push tag」**，不存在「先在 GitHub Settings 配置审批与保护规则」这一步。
 
 ## `production` Environment 的定位
 
@@ -24,7 +24,7 @@
 
 ## 版本一致性
 
-`scripts/verify-release-version.mjs` 将 tag 版本与五个字段逐一比对，全部一致才放行：
+软件发布链中的 `scripts/verify-release-version.mjs` 将软件发布 tag 版本与五个软件版本字段逐一比对，全部一致才放行。该校验只约束软件包，不约束基础镜像；基础镜像版本由 `base-image/Dockerfile` 的 `ARG BASE_VERSION` 单独决定。
 
 - `apps/desktop/package.json`
 - `apps/web/frontend/package.json`
@@ -36,8 +36,9 @@
 
 基础镜像发布由独立的 `.github/workflows/publish-base-image.yml` 负责，构建与推送只在 GitHub Actions 发生：
 
-- **触发方式与源码来源**：推送 `v*.*.*` tag 自动触发，workflow 从触发的 tag 构建；也可用 `workflow_dispatch` 手动触发，必须填写要校验的 `release_tag`，并从用户在 Actions 页面选择的 ref 构建（默认 `main`）。手动输入的 `release_tag` 只参与版本校验，不参与 checkout；这是为了避免输入值把无关源码带入持有 Docker Hub 凭据的发布流程。是否更新 `latest` 由 `promote_latest` 显式勾选决定，tag 触发成功时自动更新 `latest`。
-- **版本校验**：`scripts/verify-base-image-release.mjs` 读取 `base-image/Dockerfile` 的 `ARG BASE_VERSION`；release tag 与 `BASE_VERSION` 均只接受稳定版本 `v?MAJOR.MINOR.PATCH`，拒绝预发布后缀与 `+` 构建元数据，且两者主次版本必须一致，修订号可独立递增。镜像 tag 使用 `BASE_VERSION`，Docker CLI 版本不进入 tag。
+- **触发方式与源码来源**：基础镜像发布不再由 `v*.*.*` tag 触发，只能通过 `workflow_dispatch` 手动触发。输入 `version`（必填，要发布的镜像版本）与 `promote_latest`（布尔，默认 `false`）；workflow 从用户在 Actions 页面选择的 ref 构建（默认 `main`），输入值只参与版本校验，不参与 checkout。这避免输入值把无关源码带入持有 Docker Hub 凭据的发布流程。
+- **版本校验**：`scripts/verify-base-image-release.mjs` 读取 `base-image/Dockerfile` 的 `ARG BASE_VERSION`；输入版本只接受稳定版本 `v?MAJOR.MINOR.PATCH`，拒绝预发布后缀与 `+` 构建元数据，并且必须与 `BASE_VERSION` 的三段完全相等。镜像版本与软件版本相互独立，不要求主次版本一致；镜像 tag 使用 `BASE_VERSION`，Docker CLI 版本不进入 tag。
+- **latest 策略**：`latest` 只由 `promote_latest` 决定；未勾选时不更新，勾选时才推送或更新 `latest`。
 - **凭据**：使用仓库级 secrets `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`。仓库没有 `production` Environment；现有 `CLOUDFLARE_API_TOKEN` 同样是仓库级 secret。
 - **并发与缓存**：基础镜像发布组串行执行，`cancel-in-progress: false`；Buildx 使用 GitHub Actions cache，scope 为 `base-image`。
 - **推送前门禁**：先执行 `docker buildx build --platform linux/amd64 --load` 在本地产出镜像，固定传入 `DOCKER_CLI_VERSION=29.6.2`，再运行 `base-image/verify.sh` 与入口、Docker CLI 版本、`cached-images`、OCI label 等 amd64 冒烟自检；全部通过后才推送 `linux/amd64` + `linux/arm64`。
