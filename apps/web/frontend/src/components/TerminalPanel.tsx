@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 
 import { api } from '../api/client';
-import { cn } from '../lib/cn';
 import type { TerminalSessionRecord } from '../api/types';
+import { cn } from '../lib/cn';
+import { readStoredVaultRoot } from '../lib/obsidian-vault';
+import type { WorkspaceView } from '../lib/router';
 import {
   FILE_PANE_COLLAPSED_WIDTH_PX,
   FILE_PANE_DEFAULT_WIDTH_PX,
@@ -51,6 +53,9 @@ const LazyFileBrowserPanel = () =>
   }));
 import { SplitHandle } from './workbench/SplitHandle';
 import { TerminalTabs, type TerminalTabItem } from './workbench/TerminalTabs';
+import { MobileWorkspaceTabs } from './workbench/MobileWorkspaceTabs';
+import { MobileWorkspaceTabPicker } from './workbench/MobileWorkspaceTabPicker';
+import { MobileFileBrowserView } from './workbench/MobileFileBrowserView';
 import { VoiceOverlay } from './workbench/VoiceOverlay';
 
 /** 状态标签文案。 */
@@ -145,6 +150,10 @@ interface TerminalPanelProps {
   mobile?: boolean;
   /** 终端交互偏好；由工作台持有，未传时使用默认关闭值。 */
   terminalPreferences?: TerminalPreferences;
+  /** 手机路由工作区视图；桌面端不读取也不改变内部 tab 状态。 */
+  mobileView?: WorkspaceView;
+  /** 手机进入文件 / Obsidian 等视图时的路由回调。 */
+  onMobileNavigate?: (view: WorkspaceView, sessionId: string | null) => void;
   /** 语音偏好由工作台持有；测试未通过或开关关闭时悬浮框不渲染。 */
   voicePreferences?: import('../lib/voice-preferences').VoicePreferences;
   onVoicePreferencesChange?: (patch: Partial<import('../lib/voice-preferences').VoicePreferences>) => void;
@@ -171,6 +180,8 @@ export function TerminalPanel({
   terminalPreferences = DEFAULT_TERMINAL_PREFERENCES,
   voicePreferences,
   onVoicePreferencesChange,
+  mobileView = 'terminal',
+  onMobileNavigate,
 }: TerminalPanelProps) {
   const { show } = useToast();
   /**
@@ -229,6 +240,8 @@ export function TerminalPanel({
    * 不重置）。
    */
   const [activeTabKind, setActiveTabKind] = useState<WorkspaceTabKind>('terminal');
+  /** 手机浮层开关只在组件内，不写 URL。 */
+  const [mobilePickerOpen, setMobilePickerOpen] = useState(false);
   /**
    * 文件窗格宽度（像素）：默认 340px，分隔条拖拽可改。
    *
@@ -367,7 +380,8 @@ export function TerminalPanel({
    * - `focusin`（冒泡到 document）：记下焦点宿主；焦点落在终端表面内就是
    *   「原位」，落到别处（抽屉输入框、其他控件）就把之前的回填意图作废——
    *   不能把焦点从抽屉输入框抢回终端；
-   * - `pointerdown`：点在终端表面上就是一次明确意图（置 true，用完即消费）。
+   * - `pointerdown`：桌面端点在终端表面上就是一次明确意图（置 true，用完即消费）。
+   *   手机端终端点击由 TerminalView 阻止 xterm 聚焦，不产生回填意图。
    */
   useEffect(() => {
     const handleFocusIn = (event: FocusEvent): void => {
@@ -381,7 +395,7 @@ export function TerminalPanel({
       }
     };
     const handlePointerDown = (event: PointerEvent): void => {
-      if (isInsideTerminalSurface(event.target)) {
+      if (!mobile && isInsideTerminalSurface(event.target)) {
         focusIntentRef.current = true;
       }
     };
@@ -391,7 +405,7 @@ export function TerminalPanel({
       document.removeEventListener('focusin', handleFocusIn);
       document.removeEventListener('pointerdown', handlePointerDown);
     };
-  }, []);
+  }, [mobile]);
 
   /**
    * 标签：会话表按创建时间定序，序号取自会话自己的登记号。
@@ -498,6 +512,25 @@ export function TerminalPanel({
   /** 当前标签的连接状态：没有记录时按「连接中」算。 */
   const activeState = activeId ? sessionStates[activeId] : undefined;
   const activeStatus: TerminalStatus = activeState?.status ?? 'connecting';
+  const activeSessionTab = tabs.find((tab) => tab.id === activeId) ?? null;
+  const mobileTerminalVisible = !mobile || mobileView === 'terminal';
+  const [mobileVaultRootSet, setMobileVaultRootSet] = useState(
+    () => readStoredVaultRoot(sandboxName) !== null,
+  );
+  useEffect(() => {
+    if (!mobile) {
+      return undefined;
+    }
+    setMobileVaultRootSet(readStoredVaultRoot(sandboxName) !== null);
+    const handleVaultRootChange = (event: Event): void => {
+      const sandbox = (event as CustomEvent<{ sandbox?: string }>).detail?.sandbox;
+      if (sandbox === sandboxName) {
+        setMobileVaultRootSet(readStoredVaultRoot(sandboxName) !== null);
+      }
+    };
+    window.addEventListener('sandbox-console-obsidian-root-change', handleVaultRootChange);
+    return () => window.removeEventListener('sandbox-console-obsidian-root-change', handleVaultRootChange);
+  }, [mobile, sandboxName]);
 
   /**
    * 终端视图上报状态：存进会话状态表，并把需要告知用户的终态弹成 toast。
@@ -539,6 +572,7 @@ export function TerminalPanel({
       focusIntentRef.current = true;
       // 新建会话必然落在终端 tab 上（Obsidian tab 与终端会话无关）。
       setActiveTabKind('terminal');
+      setMobilePickerOpen(false);
       onActiveSessionChange(session.session_id);
     } catch (exc) {
       show('error', exc instanceof Error ? exc.message : '新建终端会话失败', {
@@ -648,6 +682,35 @@ export function TerminalPanel({
   const selectTabKind = useCallback((kind: WorkspaceTabKind) => {
     setActiveTabKind(kind);
   }, []);
+
+  const navigateMobileView = useCallback(
+    (view: WorkspaceView, sessionId: string | null = activeId) => {
+      onMobileNavigate?.(view, sessionId);
+    },
+    [activeId, onMobileNavigate],
+  );
+
+  const navigateMobileObsidianView = useCallback(
+    (view: import('./workbench/ObsidianWorkspace').ObsidianMobileView) => {
+      navigateMobileView(view === 'preview' ? 'obsidian' : 'tree', null);
+    },
+    [navigateMobileView],
+  );
+  const selectMobileSession = useCallback(
+    (sessionId: string) => {
+      focusIntentRef.current = true;
+      if (onMobileNavigate) {
+        onMobileNavigate('terminal', sessionId);
+      } else {
+        onActiveSessionChange(sessionId);
+      }
+    },
+    [onActiveSessionChange, onMobileNavigate],
+  );
+
+  const selectMobileObsidian = useCallback(() => {
+    navigateMobileView('obsidian', null);
+  }, [navigateMobileView]);
 
   /** 全屏开关：退出全屏就是再点同一个按钮（不绑 Esc / F11）。 */
   const toggleFullscreen = useCallback(() => {
@@ -766,21 +829,31 @@ export function TerminalPanel({
       }
       data-testid="page-sandbox-detail-terminal-panel"
     >
-      <TerminalTabs
-        tabs={tabs}
-        activeId={activeId}
-        statusLabel={statusLabel}
-        busy={busy}
-        sandboxRunning={sandboxRunning}
-        fullscreen={fullscreen}
-        activeTabKind={activeTabKind}
-        mobile={mobile}
-        onSelect={selectSession}
-        onClose={requestClose}
-        onNew={() => void createTerminal()}
-        onSelectTabKind={selectTabKind}
-        onToggleFullscreen={toggleFullscreen}
-      />
+      {mobile ? (
+        <MobileWorkspaceTabs
+          view={mobileView}
+          activeSession={activeSessionTab}
+          vaultRootSet={mobileVaultRootSet}
+          onMainView={() => navigateMobileView(mobileView === 'obsidian' || mobileView === 'tree' ? 'obsidian' : 'terminal')}
+          onSecondaryView={() => navigateMobileView(mobileView === 'obsidian' || mobileView === 'tree' ? 'tree' : 'files')}
+          onOpenPicker={() => setMobilePickerOpen(true)}
+        />
+      ) : (
+        <TerminalTabs
+          tabs={tabs}
+          activeId={activeId}
+          statusLabel={statusLabel}
+          busy={busy}
+          sandboxRunning={sandboxRunning}
+          fullscreen={fullscreen}
+          activeTabKind={activeTabKind}
+          onSelect={selectSession}
+          onClose={requestClose}
+          onNew={() => void createTerminal()}
+          onSelectTabKind={selectTabKind}
+          onToggleFullscreen={toggleFullscreen}
+        />
+      )}
 
       {/*
         内容区（**tabs 条下方**）：
@@ -806,8 +879,8 @@ export function TerminalPanel({
         className={cn(
           'pointer-events-none absolute z-10 flex min-h-0',
           mobile ? 'max-desktop:inset-0' : fullscreen ? 'inset-0' : 'inset-y-4 left-4',
-          activeId && (activeTabKind === 'terminal' || mobile) && 'pointer-events-auto',
-          activeTabKind !== 'terminal' && !mobile && 'hidden',
+          activeId && ((!mobile && activeTabKind === 'terminal') || mobileTerminalVisible) && 'pointer-events-auto',
+          ((!mobile && activeTabKind !== 'terminal') || (mobile && !mobileTerminalVisible)) && 'hidden',
         )}
         style={{
           // 普通桌面内容区有 16px 内缩；折叠态绝对层要把它算进 right，避免覆盖竖条。
@@ -829,7 +902,8 @@ export function TerminalPanel({
             mobile={mobile}
             fullscreen={fullscreen}
             flushRight={!mobile && !fullscreen && paneVisible && paneCollapsed}
-            visible={activeTabKind === 'terminal' || mobile}
+            visible={mobile || activeTabKind === 'terminal'}
+            workspaceVisible={mobileTerminalVisible}
             onStateChange={handleStateChange}
           />
         )}
@@ -845,7 +919,31 @@ export function TerminalPanel({
             }}
           />
         )}
-        {(activeTabKind === 'terminal' || mobile) && (
+        {mobile && (mobileView === 'obsidian' || mobileView === 'tree') && (
+          <div className="flex min-h-0 min-w-0 flex-1" data-testid="page-mobile-obsidian-view">
+            <RetryableLazy
+              key={sandboxName}
+              load={LazyObsidianWorkspace}
+              fallback={<ObsidianLoadingFallback />}
+              props={{
+                sandbox: sandboxName,
+                workdir: sandboxWorkdir ?? '',
+                mobile: true,
+                mobileView: mobileView === 'tree' ? 'tree' : 'preview',
+                onMobileViewChange: navigateMobileObsidianView,
+              }}
+            />
+          </div>
+        )}
+        {mobile && mobileView === 'files' && (
+          <MobileFileBrowserView
+            sandbox={sandboxName}
+            sessionId={activeId}
+            workdir={sandboxWorkdir ?? ''}
+            desktop={desktop}
+          />
+        )}
+        {((!mobile && activeTabKind === 'terminal') || (mobile && mobileView === 'terminal')) && (
           <div
             className={cn(
               'flex min-h-0 min-w-0 flex-1 flex-col',
@@ -998,10 +1096,24 @@ export function TerminalPanel({
           sessionId={activeId}
           sandboxName={sandboxName}
           mobile={mobile}
+          workspaceVisible={mobileTerminalVisible}
           terminalStackRef={terminalStackRef}
           onPreferencesChange={onVoicePreferencesChange}
         />
       )}
+      <MobileWorkspaceTabPicker
+        open={mobile && mobilePickerOpen}
+        view={mobileView}
+        activeSessionId={activeId}
+        tabs={tabs}
+        busy={busy}
+        sandboxRunning={sandboxRunning}
+        onOpenChange={setMobilePickerOpen}
+        onSelectSession={selectMobileSession}
+        onSelectObsidian={selectMobileObsidian}
+        onCloseSession={requestClose}
+        onNewSession={() => void createTerminal()}
+      />
       <CloseSessionDialog
         open={closing !== null}
         running={closing?.running ?? false}

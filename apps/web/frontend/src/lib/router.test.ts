@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  BACKEND_TERMINAL_SESSION_ID_PATTERN,
   canGoBackFromMobileFullscreen,
   closeMobileFullscreenRoute,
   normalizeDesktopRoute,
@@ -96,6 +97,53 @@ describe('parseRoute', () => {
     });
   });
 
+  it('手机工作区视图：文件、Obsidian 预览与树视图双向解析', () => {
+    expect(parseRoute('#/sandboxes/demo-01/0123456789abcdef/files')).toEqual({
+      name: 'workbench-sandbox',
+      sandboxName: 'demo-01',
+      sessionId: '0123456789abcdef',
+      view: 'files',
+    });
+    expect(parseRoute('#/sandboxes/demo-01/obsidian')).toEqual({
+      name: 'workbench-sandbox',
+      sandboxName: 'demo-01',
+      sessionId: null,
+      view: 'obsidian',
+    });
+    expect(parseRoute('#/sandboxes/demo-01/obsidian/tree')).toEqual({
+      name: 'workbench-sandbox',
+      sandboxName: 'demo-01',
+      sessionId: null,
+      view: 'tree',
+    });
+    expect(routeToHash({ name: 'workbench-sandbox', sandboxName: 'demo-01', sessionId: '0123456789abcdef', view: 'files' })).toBe(
+      '#/sandboxes/demo-01/0123456789abcdef/files',
+    );
+    expect(routeToHash({ name: 'workbench-sandbox', sandboxName: 'demo-01', sessionId: null, view: 'obsidian' })).toBe(
+      '#/sandboxes/demo-01/obsidian',
+    );
+    expect(routeToHash({ name: 'workbench-sandbox', sandboxName: 'demo-01', sessionId: null, view: 'tree' })).toBe(
+      '#/sandboxes/demo-01/obsidian/tree',
+    );
+  });
+
+  it('obsidian 是保留段；后端会话 ID 的固定格式不会与之冲突', () => {
+    expect(BACKEND_TERMINAL_SESSION_ID_PATTERN.test('0123456789abcdef')).toBe(true);
+    expect(BACKEND_TERMINAL_SESSION_ID_PATTERN.test('obsidian')).toBe(false);
+    expect(parseRoute('#/sandboxes/demo/obsidian')).toEqual({
+      name: 'workbench-sandbox',
+      sandboxName: 'demo',
+      sessionId: null,
+      view: 'obsidian',
+    });
+  });
+
+  it('文件视图的多余路段与未知视图回退工作台', () => {
+    expect(parseRoute('#/sandboxes/demo/sess/files/extra')).toEqual({ name: 'workbench' });
+    expect(parseRoute('#/sandboxes/demo/sess/tree')).toEqual({ name: 'workbench' });
+    expect(parseRoute('#/sandboxes/demo//files')).toEqual({ name: 'workbench' });
+  });
+
   it('畸形百分号编码不会抛异常，退回工作台', () => {
     // decodeURIComponent('%') 抛 URIError；解析路由的调用栈直通 React 渲染，
     // 抛出去就是整站白屏。
@@ -167,6 +215,90 @@ describe('sandboxHash', () => {
 });
 
 describe('useNavigate', () => {
+  it('视图切换：进入非默认视图 push，回终端或预览 replace', async () => {
+    mobileViewport();
+    window.history.replaceState({}, '', '#/sandboxes/demo/sess-1');
+    resetRouteHistory();
+    const { result } = renderHook(() => useNavigate());
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+
+    act(() => {
+      result.current({ name: 'workbench-sandbox', sandboxName: 'demo', sessionId: 'sess-1', view: 'files' });
+    });
+    expect(window.location.hash).toBe('#/sandboxes/demo/sess-1/files');
+    expect(replaceState).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current({ name: 'workbench-sandbox', sandboxName: 'demo', sessionId: 'sess-1' });
+    });
+    expect(window.location.hash).toBe('#/sandboxes/demo/sess-1');
+    expect(replaceState).toHaveBeenCalledWith(undefined, '', '#/sandboxes/demo/sess-1');
+    replaceState.mockRestore();
+  });
+
+  it('Obsidian 预览与树视图共用一条历史项，真实 back 一次回到终端', async () => {
+    mobileViewport();
+    window.history.replaceState({}, '', '#/sandboxes/demo/sess-1');
+    resetRouteHistory();
+    const { result } = renderHook(() => useNavigate());
+
+    act(() => {
+      result.current({ name: 'workbench-sandbox', sandboxName: 'demo', sessionId: null, view: 'obsidian' });
+    });
+    await settleHistory('#/sandboxes/demo/obsidian');
+    act(() => {
+      result.current({ name: 'workbench-sandbox', sandboxName: 'demo', sessionId: null, view: 'tree' });
+    });
+    expect(window.location.hash).toBe('#/sandboxes/demo/obsidian/tree');
+
+    act(() => {
+      result.current({ name: 'workbench-sandbox', sandboxName: 'demo', sessionId: 'sess-1' });
+    });
+    expect(window.location.hash).toBe('#/sandboxes/demo/sess-1');
+
+    window.history.back();
+    await settleHistory('#/sandboxes/demo/sess-1');
+    expect(window.location.hash).toBe('#/sandboxes/demo/sess-1');
+  });
+
+  it('跨沙箱 Obsidian 视图切换使用 push，back 能回到前一沙箱', async () => {
+    mobileViewport();
+    window.history.replaceState({}, '', '#/sandboxes/a/obsidian');
+    resetRouteHistory();
+    const { result } = renderHook(() => useNavigate());
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+
+    act(() => {
+      result.current({ name: 'workbench-sandbox', sandboxName: 'b', sessionId: null, view: 'obsidian' });
+    });
+    await settleHistory('#/sandboxes/b/obsidian');
+    expect(replaceState).not.toHaveBeenCalled();
+
+    window.history.back();
+    await settleHistory('#/sandboxes/a/obsidian');
+    expect(window.location.hash).toBe('#/sandboxes/a/obsidian');
+    replaceState.mockRestore();
+  });
+
+  it('终端会话之间切换使用 push，back 能回到前一会话', async () => {
+    mobileViewport();
+    window.history.replaceState({}, '', '#/sandboxes/demo/sess-a');
+    resetRouteHistory();
+    const { result } = renderHook(() => useNavigate());
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+
+    act(() => {
+      result.current({ name: 'workbench-sandbox', sandboxName: 'demo', sessionId: 'sess-b' });
+    });
+    await settleHistory('#/sandboxes/demo/sess-b');
+    expect(replaceState).not.toHaveBeenCalled();
+
+    window.history.back();
+    await settleHistory('#/sandboxes/demo/sess-a');
+    expect(window.location.hash).toBe('#/sandboxes/demo/sess-a');
+    replaceState.mockRestore();
+  });
+
   it('把路由写进地址栏哈希', () => {
     window.location.hash = '#/';
     const { result } = renderHook(() => useNavigate());

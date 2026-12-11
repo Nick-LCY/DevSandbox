@@ -11,7 +11,13 @@ import { randomUUID } from 'node:crypto';
 import { devices, expect, test, type Page } from '@playwright/test';
 
 import { clearTerminalSessions, createSandbox, deleteSandbox, listSandboxes } from '../helpers/api';
-import { expectTerminalConnected, openTerminal, surfaceOf } from '../helpers/terminal';
+import {
+  expectTerminalConnected,
+  expectTerminalText,
+  openTerminal,
+  surfaceOf,
+  typeInTerminal,
+} from '../helpers/terminal';
 
 const SANDBOX_NAME = `acc-mob-${process.pid}-${randomUUID().replaceAll('-', '').slice(0, 6)}`;
 const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.0';
@@ -162,7 +168,7 @@ test.describe('手机端支持主验收', () => {
     const shellBox = await shell.boundingBox();
     const topBar = page.getByTestId('mobile-top-bar');
     const topBarBox = await topBar.boundingBox();
-    const tabs = page.getByTestId('page-sandbox-detail-terminal-tabs');
+    const tabs = page.getByTestId('page-mobile-workspace-tabs');
     const tabsBox = await tabs.boundingBox();
     const surface = surfaceOf(page, sessionId);
     const surfaceBox = await surface.boundingBox();
@@ -183,19 +189,67 @@ test.describe('手机端支持主验收', () => {
     await expect(page.getByTestId('page-sandbox-detail-obsidian-tab')).toHaveCount(0);
     await expect(page.getByTestId('page-sandbox-detail-obsidian-workspace')).toHaveCount(0);
 
-    const terminalTab = page.locator(
-      `[data-testid="page-sandbox-detail-terminal-tab"][data-session-id="${sessionId}"]`,
-    );
+    const terminalTab = page.getByTestId('page-mobile-workspace-tabs-current');
     const terminalTabBox = await terminalTab.boundingBox();
     expect(terminalTabBox).not.toBeNull();
-    expect(terminalTabBox!.height).toBeCloseTo(36, 0);
-    await assertMinimumTargetSize(page, 'mobile-top-bar-menu');
-    await assertMinimumTargetSize(page, 'page-sandbox-detail-terminal-tab-close');
-    await assertMinimumTargetSize(page, 'page-sandbox-detail-terminal-new-button');
+    expect(terminalTabBox!.height).toBeGreaterThanOrEqual(32);
+    await assertMinimumTargetSize(page, 'page-mobile-workspace-tabs-main');
+    await assertMinimumTargetSize(page, 'page-mobile-workspace-tabs-secondary');
+    await assertMinimumTargetSize(page, 'page-mobile-workspace-tabs-picker');
     // 手机端明确不提供终端面板全屏入口；全屏按钮只保留在桌面布局。
+    await assertMinimumTargetSize(page, 'mobile-top-bar-menu');
     await expect(page.getByTestId('page-sandbox-detail-terminal-fullscreen-button')).toHaveCount(0);
+    await expect(page.getByTestId('page-sandbox-detail-terminal-tab')).toHaveCount(0);
+    await expect(page.getByTestId('page-sandbox-detail-obsidian-tab')).toHaveCount(0);
   });
 
+  test('手机标签浮层切换与终端 / 文件视图路由、可见性', async ({ page }) => {
+    await page.setViewportSize({ width: 412, height: 915 });
+    const sessionId = await openMobileTerminal(page);
+    await typeInTerminal(
+      page,
+      sessionId,
+      "printf '# C2 Mobile' > /tmp/c2-mobile.md && printf C2_MOBILE_READY",
+    );
+    await expectTerminalText(page, sessionId, 'C2_MOBILE_READY');
+
+    await page.getByTestId('page-mobile-workspace-tabs-picker').click();
+    const picker = page.getByTestId('page-mobile-workspace-tab-picker');
+    await expect(picker).toBeVisible();
+    await expect(picker.getByTestId('page-mobile-workspace-tab-picker-obsidian')).toBeVisible();
+    await picker.getByTestId('page-mobile-workspace-tab-picker-obsidian').click();
+    await expect(page).toHaveURL(new RegExp(`#\/sandboxes\/${SANDBOX_NAME}\/obsidian$`));
+    await expect(page.getByTestId('page-mobile-workspace-tabs-secondary')).toBeDisabled();
+
+    await expect(page.getByTestId('page-sandbox-detail-obsidian-onboarding')).toBeVisible();
+    await page.getByTestId('page-sandbox-detail-obsidian-root-input').fill('/tmp');
+    await page.getByTestId('page-sandbox-detail-obsidian-root-open-button').click();
+    await expect(page.getByTestId('page-sandbox-detail-obsidian-vault-tree')).toBeVisible();
+    const mobileMarkdown = page.locator(
+      '[data-testid="page-sandbox-detail-obsidian-tree-file"][data-path="/tmp/c2-mobile.md"]',
+    );
+    await expect(mobileMarkdown).toBeVisible();
+
+    await page.getByTestId('page-mobile-workspace-tabs-secondary').click();
+    await expect(page).toHaveURL(new RegExp(`#\/sandboxes\/${SANDBOX_NAME}\/obsidian\/tree$`));
+    await expect(page.getByTestId('page-sandbox-detail-obsidian-vault-tree')).toBeVisible();
+    await expect(page.getByTestId('page-sandbox-detail-obsidian-preview')).toHaveCount(0);
+    await expect(page.getByTestId('page-sandbox-detail-obsidian-divider')).toHaveCount(0);
+
+    await mobileMarkdown.click();
+    await expect(page).toHaveURL(new RegExp(`#\/sandboxes\/${SANDBOX_NAME}\/obsidian$`));
+    await expect(page.getByTestId('page-sandbox-detail-obsidian-preview-title')).toHaveText(
+      'c2-mobile.md',
+    );
+
+    await page.goto(`/#/sandboxes/${SANDBOX_NAME}/${sessionId}/files`);
+    await expect(page.getByTestId('page-mobile-file-browser-view')).toBeVisible();
+    await expect(surfaceOf(page, sessionId)).toBeHidden();
+
+    await page.goto(`/#/sandboxes/${SANDBOX_NAME}/${sessionId}`);
+    await expect(page.getByTestId('page-mobile-file-browser-view')).toHaveCount(0);
+    await expect(surfaceOf(page, sessionId)).toBeVisible();
+  });
   test('沙箱列表页：头部顺序正确，点击列表项直接进入终端', async ({ page }) => {
     await page.setViewportSize({ width: 412, height: 915 });
     await openMobileTerminal(page);
@@ -314,7 +368,7 @@ test.describe('手机端支持主验收', () => {
       .toBeGreaterThan(0);
   });
 
-  test('功能键条静态布局：375px 下八键两行四列且每键至少 32px', async ({ page }) => {
+  test('功能键条静态布局：375px 下十键两行五列、开关居中且不遮终端末行', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     const sessionId = await openMobileTerminal(page);
     // 只模拟 visualViewport 缩减来触发键盘态；不弹出真实软键盘。
@@ -326,28 +380,47 @@ test.describe('手机端支持主验收', () => {
       await keyBar.evaluate((element) =>
         getComputedStyle(element).gridTemplateColumns.split(/\s+/).filter(Boolean),
       ),
-    ).toHaveLength(4);
-    expect(await keyBar.locator('button').allTextContents()).toEqual([
+    ).toHaveLength(5);
+    const keyButtons = keyBar.locator('button[data-testid^="terminal-key-"]');
+    expect(await keyButtons.evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))).toEqual([
       'Esc',
       'Ctrl',
       'Shift',
       'Tab',
-      '↑',
-      '↓',
+      '退格',
       '←',
+      '↓',
+      '↑',
       '→',
+      'Enter',
     ]);
-    await expect(keyBar.locator('button')).toHaveCount(8);
-    for (const button of await keyBar.locator('button').all()) {
+    await expect(keyButtons).toHaveCount(10);
+    for (const button of await keyButtons.all()) {
       const box = await button.boundingBox();
       expect(box).not.toBeNull();
       expect(box!.width).toBeGreaterThanOrEqual(32);
       expect(box!.height).toBeGreaterThanOrEqual(32);
     }
-    expect(await keyBar.locator('button').evaluateAll((buttons) => {
+    expect(await keyButtons.evaluateAll((buttons) => {
       const rows = new Set(buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
       return rows.size;
     })).toBe(2);
+
+    const toggle = page.getByTestId('page-terminal-keyboard-toggle');
+    await expect(toggle).toBeVisible();
+    await assertMinimumTargetSize(page, 'page-terminal-keyboard-toggle');
+    const keyBarBox = await keyBar.boundingBox();
+    const toggleBox = await toggle.boundingBox();
+    const surfaceBox = await surfaceOf(page, sessionId).boundingBox();
+    expect(keyBarBox).not.toBeNull();
+    expect(toggleBox).not.toBeNull();
+    expect(surfaceBox).not.toBeNull();
+    expect(toggleBox!.x + toggleBox!.width / 2).toBeCloseTo(
+      keyBarBox!.x + keyBarBox!.width / 2,
+      0,
+    );
+    // 键区的正常流布局在终端表面之后；胶囊的视觉凸出不侵入终端末行。
+    expect(keyBarBox!.y).toBeGreaterThanOrEqual(surfaceBox!.y + surfaceBox!.height);
     await expect(surfaceOf(page, sessionId)).toBeVisible();
   });
 

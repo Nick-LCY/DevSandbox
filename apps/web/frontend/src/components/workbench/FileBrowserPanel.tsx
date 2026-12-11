@@ -77,6 +77,8 @@ interface FileBrowserPanelProps {
   onToggleCollapsed: () => void;
   /** 是否运行在桌面壳里（桌面形态下载 = 原生保存框 + Rust 落盘，见 `desktop-file.ts`）。 */
   desktop: boolean;
+  /** 移动端文件下载按钮常显；桌面端仍仅 hover / focus 显示。 */
+  mobile?: boolean;
 }
 
 /** 上传行（排队中 / 上传中）。 */
@@ -491,6 +493,7 @@ export function FileBrowserPanel({
   collapsed,
   onToggleCollapsed,
   desktop,
+  mobile = false,
 }: FileBrowserPanelProps) {
   const { show } = useToast();
   const [path, setPath] = useState<string>(() =>
@@ -2321,7 +2324,10 @@ export function FileBrowserPanel({
                         onKeyDown={(event) => {
                           event.stopPropagation();
                         }}
-                        className="absolute right-0 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                        className={cn(
+                          'absolute right-0 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md text-muted-foreground transition-opacity duration-150 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+                          mobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+                        )}
                       >
                         <Download className="size-3.5" aria-hidden="true" />
                       </button>

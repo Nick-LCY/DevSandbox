@@ -18,6 +18,7 @@ import type { ComponentProps } from 'react';
 import type { FileListEntry, TerminalSessionRecord } from '../api/types';
 import { FILE_PANE_COLLAPSED_STORAGE_KEY } from '../lib/file-pane-collapsed';
 import { clearSessionPwd, getSessionPwd, setSessionPwd } from '../lib/terminal-pwd';
+import { writeStoredVaultRoot } from '../lib/obsidian-vault';
 import { TerminalPanel } from './TerminalPanel';
 import { ToastProvider } from './Toast';
 
@@ -997,6 +998,102 @@ describe('焦点回填（按会话请求序号）', () => {
     // 没被点的那个会话不受影响
     expect(viewMocks.focusRequest['sess-a']).toBe(0);
   });
+
+  it('手机浮层切换另一会话会设置焦点意图并递增目标 focusRequest', async () => {
+    mockSessions([
+      makeRecord({ session_id: 'sess-a', created_at: '2026-10-30T01:00:00+00:00' }),
+      makeRecord({ session_id: 'sess-b', created_at: '2026-10-30T01:00:05+00:00' }),
+    ]);
+    const onMobileNavigate = vi.fn();
+    const { rerender } = renderPanel(vi.fn(), {
+      mobile: true,
+      activeSessionId: 'sess-a',
+      onMobileNavigate,
+    });
+
+    await screen.findByTestId('page-mobile-workspace-tabs-picker');
+    await waitFor(() => expect(viewMocks.focusRequest['sess-a']).toBe(0));
+    fireEvent.click(screen.getByTestId('page-mobile-workspace-tabs-picker'));
+    const sessionRows = await screen.findAllByTestId('page-mobile-workspace-tab-picker-session');
+    const target = sessionRows.find((row) => row.getAttribute('data-session-id') === 'sess-b');
+    expect(target).toBeTruthy();
+    fireEvent.click(within(target!).getByTestId('page-mobile-workspace-tab-picker-select'));
+
+    expect(onMobileNavigate).toHaveBeenCalledWith('terminal', 'sess-b');
+    rerender({ activeSessionId: 'sess-b', onMobileNavigate });
+    await waitFor(() => expect(viewMocks.focusRequest['sess-b']).toBe(1));
+  });
+
+  it('手机端 Obsidian 预览 / 文件树切换不重挂 ObsidianWorkspace，终端常驻不受影响', async () => {
+    mockSessions([
+      makeRecord({ session_id: 'sess-a', created_at: '2026-10-30T01:00:00+00:00' }),
+    ]);
+    mocks.listFiles.mockResolvedValue([]);
+    writeStoredVaultRoot('demo-obsidian-mobile', '/vault');
+    const { rerender } = renderPanel(vi.fn(), {
+      sandboxName: 'demo-obsidian-mobile',
+      mobile: true,
+      activeSessionId: 'sess-a',
+      mobileView: 'obsidian',
+      onMobileNavigate: vi.fn(),
+    });
+
+    const workspace = await screen.findByTestId('page-sandbox-detail-obsidian');
+    await waitFor(() => expect(viewMocks.mounts['sess-a']).toBe(1));
+    expect(workspace).toBe(screen.getByTestId('page-sandbox-detail-obsidian'));
+
+    rerender({ mobileView: 'tree' });
+    await waitFor(() => expect(screen.getByTestId('page-sandbox-detail-obsidian-vault-tree')).toBeTruthy());
+    expect(screen.getByTestId('page-sandbox-detail-obsidian')).toBe(workspace);
+    expect(viewMocks.mounts['sess-a']).toBe(1);
+
+    rerender({ mobileView: 'obsidian' });
+    await waitFor(() => expect(screen.getByTestId('page-sandbox-detail-obsidian-preview')).toBeTruthy());
+    expect(screen.getByTestId('page-sandbox-detail-obsidian')).toBe(workspace);
+    expect(viewMocks.mounts['sess-a']).toBe(1);
+  });
+  it('手机终端与文件视图切换：同一 TerminalView 常驻且只切 active', async () => {
+    mockSessions([
+      makeRecord({ session_id: 'sess-a', created_at: '2026-10-30T01:00:00+00:00' }),
+    ]);
+    const onMobileNavigate = vi.fn();
+    const { rerender } = renderPanel(vi.fn(), {
+      mobile: true,
+      activeSessionId: 'sess-a',
+      onMobileNavigate,
+    });
+
+    await screen.findByTestId('page-mobile-workspace-tabs');
+    fireEvent.click(screen.getByTestId('page-mobile-workspace-tabs-secondary'));
+    expect(onMobileNavigate).toHaveBeenCalledWith('files', 'sess-a');
+
+    rerender({ mobileView: 'files' });
+    await waitFor(() => expect(viewMocks.active['sess-a']).toBe(false));
+    expect(viewMocks.mounts['sess-a']).toBe(1);
+    expect(stackItemOf('sess-a')?.getAttribute('data-hidden')).toBe('true');
+
+    rerender({ mobileView: 'terminal' });
+    await waitFor(() => expect(viewMocks.active['sess-a']).toBe(true));
+    expect(viewMocks.mounts['sess-a']).toBe(1);
+  });
+
+  it('手机端点击终端 surface 不产生新的 focusRequestId', async () => {
+    mockSessions([
+      makeRecord({ session_id: 'sess-a', created_at: '2026-10-30T01:00:00+00:00' }),
+      makeRecord({ session_id: 'sess-b', created_at: '2026-10-30T01:00:05+00:00' }),
+    ]);
+    const { rerender } = renderPanel(vi.fn(), {
+      mobile: true,
+      activeSessionId: 'sess-a',
+    });
+
+    await screen.findByTestId('page-mobile-workspace-tabs');
+    fireEvent(surfaceOf('sess-a'), pointerEvent('pointerdown', 100, 1));
+    rerender({ activeSessionId: 'sess-b' });
+
+    await waitFor(() => expect(viewMocks.focusRequest['sess-b']).toBe(0));
+  });
+
 
   it('焦点原本就在终端表面内：切会话时也给新会话发回填请求', async () => {
     mockSessions([

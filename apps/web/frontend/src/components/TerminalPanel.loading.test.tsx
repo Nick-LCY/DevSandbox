@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -24,9 +25,11 @@ vi.mock('./TerminalView', () => ({
   ),
 }));
 
-// 让两个真实的动态 import 都停在加载中，直接观察 Suspense fallback。
-vi.mock('./workbench/ObsidianWorkspace', () => new Promise<never>(() => undefined));
-vi.mock('./workbench/FileBrowserPanel', () => new Promise<never>(() => undefined));
+// 不让异步模块 mock 的永不完成 Promise 阻塞 Vitest 模块收集；直接把 RetryableLazy
+// 替成渲染 fallback 的同步替身，测试面板给两个懒加载区域传入的可访问 loading 状态。
+vi.mock('./LazyLoadBoundary', () => ({
+  RetryableLazy: ({ fallback }: { fallback: ReactNode }) => fallback,
+}));
 
 import { TerminalPanel } from './TerminalPanel';
 import { ToastProvider } from './Toast';

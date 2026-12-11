@@ -69,6 +69,18 @@ function touch(identifier: number, clientX: number, clientY: number): {
   return { identifier, clientX, clientY };
 }
 
+function setVisualViewportHeight(height: number): void {
+  const viewport = window.visualViewport;
+  if (!viewport) {
+    throw new Error('缺少 visualViewport');
+  }
+  Object.defineProperty(viewport, 'height', { configurable: true, value: height });
+  if (typeof viewport.dispatchEvent === 'function') {
+    viewport.dispatchEvent(new Event('resize'));
+  }
+  window.dispatchEvent(new Event('resize'));
+}
+
 function dispatchTouch(
   target: EventTarget,
   type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel',
@@ -146,6 +158,7 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   async function connectedSocket(
@@ -178,6 +191,48 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
     expect(binaryFrames(socket)).toContainEqual(new Uint8Array([0x1b, 0x5b, 0x41]));
     expect(screen.queryByTestId('terminal-keyboard-event-created')).toBeNull();
   });
+
+  it('虚拟退格发送 DEL、回车发送 CR，二者长按都不重复', async () => {
+    const socket = await connectedSocket();
+    vi.useFakeTimers();
+    const backspace = screen.getByTestId('terminal-key-Backspace');
+    const enter = screen.getByTestId('terminal-key-Enter');
+
+    fireEvent.pointerDown(backspace, { pointerId: 20 });
+    vi.advanceTimersByTime(500);
+    fireEvent.pointerUp(backspace, { pointerId: 20 });
+    fireEvent.pointerDown(enter, { pointerId: 21 });
+    vi.advanceTimersByTime(500);
+    fireEvent.pointerUp(enter, { pointerId: 21 });
+
+    const frames = binaryFrames(socket);
+    expect(frames.filter((frame) => frame.length === 1 && frame[0] === 0x7f)).toHaveLength(1);
+    expect(frames.filter((frame) => frame.length === 1 && frame[0] === 0x0d)).toHaveLength(1);
+  });
+
+  it('键盘开关调用终端聚焦/失焦，visualViewport 与系统收起手势双向同步', async () => {
+    setVisualViewportHeight(800);
+    await connectedSocket();
+    const toggle = screen.getByTestId('page-terminal-keyboard-toggle');
+    await waitFor(() => expect(toggle.getAttribute('aria-pressed')).toBe('false'));
+
+    fireEvent.click(toggle);
+    setVisualViewportHeight(480);
+    await waitFor(() => expect(toggle.getAttribute('aria-pressed')).toBe('true'));
+
+    // 开关自身收起键盘；状态由 visualViewport 的变化确认，而非本地乐观值。
+    fireEvent.click(toggle);
+    setVisualViewportHeight(800);
+    await waitFor(() => expect(toggle.getAttribute('aria-pressed')).toBe('false'));
+
+    // 系统手势收起同样复位按钮状态。
+    fireEvent.click(toggle);
+    setVisualViewportHeight(480);
+    await waitFor(() => expect(toggle.getAttribute('aria-pressed')).toBe('true'));
+    setVisualViewportHeight(800);
+    await waitFor(() => expect(toggle.getAttribute('aria-pressed')).toBe('false'));
+  });
+
 
   it('实时读取 applicationCursorKeysMode，粘滞 Ctrl 只发送一次并复位', async () => {
     const socket = await connectedSocket();
@@ -271,6 +326,21 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
     );
   });
 
+  it('手机端 pointerdown 点击终端表面不聚焦，也不改变已打开的键盘状态', async () => {
+    await connectedSocket();
+    const surface = screen.getByTestId('page-sandbox-detail-terminal-surface');
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+
+    const event = dispatchTouch(surface, 'touchstart', [touch(3, 100, 100)]);
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(outside);
+    expect(screen.getByTestId('page-terminal-keyboard-toggle').getAttribute('aria-pressed')).toBe('true');
+    outside.remove();
+  });
+
   it('手机终端 surface 禁止浏览器接管触摸与 overscroll', async () => {
     await connectedSocket();
     const surface = screen.getByTestId('page-sandbox-detail-terminal-surface');
@@ -325,7 +395,7 @@ describe('TerminalView：手机虚拟键与软键盘输入', () => {
 
     dispatchTouch(surface, 'touchcancel', []);
     const restartedMove = dispatchTouch(surface, 'touchstart', [touch(2, 100, 100)]);
-    expect(restartedMove.defaultPrevented).toBe(false);
+    expect(restartedMove.defaultPrevented).toBe(true);
     const restartedScroll = dispatchTouch(surface, 'touchmove', [touch(2, 100, 84)]);
     expect(restartedScroll.defaultPrevented).toBe(true);
     expect(wheelEvents).toHaveLength(2);

@@ -74,6 +74,13 @@ export function normalizeVaultRoot(input: string | null | undefined): string | n
   return normalizeContainerPath(trimmed);
 }
 
+function notifyVaultRootChange(sandbox: string): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  window.dispatchEvent(new CustomEvent('sandbox-console-obsidian-root-change', { detail: { sandbox } }));
+}
+
 /** 取存储句柄；隐私模式等场景下访问 localStorage 会抛异常。 */
 function resolveStorage(storage?: Storage | null): Storage | null {
   if (storage !== undefined) {
@@ -119,14 +126,17 @@ export function writeStoredVaultRoot(
   try {
     if (root === null) {
       store.removeItem(key);
+      notifyVaultRootChange(sandbox);
       return;
     }
     const normalized = normalizeVaultRoot(root);
     if (normalized === null) {
       store.removeItem(key);
+      notifyVaultRootChange(sandbox);
       return;
     }
     store.setItem(key, normalized);
+    notifyVaultRootChange(sandbox);
   } catch {
     // 忽略：存不下就算了，本次挂载内的状态仍然生效。
   }

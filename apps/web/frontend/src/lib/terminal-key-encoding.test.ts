@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  encodeBackspace,
+  encodeEnter,
   encodePrintableCharacter,
   encodeShiftEnter,
   encodeVirtualKey,
@@ -57,6 +59,15 @@ describe('encodeVirtualKey：Esc / Tab', () => {
     expect(encodeVirtualKey('Tab', { ctrl: true })).toBe('\t');
     expect(encodeVirtualKey('Tab', { shift: true })).toBe(`${ESC}[Z`);
     expect(encodeVirtualKey('Tab', { ctrl: true, shift: true })).toBe(`${ESC}[Z`);
+  });
+});
+
+describe('encodeVirtualKey：Enter / Backspace', () => {
+  it('复用普通回车与 DEL 编码，并不受粘滞 Ctrl 污染', () => {
+    expect(encodeEnter()).toBe('\r');
+    expect(encodeBackspace({ ctrl: false })).toBe('\x7f');
+    expect(encodeVirtualKey('Enter', { ctrl: true, shift: true })).toBe('\r');
+    expect(encodeVirtualKey('Backspace', { ctrl: true, shift: true })).toBe('\x7f');
   });
 });
 

@@ -1,5 +1,11 @@
 /**
- * 本轮新增手机端全屏路由：`#/sandboxes`（沙箱列表）与 `#/settings`（设置页）；`#/sandboxes/<沙箱名>[/<会话标识>]` 仍是沙箱终端子级路由。设备分叉以视口宽度 `1024px` 为界：`<1024px` 渲染手机全屏页，`≥1024px` 保持桌面组件状态；桌面端解析到这两条新增地址后用 `replaceState` 归一化回 `#/`，桌面抽屉与设置仍不入路由。
+ * 哈希路由：`#/sandboxes`（沙箱列表）、`#/settings`（设置页）、
+ * `#/sandboxes/<沙箱名>[/<会话标识>]`（默认终端），以及手机工作区的
+ * `.../<会话标识>/files`、`.../obsidian`、`.../obsidian/tree`。默认终端段
+ * 省略 `view`，所以对外形态仍是 `#/sandboxes/<名>[/<会话>]`；`obsidian`
+ * 是保留段，不能作为会话标识。后端生成的会话标识是固定格式的 16 位小写
+ * 十六进制串，二者不会冲突。桌面读取手机视图时归一化为对应的默认终端
+ * 或工作台地址（使用 `replaceState`），手机则保留这些工作区视图。
  *
  * 为什么用哈希而不是路径路由：路径路由的深链接（如 `/sandboxes/demo`）在
  * 静态托管下没有服务端回退规则，会直接 404。哈希路由不依赖服务端回退规则，
@@ -10,11 +16,26 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { getViewportMode } from './device-branch';
 
+export type WorkspaceView = 'terminal' | 'files' | 'obsidian' | 'tree';
+
+/** 后端 `secrets.token_hex(8)` 的会话标识格式契约（仅用于防回归断言）。 */
+export const BACKEND_TERMINAL_SESSION_ID_PATTERN = /^[0-9a-f]{16}$/;
+
 export type ConsoleRoute =
   | { name: 'workbench' }
   | { name: 'sandboxes' }
   | { name: 'settings' }
-  | { name: 'workbench-sandbox'; sandboxName: string; sessionId: string | null };
+  | {
+      name: 'workbench-sandbox';
+      sandboxName: string;
+      sessionId: string | null;
+      /** 默认终端省略此字段，非默认手机工作区视图写入地址。 */
+      view?: WorkspaceView;
+    };
+
+export function workspaceView(route: ConsoleRoute): WorkspaceView {
+  return route.name === 'workbench-sandbox' ? (route.view ?? 'terminal') : 'terminal';
+}
 
 /** 工作台（没选中沙箱）的哈希地址。 */
 export const WORKBENCH_HASH = '#/';
@@ -22,14 +43,19 @@ export const WORKBENCH_HASH = '#/';
 /**
  * 把哈希解析成路由。无法识别的地址一律落到工作台。
  *
- * 认识的地址是 `#/`、两条手机全屏页，以及
- * `#/sandboxes/<沙箱名>[/<会话标识>]`。
+ * 认识的地址是 `#/`、两条手机全屏页、默认终端地址、`/files`、`/obsidian`
+ * 与 `/obsidian/tree`。`obsidian` 永远按保留段解析；桌面归一化在快照与
+ * effect 中将手机视图还原成默认终端 / 工作台，不改变 URL 对外的默认形态。
  * 旧地址和未知地址仍退回工作台；设备分叉不在这里发生。
  */
 export function parseRoute(hash: string): ConsoleRoute {
   const raw = hash.startsWith('#') ? hash.slice(1) : hash;
   const path = raw.startsWith('/') ? raw : `/${raw}`;
-  const segments = path.split('/').filter((segment) => segment.length > 0);
+  const rawSegments = path.split('/');
+  if (rawSegments.some((segment, index) => segment.length === 0 && index > 0 && index < rawSegments.length - 1)) {
+    return { name: 'workbench' };
+  }
+  const segments = rawSegments.filter((segment) => segment.length > 0);
 
   if (segments.length === 1 && segments[0] === 'sandboxes') {
     return { name: 'sandboxes' };
@@ -37,7 +63,7 @@ export function parseRoute(hash: string): ConsoleRoute {
   if (segments.length === 1 && segments[0] === 'settings') {
     return { name: 'settings' };
   }
-  if (segments.length < 2 || segments.length > 3 || segments[0] !== 'sandboxes') {
+  if (segments.length < 2 || segments.length > 4 || segments[0] !== 'sandboxes') {
     return { name: 'workbench' };
   }
 
@@ -45,8 +71,23 @@ export function parseRoute(hash: string): ConsoleRoute {
   let sessionId: string | null = null;
   try {
     sandboxName = decodeURIComponent(segments[1]);
-    if (segments.length === 3) {
-      sessionId = decodeURIComponent(segments[2]);
+    if (segments.length >= 3) {
+      const third = decodeURIComponent(segments[2]);
+      if (segments.length === 3) {
+        if (third === 'obsidian') {
+          return { name: 'workbench-sandbox', sandboxName, sessionId: null, view: 'obsidian' };
+        }
+        sessionId = third;
+      } else {
+        const fourth = decodeURIComponent(segments[3]);
+        if (fourth === 'files' && third !== 'obsidian') {
+          return { name: 'workbench-sandbox', sandboxName, sessionId: third, view: 'files' };
+        }
+        if (third === 'obsidian' && fourth === 'tree') {
+          return { name: 'workbench-sandbox', sandboxName, sessionId: null, view: 'tree' };
+        }
+        return { name: 'workbench' };
+      }
     }
   } catch {
     // 畸形百分号编码（如 `#/sandboxes/%`）会让 decodeURIComponent 抛 URIError。
@@ -69,10 +110,18 @@ export function routeToHash(route: ConsoleRoute): string {
     return '#/settings';
   }
   const base = `#/sandboxes/${encodeURIComponent(route.sandboxName)}`;
+  const view = route.view ?? 'terminal';
+  if (view === 'obsidian') {
+    return `${base}/obsidian`;
+  }
+  if (view === 'tree') {
+    return `${base}/obsidian/tree`;
+  }
   if (route.sessionId === null || route.sessionId === '') {
     return base;
   }
-  return `${base}/${encodeURIComponent(route.sessionId)}`;
+  const sessionHash = `${base}/${encodeURIComponent(route.sessionId)}`;
+  return view === 'files' ? `${sessionHash}/files` : sessionHash;
 }
 
 /**
@@ -95,6 +144,14 @@ const RETURN_FALLBACK_DELAY_MS = 800;
 
 function isFullscreenRoute(route: ConsoleRoute): boolean {
   return FULLSCREEN_ROUTE_NAMES.has(route.name);
+}
+
+function isDefaultWorkspaceRoute(route: ConsoleRoute): boolean {
+  return route.name !== 'workbench-sandbox' || workspaceView(route) === 'terminal';
+}
+
+function isObsidianWorkspaceView(view: WorkspaceView): boolean {
+  return view === 'obsidian' || view === 'tree';
 }
 
 /**
@@ -186,19 +243,6 @@ function ensureRouteStackListener(): void {
   routeStackListenerInstalled = true;
 }
 
-function normalizeDesktopFullscreenRoute(route: ConsoleRoute): ConsoleRoute {
-  if (!isFullscreenRoute(route) || getViewportMode() !== 'desktop') {
-    return route;
-  }
-  window.history.replaceState(window.history.state, '', WORKBENCH_HASH);
-  recentRouteStack = [];
-  consumeNextHashAsReturn = false;
-  clearReturnFallbackTimer();
-  lastObservedHash = WORKBENCH_HASH;
-  clearRouteCache();
-  return { name: 'workbench' };
-}
-
 function getSnapshot(): ConsoleRoute {
   const hash = window.location.hash;
   const viewportMode = getViewportMode();
@@ -206,14 +250,25 @@ function getSnapshot(): ConsoleRoute {
     cachedHash = hash;
     cachedViewportMode = viewportMode;
     const parsedRoute = parseRoute(hash);
-    // Snapshot 只读 URL；桌面归一化由 useRoute 的 effect 完成，手机必须保留
-    // 两条全屏路由，不能在这里吞掉它们。
-    cachedRoute =
-      viewportMode === 'desktop' && isFullscreenRoute(parsedRoute)
-        ? { name: 'workbench' }
-        : parsedRoute;
+    // Snapshot 只读 URL；桌面归一化由 useRoute 的 effect 完成，快照先返回
+    // 同形态的默认视图，避免桌面先闪现手机文件 / Obsidian 视图。
+    cachedRoute = viewportMode === 'desktop'
+      ? normalizeDesktopWorkspaceSnapshot(parsedRoute)
+      : parsedRoute;
   }
   return cachedRoute;
+}
+
+function normalizeDesktopWorkspaceSnapshot(route: ConsoleRoute): ConsoleRoute {
+  if (isFullscreenRoute(route)) {
+    return { name: 'workbench' };
+  }
+  if (route.name !== 'workbench-sandbox' || isDefaultWorkspaceRoute(route)) {
+    return route;
+  }
+  return workspaceView(route) === 'files'
+    ? { name: 'workbench-sandbox', sandboxName: route.sandboxName, sessionId: route.sessionId }
+    : { name: 'workbench-sandbox', sandboxName: route.sandboxName, sessionId: null };
 }
 
 function subscribe(onChange: () => void): () => void {
@@ -227,18 +282,29 @@ function subscribe(onChange: () => void): () => void {
 }
 
 /**
- * 桌面端读取手机全屏地址时归一化回工作台。解析函数本身保持设备无关，
- * 便于手机渲染层识别两条全屏路由。
+ * 桌面端读取手机地址时归一化：`files` 回到同沙箱默认终端，Obsidian
+ * 预览 / 树视图回到同沙箱无会话地址；两条手机全屏地址仍回到工作台。
+ * 解析函数本身保持设备无关，便于手机渲染层识别这些地址。
  */
 export function normalizeDesktopRoute(hash: string = window.location.hash): ConsoleRoute {
   const route = parseRoute(hash);
-  if (getViewportMode() !== 'desktop' || !isFullscreenRoute(route)) {
+  if (getViewportMode() !== 'desktop') {
     return route;
   }
-  if (hash === window.location.hash) {
-    return normalizeDesktopFullscreenRoute(route);
+  const normalized = normalizeDesktopWorkspaceSnapshot(route);
+  if (routeToHash(normalized) === hash) {
+    return normalized;
   }
-  return { name: 'workbench' };
+  if (hash === window.location.hash) {
+    window.history.replaceState(window.history.state, '', routeToHash(normalized));
+    recentRouteStack = [];
+    consumeNextHashAsReturn = false;
+    clearReturnFallbackTimer();
+    lastObservedHash = routeToHash(normalized);
+    clearRouteCache();
+    return normalized;
+  }
+  return normalized;
 }
 
 function armReturnFallback(): void {
@@ -324,8 +390,25 @@ export function useNavigate(): (route: ConsoleRoute) => void {
       return;
     }
     const currentHash = window.location.hash;
-    if (isKnownRouteHash(currentHash)) {
-      pushRoute(parseRoute(currentHash));
+    const currentRoute = parseRoute(currentHash);
+    const currentView = workspaceView(currentRoute);
+    const nextView = workspaceView(route);
+    const replace =
+      currentRoute.name === 'workbench-sandbox' &&
+      route.name === 'workbench-sandbox' &&
+      currentRoute.sandboxName === route.sandboxName &&
+      !isDefaultWorkspaceRoute(currentRoute) &&
+      (nextView === 'terminal' ||
+        (isObsidianWorkspaceView(currentView) && isObsidianWorkspaceView(nextView)));
+    if (isKnownRouteHash(currentHash) && !replace) {
+      pushRoute(currentRoute);
+    }
+    if (replace) {
+      window.history.replaceState(window.history.state, '', next);
+      lastObservedHash = next;
+      clearRouteCache();
+      notifyRouteSubscribers();
+      return;
     }
     window.location.hash = next;
   }, []);

@@ -41,6 +41,8 @@ interface TerminalStackProps {
   terminalPreferences?: TerminalPreferences;
   /** 切到 Obsidian 时保留 pinned 实例，但清空普通 visited 实例。 */
   visible?: boolean;
+  /** 工作台当前是否显示终端内容；false 时保留实例、仅隐藏槽位。 */
+  workspaceVisible?: boolean;
 }
 
 export const TerminalStack = forwardRef<TerminalStackHandle, TerminalStackProps>(function TerminalStack(
@@ -52,6 +54,7 @@ export const TerminalStack = forwardRef<TerminalStackHandle, TerminalStackProps>
     onStateChange,
     terminalPreferences = DEFAULT_TERMINAL_PREFERENCES,
     visible = true,
+    workspaceVisible = visible,
     mobile = false,
     fullscreen = false,
     flushRight = false,
@@ -132,14 +135,14 @@ export const TerminalStack = forwardRef<TerminalStackHandle, TerminalStackProps>
       {mounted.map((sessionId) => (
         <div
           key={sessionId}
-          className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !visible || sessionId !== activeId ? 'hidden' : '')}
+          className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !workspaceVisible || sessionId !== activeId ? 'hidden' : '')}
           data-testid="page-terminal-stack-item"
           data-session-id={sessionId}
-          data-hidden={!visible || sessionId !== activeId ? 'true' : 'false'}
+          data-hidden={!workspaceVisible || sessionId !== activeId ? 'true' : 'false'}
         >
           <TerminalView
             sessionId={sessionId}
-            active={visible && sessionId === activeId}
+            active={visible && workspaceVisible && sessionId === activeId}
             retryToken={retryTokens[sessionId] ?? 0}
             focusRequestId={focusRequests[sessionId] ?? 0}
             terminalPreferences={terminalPreferences}

@@ -64,6 +64,7 @@ from sandbox_console.terminal import (
     TerminalSession,
     TerminalSessionManager,
     TerminalSpawnRequest,
+    SESSION_ID_PATTERN,
 )
 from sandbox_platform.userspace import Privilege
 
@@ -389,6 +390,7 @@ def test_create_session_persists_record(
     """新建会话：登记会话表，状态运行中，窗口大小按上报值落盘。"""
     session = create_session(manager, loop, cols=120, rows=40)
     try:
+        assert SESSION_ID_PATTERN.fullmatch(session.session_id) is not None
         assert session.state == SESSION_STATE_RUNNING
         assert session.record.cols == 120
         assert session.record.rows == 40

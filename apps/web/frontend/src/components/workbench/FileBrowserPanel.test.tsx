@@ -86,6 +86,7 @@ interface PanelOverrides {
   workdir?: string;
   collapsed?: boolean;
   desktop?: boolean;
+  mobile?: boolean;
   onToggleCollapsed?: () => void;
 }
 
@@ -99,6 +100,7 @@ function panelElement(overrides?: PanelOverrides) {
         collapsed={overrides?.collapsed ?? false}
         onToggleCollapsed={overrides?.onToggleCollapsed ?? (() => {})}
         desktop={overrides?.desktop ?? false}
+        mobile={overrides?.mobile ?? false}
       />
     </ToastProvider>
   );
@@ -2210,6 +2212,31 @@ describe('预览（窗格内的第二视图）', () => {
    * 组件测试里复现与 dev 环境完全相同的行为；**不要**因为「应用根已经有
    * StrictMode 了」而删掉这层包裹或本用例。
    */
+  it('移动端文件下载按钮常显，目录没有下载按钮且下载点击不进入预览', async () => {
+    mocks.listFiles.mockResolvedValue([
+      entry({ name: 'a.txt', kind: 'file' }),
+      entry({ name: 'sub', kind: 'dir', size: 0 }),
+    ]);
+    renderPanel({ mobile: true });
+    await waitFor(() => expect(screen.getAllByTestId('page-file-browser-row')).toHaveLength(2));
+
+    const button = downloadButtonOf('a.txt');
+    expect(classTokens(button)).toContain('opacity-100');
+    expect(within(rowOf('sub')).queryByTestId('page-file-browser-row-download-button')).toBeNull();
+    fireEvent.click(button);
+    await waitFor(() => expect(mocks.downloadFile).toHaveBeenCalledTimes(1));
+    expect(mocks.readFile).not.toHaveBeenCalled();
+  });
+
+  it('桌面端下载按钮仍使用 hover 显示类', async () => {
+    mocks.listFiles.mockResolvedValue([entry({ name: 'a.txt', kind: 'file' })]);
+    renderPanel({ mobile: false });
+    await waitFor(() => expect(screen.getAllByTestId('page-file-browser-row')).toHaveLength(1));
+    const tokens = classTokens(downloadButtonOf('a.txt'));
+    expect(tokens).toContain('opacity-0');
+    expect(tokens).toContain('group-hover:opacity-100');
+  });
+
   it('StrictMode 模拟重挂载后点文件行：预览正文照常渲染（aliveRef 不被写死 false）', async () => {
     mocks.listFiles.mockResolvedValue([entry({ name: 'a.md', size: 9 })]);
     mocks.readFile.mockResolvedValue({

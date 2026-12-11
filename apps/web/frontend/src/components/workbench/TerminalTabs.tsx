@@ -43,7 +43,7 @@ interface TerminalTabsProps {
 }
 
 /** 状态点的颜色：运行=绿，已退出=灰，已失效=红。 */
-function dotClass(state: TerminalTabState): string {
+export function dotClass(state: TerminalTabState): string {
   if (state === 'running') {
     return 'bg-status-running';
   }

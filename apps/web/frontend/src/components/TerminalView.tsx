@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 
 import { fetchAuthTicket } from '../api/client';
+import { useKeyboardOpen } from '../lib/mobile-keyboard';
 import { cn } from '../lib/cn';
 import { getConnectionConfig } from '../lib/connection';
 import {
@@ -220,6 +221,18 @@ export function TerminalView({
   const [stickyModifiers, setStickyModifiers] = useState<StickyTerminalModifiers>(() =>
     resetStickyTerminalModifiers(),
   );
+  const keyboardOpen = useKeyboardOpen(mobile);
+  const toggleKeyboard = useCallback(() => {
+    const term = termRef.current;
+    if (!term) {
+      return;
+    }
+    if (keyboardOpen) {
+      term.blur();
+    } else {
+      term.focus();
+    }
+  }, [keyboardOpen]);
   /** 重新量尺寸的入口（连接 effect 闭包里的 `safeFit`）：断开后置 null。 */
   const refitRef = useRef<(() => void) | null>(null);
   /** 统一的去抖量尺寸入口；ResizeObserver 与 visualViewport 共用。 */
@@ -1233,6 +1246,11 @@ export function TerminalView({
         // 功能键条 / 语音浮层等路径不捕获，也不接管本次手势。
         return;
       }
+      // Mobile terminal taps are input-surface gestures, not a request to open
+      // the software keyboard. Preventing the compatibility mouse event here
+      // keeps xterm from focusing its helper textarea; scrolling still uses
+      // the pointer state machine below.
+      event.preventDefault();
       const transition = transitionTerminalPointer(pointerState, {
         type: 'start',
         point: { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY },
@@ -1427,15 +1445,17 @@ export function TerminalView({
         data-testid="page-sandbox-detail-terminal-mount"
       />
     </div>
-    {mobile && (
+    {mobile && active && (
       <TerminalKeyBar
-        mobile={mobile && active}
+        mobile
         modifiers={stickyModifiers}
         onToggleModifier={toggleStickyModifier}
         onVirtualKey={(key, modifiersSnapshot) =>
           virtualKeyHandlerRef.current?.(key, modifiersSnapshot)
         }
         onVirtualKeySequenceEnd={resetStickyModifiers}
+        keyboardOpen={keyboardOpen}
+        onToggleKeyboard={toggleKeyboard}
       />
     )}
     </div>

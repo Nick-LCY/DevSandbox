@@ -299,6 +299,7 @@ function WorkbenchView({
   const selectedName = route.name === 'workbench-sandbox' ? route.sandboxName : null;
   /** 当前选中的终端会话标识。 */
   const activeSessionId = route.name === 'workbench-sandbox' ? route.sessionId : null;
+  const mobileView = route.name === 'workbench-sandbox' ? (route.view ?? 'terminal') : 'terminal';
   if (route.name === 'workbench-sandbox') {
     lastSandboxRouteRef.current = {
       sandboxName: route.sandboxName,
@@ -721,6 +722,18 @@ function WorkbenchView({
       );
     }
 
+    const navigateMobile = (view: import('../../lib/router').WorkspaceView, sessionId: string | null): void => {
+      if (!selectedName) {
+        return;
+      }
+      navigate({
+        name: 'workbench-sandbox',
+        sandboxName: selectedName,
+        sessionId: view === 'obsidian' || view === 'tree' ? null : sessionId,
+        ...(view === 'terminal' ? {} : { view }),
+      });
+    };
+
     const mobileRoutePage = selectedName ? (
       <TerminalPanel
         sandboxName={selectedName}
@@ -733,6 +746,8 @@ function WorkbenchView({
         terminalPreferences={terminalPreferences}
         voicePreferences={voicePreferences}
         onVoicePreferencesChange={updateVoicePreferences}
+        mobileView={mobileView}
+        onMobileNavigate={navigateMobile}
       />
     ) : (
       <div

@@ -1,10 +1,8 @@
 /**
- * Obsidian tab 的阅读器骨架：**全宽双栏**（左 vault 树 + 中间可拖拽的分隔把手
- * + 右预览区，复验修复轮·第二批起双栏宽度可调）+ vault 根管理。
+ * Obsidian 工作区：负责 vault 根管理、可懒加载的 Markdown 树、可调分栏、
+ * Markdown 预览与 wikilink 导航；手机端在预览与树视图之间复用同一实例。
  *
  * 口径来源：PRD「方案四 · Obsidian tab」+ 任务 06「Obsidian tab 骨架」。
- *
- * 本轮只落骨架：
  *
  * - **未设根** ⇒ 引导态（居中书本线框图标 + 「使用沙箱工作目录」描边按钮 +
  *   路径输入框 + 「打开」按钮），**两条入口都能设根**；
@@ -16,14 +14,13 @@
  *   **可拖拽把手**（与文件窗格骑缝把手同一份共用组件 `SplitHandle`：常显、
  *   直角、同视觉），左树有最小宽度钳位（`file-pane.ts` 纯函数）、预览区吃
  *   剩余宽度；宽度是**会话内内存态**（不入 localStorage，重挂载回默认宽度）。
- * - **右侧预览区**本轮只有占位（点 `.md` 文件先落选中态）——markdown 渲染与
- *   wikilink 在 07 轮，挂载点就是 `page-sandbox-detail-obsidian-preview`。
+ * - **右侧预览区**渲染 Markdown、源码模式、复制、大小确认与 wikilink 返回栈。
  *
  * 根与展开态都**按沙箱**记在前端本地（`localStorage`，不入后端）；组件在
  * `TerminalPanel` 里按沙箱名 `key` 重挂载，换沙箱即换一份状态。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BookOpen, ChevronRight, FileText, Folder, Loader2, RefreshCw } from 'lucide-react';
 
 import { api } from '../../api/client';
@@ -69,6 +66,8 @@ export interface VaultSelectedFile {
   size: number;
 }
 
+export type ObsidianMobileView = 'preview' | 'tree';
+
 export interface ObsidianWorkspaceProps {
   /** 沙箱名（目录列举端点挂在它下面；根与展开态按它记忆）。 */
   sandbox: string;
@@ -78,6 +77,12 @@ export interface ObsidianWorkspaceProps {
    * 引导态「使用沙箱工作目录」按钮**直接用它**；不可得（空 / 非法）时按钮禁用。
    */
   workdir: string;
+  /** 手机端渲染模式；桌面端不读取此字段。 */
+  mobile?: boolean;
+  /** 受控的手机视图；实例在 preview / tree 之间保持挂载。 */
+  mobileView?: ObsidianMobileView;
+  /** 手机视图切换；调用方负责用 replace 语义同步路由。 */
+  onMobileViewChange?: (view: ObsidianMobileView) => void;
 }
 
 /** 树节点与树容器之间传的状态与方法。 */
@@ -239,9 +244,144 @@ function VaultFileNode({
   );
 }
 
+interface VaultTreeViewProps {
+  root: string;
+  treeWidth: number;
+  desktop: boolean;
+  refreshingTree: boolean;
+  treeContext: VaultTreeContext;
+  onRefresh: () => void;
+  onChangeRoot: () => void;
+}
+
+/**
+ * Vault 树视图边界：只接收 Workspace 的状态和事件，不请求目录也不持有树状态。
+ * 桌面端保留原来的 aside 宽度与 header；手机端改为占满内容区。
+ */
+function VaultTreeView({
+  root,
+  treeWidth,
+  desktop,
+  refreshingTree,
+  treeContext,
+  onRefresh,
+  onChangeRoot,
+}: VaultTreeViewProps) {
+  return (
+    <aside
+      className={cn(
+        'flex min-h-0 flex-col',
+        desktop ? 'flex-none pr-1.5' : 'min-w-0 flex-1',
+      )}
+      style={desktop ? { width: treeWidth } : undefined}
+      data-testid="page-sandbox-detail-obsidian-vault-tree"
+    >
+      <div
+        className={cn(OBSIDIAN_HEADER_CLASS, 'px-3')}
+        data-testid="page-sandbox-detail-obsidian-vault-header"
+      >
+        <span
+          className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground"
+          title={root}
+          data-testid="page-sandbox-detail-obsidian-vault-root"
+        >
+          vault 根：{root}
+        </span>
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={refreshingTree}
+          aria-busy={refreshingTree}
+          title="刷新"
+          aria-label="刷新"
+          data-testid="page-sandbox-detail-obsidian-tree-refresh-button"
+          className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+        >
+          <RefreshCw
+            className={cn('size-3.5', refreshingTree && 'animate-spin')}
+            aria-hidden="true"
+          />
+        </button>
+        <button
+          type="button"
+          onClick={onChangeRoot}
+          data-testid="page-sandbox-detail-obsidian-change-root-button"
+          className="shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+        >
+          更改
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto py-1 pr-1">
+        <VaultChildren dirPath={root} ctx={treeContext} />
+      </div>
+    </aside>
+  );
+}
+
+interface ObsidianPreviewViewProps {
+  sandbox: string;
+  root: string;
+  selected: VaultSelectedFile | null;
+  stackLength: number;
+  changingRoot: boolean;
+  onboarding: ReactNode;
+  onBack: () => void;
+  onOpenTarget: (target: VaultSelectedFile) => void;
+}
+
+/**
+ * 预览视图边界：Markdown 读取、渲染和 wikilink 解析仍全部由 ObsidianPreview 负责。
+ */
+function ObsidianPreviewView({
+  sandbox,
+  root,
+  selected,
+  stackLength,
+  changingRoot,
+  onboarding,
+  onBack,
+  onOpenTarget,
+}: ObsidianPreviewViewProps) {
+  return (
+    <section
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      data-testid="page-sandbox-detail-obsidian-preview"
+      data-selected-path={selected?.path ?? ''}
+    >
+      {changingRoot ? (
+        onboarding
+      ) : selected === null ? (
+        <div className="flex h-full items-center justify-center p-6">
+          <span
+            className="text-[13px] text-muted-foreground"
+            data-testid="page-sandbox-detail-obsidian-preview-empty"
+          >
+            从左侧选择文件
+          </span>
+        </div>
+      ) : (
+        <ObsidianPreview
+          sandbox={sandbox}
+          root={root}
+          target={selected}
+          canGoBack={stackLength > 1}
+          onBack={onBack}
+          onOpenTarget={onOpenTarget}
+        />
+      )}
+    </section>
+  );
+}
+
 /* ------------------------------------------------------------ 主组件 */
 
-export function ObsidianWorkspace({ sandbox, workdir }: ObsidianWorkspaceProps) {
+export function ObsidianWorkspace({
+  sandbox,
+  workdir,
+  mobile = false,
+  mobileView = 'preview',
+  onMobileViewChange,
+}: ObsidianWorkspaceProps) {
   /** vault 根（按沙箱记在 localStorage；`null` = 还没设）。 */
   const [root, setRoot] = useState<string | null>(() => readStoredVaultRoot(sandbox));
   /** 展开的目录绝对路径（按沙箱记在 localStorage）。 */
@@ -261,8 +401,8 @@ export function ObsidianWorkspace({ sandbox, workdir }: ObsidianWorkspaceProps) 
    *
    * - 点树上的文件 ⇒ **重置栈**（新的一次阅读）；
    * - 点 wikilink 命中 ⇒ **压栈**（返回键逐层退回）；
-   * - 初值从按沙箱记的**阅读位**恢复：Obsidian tab 与终端 tab 往返时本组件整体
-   *   重挂载（06 的二选一渲染），不恢复就丢了阅读位（任务 07 可选评估项）。
+   * - 初值从按沙箱记的**阅读位**恢复：桌面 tab 切换会卸载并重挂载本组件，
+   *   手机 preview / tree 切换则复用同一实例；不恢复就丢了阅读位（任务 07 可选评估项）。
    *   大文件不自动恢复——恢复路径不该绕过「> 2 MB 先二次确认」的口径。
    */
   const [stack, setStack] = useState<VaultSelectedFile[]>(() => {
@@ -462,11 +602,23 @@ export function ObsidianWorkspace({ sandbox, workdir }: ObsidianWorkspaceProps) 
     [sandbox],
   );
 
+  useEffect(() => {
+    if (mobile && root === null && mobileView === 'tree') {
+      onMobileViewChange?.('preview');
+    }
+  }, [mobile, mobileView, onMobileViewChange, root]);
+
   /** 真正落到栈上（**大文件已经确认过**才走到这里）。 */
-  const applyOpen = useCallback((next: VaultSelectedFile, push: boolean) => {
-    setStack((previous) => (push ? [...previous, next] : [next]));
-    setChangingRoot(false);
-  }, []);
+  const applyOpen = useCallback(
+    (next: VaultSelectedFile, push: boolean) => {
+      setStack((previous) => (push ? [...previous, next] : [next]));
+      setChangingRoot(false);
+      if (mobile && mobileView === 'tree') {
+        onMobileViewChange?.('preview');
+      }
+    },
+    [mobile, mobileView, onMobileViewChange],
+  );
 
   /**
    * 打开一个文件：**> 2 MB 先弹二次确认**（PRD OBS-11 与文件窗格预览同口径）。
@@ -738,113 +890,70 @@ export function ObsidianWorkspace({ sandbox, workdir }: ObsidianWorkspaceProps) 
       className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-card"
       data-testid="page-sandbox-detail-obsidian"
     >
-      {/*
-        左栏：vault 树。宽度默认 264px，由双栏分隔把手拖拽 / 方向键调整
-        （复验修复轮·第二批 #4：原固定宽改可调，钳位口径在 `file-pane.ts`）。
-      */}
-      <aside
-        className="flex min-h-0 flex-none flex-col pr-1.5"
-        style={{ width: treeWidth }}
-        data-testid="page-sandbox-detail-obsidian-vault-tree"
-      >
-        <div
-          className={cn(OBSIDIAN_HEADER_CLASS, 'px-3')}
-          data-testid="page-sandbox-detail-obsidian-vault-header"
-        >
-          <span
-            className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground"
-            title={root}
-            data-testid="page-sandbox-detail-obsidian-vault-root"
-          >
-            vault 根：{root}
-          </span>
-          {/*
-            刷新：失效目录缓存后按当前展开态重拉 vault 树，**不重置阅读位**。
-            loading 反馈 = 按钮瞬时禁用 + 图标旋转。
-          */}
-          <button
-            type="button"
-            onClick={refreshTree}
-            disabled={refreshingTree}
-            aria-busy={refreshingTree}
-            title="刷新"
-            aria-label="刷新"
-            data-testid="page-sandbox-detail-obsidian-tree-refresh-button"
-            className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
-          >
-            <RefreshCw
-              className={cn('size-3.5', refreshingTree && 'animate-spin')}
-              aria-hidden="true"
-            />
-          </button>
-          <button
-            type="button"
-            onClick={changeRoot}
-            data-testid="page-sandbox-detail-obsidian-change-root-button"
-            className="shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-          >
-            更改
-          </button>
-        </div>
-        {/*
-          树列表的滚动容器。**防把手吞滚动条热区**（复验修复轮·第二批审查收敛
-          #1①）：原生滚动条贴在滚动容器**自身的右缘**（实测：给滚动容器自己补
-          padding 挪不动它，padding 只出现在滚动条内侧），所以这 6px 内边距给在
-          上面的 aside 上——量正好等于骑缝把手每侧压入的宽度（`-mx-1.5`），
-          滚动条整体落在把手热区之外，互不重叠；列表自身另留 pr-1 的行右距。
-        */}
-        <div className="min-h-0 flex-1 overflow-y-auto py-1 pr-1">
-          <VaultChildren dirPath={root} ctx={treeContext} />
-        </div>
-      </aside>
 
       {/*
         中：接缝上的**骑缝拖拽把手**（复验修复轮·第二批 #4：原「不可拖拽的细分隔线」
         改为可拖拽；样式与文件窗格的把手同一份共用组件 `SplitHandle`——常显、直角、
         同视觉）。testid 沿用旧分隔线的 `page-sandbox-detail-obsidian-divider`。
       */}
-      <SplitHandle
-        label="调整 vault 树宽度"
-        min={OBSIDIAN_TREE_MIN_WIDTH_PX}
-        max={treeMaxWidth}
-        value={treeWidth}
-        testId="page-sandbox-detail-obsidian-divider"
-        onPointerDown={handleSplitPointerDown}
-        onPointerMove={handleSplitPointerMove}
-        onPointerUp={handleSplitPointerUp}
-        onPointerCancel={handleSplitPointerUp}
-        onKeyDown={handleSplitKeyDown}
-      />
-
-      {/* 右：预览区（07 轮在这里落 markdown 渲染 / wikilink / 工具条）。 */}
-      <section
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-        data-testid="page-sandbox-detail-obsidian-preview"
-        data-selected-path={selected?.path ?? ''}
-      >
-        {changingRoot ? (
-          onboarding
-        ) : selected === null ? (
-          <div className="flex h-full items-center justify-center p-6">
-            <span
-              className="text-[13px] text-muted-foreground"
-              data-testid="page-sandbox-detail-obsidian-preview-empty"
-            >
-              从左侧选择文件
-            </span>
-          </div>
+      {mobile ? (
+        mobileView === 'tree' ? (
+          <VaultTreeView
+            root={root}
+            treeWidth={treeWidth}
+            desktop={false}
+            refreshingTree={refreshingTree}
+            treeContext={treeContext}
+            onRefresh={refreshTree}
+            onChangeRoot={changeRoot}
+          />
         ) : (
-          /* 07 轮：占位换成真正的阅读器（markdown 渲染 / 源码 / wikilink 跳转）。 */
-          <ObsidianPreview
+          <ObsidianPreviewView
             sandbox={sandbox}
             root={root}
-            target={selected}
-            canGoBack={stack.length > 1}
+            selected={selected}
+            stackLength={stack.length}
+            changingRoot={changingRoot}
+            onboarding={onboarding}
             onBack={backFromPreview}
             onOpenTarget={openWikilinkTarget}
           />
-        )}
-      </section>
+        )
+      ) : (
+        <>
+          <VaultTreeView
+            root={root}
+            treeWidth={treeWidth}
+            desktop
+            refreshingTree={refreshingTree}
+            treeContext={treeContext}
+            onRefresh={refreshTree}
+            onChangeRoot={changeRoot}
+          />
+          <SplitHandle
+            label="调整 vault 树宽度"
+            min={OBSIDIAN_TREE_MIN_WIDTH_PX}
+            max={treeMaxWidth}
+            value={treeWidth}
+            testId="page-sandbox-detail-obsidian-divider"
+            onPointerDown={handleSplitPointerDown}
+            onPointerMove={handleSplitPointerMove}
+            onPointerUp={handleSplitPointerUp}
+            onPointerCancel={handleSplitPointerUp}
+            onKeyDown={handleSplitKeyDown}
+          />
+          <ObsidianPreviewView
+            sandbox={sandbox}
+            root={root}
+            selected={selected}
+            stackLength={stack.length}
+            changingRoot={changingRoot}
+            onboarding={onboarding}
+            onBack={backFromPreview}
+            onOpenTarget={openWikilinkTarget}
+          />
+        </>
+      )}
 
       {/*
         大文件（> 2 MB）二次确认：**确认才发起读取**、**取消不发任何请求**。

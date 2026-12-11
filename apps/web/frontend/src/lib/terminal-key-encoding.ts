@@ -11,6 +11,8 @@ const ESC = '\x1b';
 export type VirtualTerminalKey =
   | 'Escape'
   | 'Tab'
+  | 'Backspace'
+  | 'Enter'
   | 'ArrowUp'
   | 'ArrowDown'
   | 'ArrowLeft'
@@ -96,6 +98,15 @@ export function encodeVirtualKey(
 
   if (key === 'Tab') {
     return shift ? `${ESC}[Z` : '\t';
+  }
+
+  // Virtual Enter / Backspace use the same xterm-compatible encoders as the
+  // physical-key sticky-modifier path; virtual Backspace is always DEL.
+  if (key === 'Enter') {
+    return encodeEnter();
+  }
+  if (key === 'Backspace') {
+    return encodeBackspace({ ctrl: false });
   }
 
   const final = ARROW_FINALS[key];

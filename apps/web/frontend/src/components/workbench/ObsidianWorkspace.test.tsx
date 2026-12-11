@@ -82,10 +82,22 @@ function mockVault(): void {
   });
 }
 
-function renderWorkspace(props: { sandbox?: string; workdir?: string } = {}) {
+function renderWorkspace(props: {
+  sandbox?: string;
+  workdir?: string;
+  mobile?: boolean;
+  mobileView?: 'preview' | 'tree';
+  onMobileViewChange?: (view: 'preview' | 'tree') => void;
+} = {}) {
   return render(
     <ToastProvider>
-      <ObsidianWorkspace sandbox={props.sandbox ?? 'demo'} workdir={props.workdir ?? '/work'} />
+      <ObsidianWorkspace
+        sandbox={props.sandbox ?? 'demo'}
+        workdir={props.workdir ?? '/work'}
+        mobile={props.mobile}
+        mobileView={props.mobileView}
+        onMobileViewChange={props.onMobileViewChange}
+      />
     </ToastProvider>,
   );
 }
@@ -678,6 +690,131 @@ function toasts(): HTMLElement[] {
   return screen.queryAllByTestId('page-toast-item');
 }
 
+describe('手机双视图拆分（C2）', () => {
+  it('tree 视图只渲染 vault 树，不含分隔把手与预览区', async () => {
+    mockReaderVault();
+    writeStoredVaultRoot('demo', ROOT);
+
+    renderWorkspace({ mobile: true, mobileView: 'tree' });
+
+    expect(await screen.findByTestId('page-sandbox-detail-obsidian-vault-tree')).toBeTruthy();
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-divider')).toBeNull();
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-preview')).toBeNull();
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-preview-toolbar')).toBeNull();
+  });
+
+  it('preview 视图复用现有 ObsidianPreview，不渲染树', async () => {
+    mockReaderVault();
+    writeStoredVaultRoot('demo', ROOT);
+    writeStoredSelection('demo', {
+      path: '/vault/index.md',
+      name: 'index.md',
+      size: READER_INDEX.length,
+    });
+
+    renderWorkspace({ mobile: true, mobileView: 'preview' });
+
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-vault-tree')).toBeNull();
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-divider')).toBeNull();
+    expect(
+      (await screen.findByTestId('page-sandbox-detail-obsidian-preview-title')).textContent,
+    ).toBe('index.md');
+  });
+
+  it('树中点击 Markdown 文件更新共享选择并请求切到 preview', async () => {
+    mockVault();
+    writeStoredVaultRoot('demo', ROOT);
+    const onMobileViewChange = vi.fn();
+
+    renderWorkspace({ mobile: true, mobileView: 'tree', onMobileViewChange });
+
+    const file = await waitFor(() => {
+      const node = treeNode('page-sandbox-detail-obsidian-tree-file', '/vault/index.md');
+      expect(node).toBeTruthy();
+      return node as HTMLElement;
+    });
+    fireEvent.click(file);
+
+    expect(onMobileViewChange).toHaveBeenCalledWith('preview');
+    expect(readStoredSelection('demo')).toEqual({
+      path: '/vault/index.md',
+      name: 'index.md',
+      size: 128,
+    });
+  });
+
+  it('tree / preview 切换共享选中文件与 wikilink 返回栈，实例不重置阅读位', async () => {
+    mockReaderVault();
+    writeStoredVaultRoot('demo', ROOT);
+    const onMobileViewChange = vi.fn();
+    const view = renderWorkspace({
+      mobile: true,
+      mobileView: 'tree',
+      onMobileViewChange,
+    });
+
+    await openReaderFile('/vault/index.md');
+    expect(onMobileViewChange).toHaveBeenCalledWith('preview');
+
+    const renderView = (mobileView: 'preview' | 'tree') => {
+      view.rerender(
+        <ToastProvider>
+          <ObsidianWorkspace
+            sandbox="demo"
+            workdir="/work"
+            mobile
+            mobileView={mobileView}
+            onMobileViewChange={onMobileViewChange}
+          />
+        </ToastProvider>,
+      );
+    };
+
+    renderView('preview');
+    expect((await screen.findByTestId('page-sandbox-detail-obsidian-preview-title')).textContent).toBe(
+      'index.md',
+    );
+    fireEvent.click(await wikilinkOf('target'));
+    await waitFor(() =>
+      expect(screen.getByTestId('page-sandbox-detail-obsidian-preview-title').textContent).toBe(
+        'target.md',
+      ),
+    );
+    expect(screen.getByTestId('page-sandbox-detail-obsidian-preview-back-button')).toBeTruthy();
+
+    renderView('tree');
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-preview')).toBeNull();
+    expect(
+      treeNode('page-sandbox-detail-obsidian-tree-file', '/vault/target.md')?.getAttribute(
+        'data-active',
+      ),
+    ).toBe('true');
+
+    renderView('preview');
+    expect((await screen.findByTestId('page-sandbox-detail-obsidian-preview-title')).textContent).toBe(
+      'target.md',
+    );
+    expect(screen.getByTestId('page-sandbox-detail-obsidian-preview-back-button')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('page-sandbox-detail-obsidian-preview-back-button'));
+    await waitFor(() =>
+      expect(screen.getByTestId('page-sandbox-detail-obsidian-preview-title').textContent).toBe(
+        'index.md',
+      ),
+    );
+  });
+
+  it('vault 根为空时保持引导态，tree 地址不可用并请求归一到 preview', async () => {
+    const onMobileViewChange = vi.fn();
+
+    renderWorkspace({ mobile: true, mobileView: 'tree', onMobileViewChange, workdir: '' });
+
+    expect(screen.getByTestId('page-sandbox-detail-obsidian-onboarding')).toBeTruthy();
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-vault-tree')).toBeNull();
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-divider')).toBeNull();
+    expect(screen.queryByTestId('page-sandbox-detail-obsidian-preview')).toBeNull();
+    await waitFor(() => expect(onMobileViewChange).toHaveBeenCalledWith('preview'));
+  });
+});
 describe('阅读器：工具条与渲染 / 源码双态（OBS-06 / OBS-07）', () => {
   it('工具条 = 文件名 / 大小 / 渲染·源码分段 / 复制；栈底不渲染返回钮', async () => {
     mockReaderVault();

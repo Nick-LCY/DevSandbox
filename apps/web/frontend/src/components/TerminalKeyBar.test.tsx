@@ -51,11 +51,14 @@ describe('TerminalKeyBar', () => {
       onToggleModifier: (modifier: 'ctrl' | 'shift') => void;
       onVirtualKey: (key: VirtualTerminalKey, modifiers?: StickyTerminalModifiers) => void;
       onVirtualKeySequenceEnd: () => void;
+      keyboardOpen: boolean;
+      onToggleKeyboard: () => void;
     }> = {},
   ) {
     const onToggleModifier = overrides.onToggleModifier ?? vi.fn();
     const onVirtualKey = overrides.onVirtualKey ?? vi.fn();
     const onVirtualKeySequenceEnd = overrides.onVirtualKeySequenceEnd ?? vi.fn();
+    const onToggleKeyboard = overrides.onToggleKeyboard ?? vi.fn();
     render(
       <TerminalKeyBar
         mobile={overrides.mobile ?? true}
@@ -63,26 +66,42 @@ describe('TerminalKeyBar', () => {
         onToggleModifier={onToggleModifier}
         onVirtualKey={onVirtualKey}
         onVirtualKeySequenceEnd={onVirtualKeySequenceEnd}
+        keyboardOpen={overrides.keyboardOpen ?? false}
+        onToggleKeyboard={onToggleKeyboard}
       />,
     );
-    return { onToggleModifier, onVirtualKey, onVirtualKeySequenceEnd };
+    return { onToggleModifier, onVirtualKey, onVirtualKeySequenceEnd, onToggleKeyboard };
   }
 
-  it('移动触屏键盘弹起时只渲染八键，375px 采用四列两行估算', () => {
+  it('移动触屏键盘弹起时渲染十键，固定五列两行且顺序稳定', () => {
     renderBar();
 
     const bar = screen.getByTestId('terminal-key-bar');
-    expect(bar.className).toContain('grid-cols-4');
-    expect(bar.className).toContain('min-[480px]:grid-cols-8');
+    expect(bar.className).toContain('grid-cols-5');
+    expect(bar.className).not.toContain('min-[480px]:grid-cols-8');
     expect(
       screen.getAllByRole('button').map((button) => button.getAttribute('aria-label')),
-    ).toEqual(['Esc', 'Ctrl', 'Shift', 'Tab', '←', '↓', '↑', '→']);
-    expect(screen.getAllByRole('button').every((button) => button.className.includes('min-h-8'))).toBe(
-      true,
+    ).toEqual(['显示键盘', 'Esc', 'Ctrl', 'Shift', 'Tab', '退格', '←', '↓', '↑', '→', 'Enter']);
+    const keyButtons = screen.getAllByRole('button').filter((button) =>
+      button.getAttribute('data-testid')?.startsWith('terminal-key-'),
     );
+    expect(keyButtons).toHaveLength(10);
+    expect(keyButtons.every((button) =>
+      button.className.includes('min-h-8') && button.className.includes('min-w-8'),
+    )).toBe(true);
     expect(bar.className).toContain('grid');
     expect(bar.className).not.toContain('fixed');
     expect(bar.className).toContain('shrink-0');
+  });
+
+  it('键盘开关表达状态、点击回调且触控目标至少 32px', () => {
+    const { onToggleKeyboard } = renderBar({ keyboardOpen: true });
+    const toggle = screen.getByTestId('page-terminal-keyboard-toggle');
+    expect(toggle.getAttribute('aria-label')).toBe('隐藏键盘');
+    expect(toggle.className).toContain('min-h-8');
+    expect(toggle.className).toContain('min-w-8');
+    fireEvent.click(toggle);
+    expect(onToggleKeyboard).toHaveBeenCalledTimes(1);
   });
 
   it('pointer: fine 但存在触点时仍显示键条', () => {
@@ -119,6 +138,8 @@ describe('TerminalKeyBar', () => {
           }
           onVirtualKey={vi.fn()}
           onVirtualKeySequenceEnd={vi.fn()}
+          keyboardOpen={false}
+          onToggleKeyboard={vi.fn()}
         />
       );
     }
@@ -131,12 +152,121 @@ describe('TerminalKeyBar', () => {
     expect(ctrl.getAttribute('aria-pressed')).toBe('false');
   });
 
+  it('真实 pointerdown / pointerup 点击 Ctrl 后方向键携带 Ctrl，且覆盖 Shift 与 Ctrl+Shift', () => {
+    const onVirtualKey = vi.fn();
+    function Harness() {
+      const [modifiers, setModifiers] = useState(resetStickyTerminalModifiers());
+      return (
+        <TerminalKeyBar
+          mobile
+          modifiers={modifiers}
+          onToggleModifier={(modifier) =>
+            setModifiers((previous) => toggleStickyTerminalModifier(previous, modifier))
+          }
+          onVirtualKey={onVirtualKey}
+          onVirtualKeySequenceEnd={vi.fn()}
+          keyboardOpen={false}
+          onToggleKeyboard={vi.fn()}
+        />
+      );
+    }
+
+    render(<Harness />);
+    const ctrl = screen.getByTestId('terminal-key-ctrl');
+    const shift = screen.getByTestId('terminal-key-shift');
+    const up = screen.getByTestId('terminal-key-ArrowUp');
+
+    fireEvent.pointerDown(ctrl, { pointerId: 20 });
+    fireEvent.pointerUp(ctrl, { pointerId: 20 });
+    fireEvent.pointerDown(up, { pointerId: 21 });
+    fireEvent.pointerUp(up, { pointerId: 21 });
+    expect(onVirtualKey).toHaveBeenLastCalledWith('ArrowUp', { ctrl: true, shift: false });
+
+    fireEvent.pointerDown(shift, { pointerId: 22 });
+    fireEvent.pointerUp(shift, { pointerId: 22 });
+    fireEvent.pointerDown(up, { pointerId: 23 });
+    fireEvent.pointerUp(up, { pointerId: 23 });
+    expect(onVirtualKey).toHaveBeenLastCalledWith('ArrowUp', { ctrl: true, shift: true });
+
+    fireEvent.pointerDown(ctrl, { pointerId: 24 });
+    fireEvent.pointerUp(ctrl, { pointerId: 24 });
+    fireEvent.pointerDown(up, { pointerId: 25 });
+    fireEvent.pointerUp(up, { pointerId: 25 });
+    expect(onVirtualKey).toHaveBeenLastCalledWith('ArrowUp', { ctrl: false, shift: true });
+  });
+
+  const interleavedCases: Array<readonly [string, readonly string[]]> = [
+    ['Ctrl', ['ctrl']],
+    ['Shift', ['shift']],
+    ['Ctrl+Shift', ['ctrl', 'shift']],
+    ['Esc', ['Escape']],
+    ['Tab', ['Tab']],
+    ['Enter', ['Enter']],
+    ['Backspace', ['Backspace']],
+  ];
+
+  it.each(interleavedCases)(
+    '方向键连发期间点击 %s 不结束旧序列', (_name, keys) => {
+      const onVirtualKey = vi.fn();
+      const onVirtualKeySequenceEnd = vi.fn();
+      renderBar({ onVirtualKey, onVirtualKeySequenceEnd });
+      const up = screen.getByTestId('terminal-key-ArrowUp');
+
+      fireEvent.pointerDown(up, { pointerId: 30 });
+      vi.advanceTimersByTime(200);
+      const callsBeforeInterleaving = onVirtualKey.mock.calls.length;
+      expect(callsBeforeInterleaving).toBeGreaterThan(1);
+
+      keys.forEach((key, index) => {
+        const button = screen.getByTestId(`terminal-key-${key}`);
+        fireEvent.pointerDown(button, { pointerId: 31 + index });
+        fireEvent.pointerUp(button, { pointerId: 31 + index });
+      });
+
+      expect(onVirtualKeySequenceEnd).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(200);
+      expect(onVirtualKey.mock.calls.length).toBeGreaterThan(callsBeforeInterleaving);
+      expect(onVirtualKeySequenceEnd).not.toHaveBeenCalled();
+
+      fireEvent.pointerUp(up, { pointerId: 30 });
+      expect(onVirtualKeySequenceEnd).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('方向键之间切换时结束旧序列并建立新序列', () => {
+    const onVirtualKey = vi.fn();
+    const onVirtualKeySequenceEnd = vi.fn();
+    renderBar({ onVirtualKey, onVirtualKeySequenceEnd });
+    const up = screen.getByTestId('terminal-key-ArrowUp');
+    const down = screen.getByTestId('terminal-key-ArrowDown');
+
+    fireEvent.pointerDown(up, { pointerId: 40 });
+    vi.advanceTimersByTime(200);
+    const callsBeforeSwitch = onVirtualKey.mock.calls.length;
+
+    fireEvent.pointerDown(down, { pointerId: 41 });
+    expect(onVirtualKeySequenceEnd).toHaveBeenCalledTimes(1);
+    expect(onVirtualKey).toHaveBeenLastCalledWith('ArrowDown', {
+      ctrl: false,
+      shift: false,
+    });
+
+    vi.advanceTimersByTime(100);
+    expect(onVirtualKey.mock.calls.length).toBeGreaterThan(callsBeforeSwitch);
+    expect(onVirtualKey).toHaveBeenLastCalledWith('ArrowDown', {
+      ctrl: false,
+      shift: false,
+    });
+
+    fireEvent.pointerUp(down, { pointerId: 41 });
+    expect(onVirtualKeySequenceEnd).toHaveBeenCalledTimes(2);
+  });
+
   it('方向键 pointerdown 立即发送，约 100ms 后连发，pointerup 停止', () => {
     const { onVirtualKey } = renderBar();
     const up = screen.getByTestId('terminal-key-ArrowUp');
 
     expect(fireEvent.pointerDown(up, { pointerId: 1 })).toBe(false);
-    expect(onVirtualKey).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(99);
     expect(onVirtualKey).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1);
@@ -148,6 +278,30 @@ describe('TerminalKeyBar', () => {
     vi.advanceTimersByTime(500);
     expect(onVirtualKey).toHaveBeenCalledTimes(4);
   });
+
+  it('退格与回车 pointerdown 各发送一次，长按不连发', () => {
+    const { onVirtualKey } = renderBar();
+    const backspace = screen.getByTestId('terminal-key-Backspace');
+    const enter = screen.getByTestId('terminal-key-Enter');
+
+    fireEvent.pointerDown(backspace, { pointerId: 10 });
+    vi.advanceTimersByTime(500);
+    fireEvent.pointerUp(backspace, { pointerId: 10 });
+    fireEvent.pointerDown(enter, { pointerId: 11 });
+    vi.advanceTimersByTime(500);
+    fireEvent.pointerUp(enter, { pointerId: 11 });
+
+    expect(onVirtualKey).toHaveBeenCalledTimes(2);
+    expect(onVirtualKey).toHaveBeenNthCalledWith(1, 'Backspace', {
+      ctrl: false,
+      shift: false,
+    });
+    expect(onVirtualKey).toHaveBeenNthCalledWith(2, 'Enter', {
+      ctrl: false,
+      shift: false,
+    });
+  });
+
 
   it('一次长按快照粘滞修饰键，连续 5 次方向输入全部带 Ctrl，松开后才复位', () => {
     const encoded: string[] = [];

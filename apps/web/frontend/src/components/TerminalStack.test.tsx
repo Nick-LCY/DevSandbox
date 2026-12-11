@@ -13,20 +13,26 @@ const registeredHandle = {
 vi.mock('./TerminalView', () => ({
   TerminalView: ({
     sessionId,
+    active,
     onPasteHandle,
   }: {
     sessionId: string;
+    active?: boolean;
     onPasteHandle?: (sessionId: string, handle: typeof registeredHandle | null) => void;
   }) => {
     useEffect(() => {
       onPasteHandle?.(sessionId, registeredHandle);
       return () => onPasteHandle?.(sessionId, null);
     }, [onPasteHandle, sessionId]);
-    return <div data-testid="mock-terminal-view" data-session-id={sessionId} />;
+    return <div data-testid="mock-terminal-view" data-session-id={sessionId} data-active={String(active)} />;
   },
 }));
 
-function renderStack(options: { activeId?: string | null; visible?: boolean } = {}) {
+function renderStack(options: {
+  activeId?: string | null;
+  visible?: boolean;
+  workspaceVisible?: boolean;
+} = {}) {
   const ref = { current: null } as { current: TerminalStackHandle | null };
   render(
     <TerminalStack
@@ -36,6 +42,7 @@ function renderStack(options: { activeId?: string | null; visible?: boolean } = 
       retryTokens={{}}
       focusRequests={{}}
       visible={options.visible ?? true}
+      workspaceVisible={options.workspaceVisible}
       onStateChange={() => {}}
     />,
   );
@@ -46,6 +53,18 @@ describe('TerminalStack 粘贴句柄与钉住生命周期', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it('active 同时受桌面 visible 与工作区可见性约束', () => {
+    const ref = renderStack({ visible: false, workspaceVisible: true });
+    act(() => {
+      ref.current?.pin('session-a');
+    });
+    expect(screen.getByTestId('mock-terminal-view').getAttribute('data-active')).toBe('false');
+
+    cleanup();
+    renderStack({ visible: true, workspaceVisible: false });
+    expect(screen.getByTestId('mock-terminal-view').getAttribute('data-active')).toBe('false');
   });
 
   it('注册后可取得句柄，卸载后句柄注销', () => {

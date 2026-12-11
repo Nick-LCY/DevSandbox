@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   VOICE_DRAG_THRESHOLD_PX,
-  VOICE_RECORDING_DECISION_WINDOW_MS,
   VoiceOverlay,
   clampVoiceOverlayPosition,
 } from './VoiceOverlay';
@@ -41,7 +40,11 @@ const preferences = {
   lastTestPassed: true,
 };
 
-function renderOverlay(overrides: Partial<typeof preferences> = {}, mobile = false) {
+function renderOverlay(
+  overrides: Partial<typeof preferences> = {},
+  mobile = false,
+  workspaceVisible = true,
+) {
   const paste = vi.fn();
   const pin = vi.fn();
   const unpin = vi.fn();
@@ -58,6 +61,7 @@ function renderOverlay(overrides: Partial<typeof preferences> = {}, mobile = fal
     <VoiceOverlay
       preferences={{ ...preferences, ...overrides }}
       mobile={mobile}
+      workspaceVisible={workspaceVisible}
       sessionId="session-a"
       sandboxName="sandbox-a"
       terminalStackRef={stackRef}
@@ -102,7 +106,7 @@ function installKeyboardViewport(height = 480, coarsePointer = true, maxTouchPoi
 
 function dispatchPointer(
   target: HTMLElement,
-  type: 'pointerdown' | 'pointermove' | 'pointerup',
+  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
   init: { pointerId: number; clientX: number; clientY: number },
 ): void {
   const event = new Event(type, { bubbles: true });
@@ -112,12 +116,6 @@ function dispatchPointer(
     clientY: { value: init.clientY },
   });
   target.dispatchEvent(event);
-}
-
-async function advanceDecisionWindow(): Promise<void> {
-  await act(async () => {
-    vi.advanceTimersByTime(VOICE_RECORDING_DECISION_WINDOW_MS);
-  });
 }
 
 describe('VoiceOverlay', () => {
@@ -134,6 +132,24 @@ describe('VoiceOverlay', () => {
     voiceMock.stop.mockClear();
     voiceMock.discardRecording.mockClear();
     voiceMock.options = null;
+  });
+
+  it('文件视图只隐藏浮层渲染层，useVoiceInput 仍保持挂载', () => {
+    const view = renderOverlay();
+    view.rerender(
+      <VoiceOverlay
+        preferences={preferences}
+        mobile
+        workspaceVisible={false}
+        sessionId="session-a"
+        sandboxName="sandbox-a"
+        terminalStackRef={view.stackRef}
+        onPreferencesChange={view.onPreferencesChange}
+      />,
+    );
+    const overlay = screen.getByTestId('page-terminal-voice-overlay');
+    expect(overlay.className).toContain('hidden');
+    expect(voiceMock.options).not.toBeNull();
   });
 
   it('开关关闭或测试未通过时不渲染', () => {
@@ -183,20 +199,12 @@ describe('VoiceOverlay', () => {
     expect(screen.getByTestId('page-terminal-voice-overlay')).toBeTruthy();
   });
 
-  it('pointerdown 只进入待定态，静止超过判定窗后才开始录音', async () => {
+  it('pointerdown 立即触发录音 start', () => {
     const { paste, pin, unpin } = renderOverlay();
     const button = screen.getByTestId('page-terminal-voice-button');
 
     fireEvent.pointerDown(button, { pointerId: 1, clientX: 10, clientY: 10 });
     expect(pin).toHaveBeenCalledWith('session-a');
-    expect(voiceMock.start).not.toHaveBeenCalled();
-
-    await act(async () => {
-      vi.advanceTimersByTime(VOICE_RECORDING_DECISION_WINDOW_MS - 1);
-    });
-    expect(voiceMock.start).not.toHaveBeenCalled();
-
-    await advanceDecisionWindow();
     expect(voiceMock.start).toHaveBeenCalledTimes(1);
     expect(voiceMock.start).toHaveBeenCalledWith(expect.objectContaining({ startedAt: expect.any(Number) }));
 
@@ -212,23 +220,72 @@ describe('VoiceOverlay', () => {
     expect(unpin).toHaveBeenCalledWith('session-a');
   });
 
-  it('按下后位移超过 8px 会丢弃采集，不停止转写', async () => {
-    const { paste, unpin } = renderOverlay();
+  it('按下后位移超过 8px 会拖动但继续录音，松手后停止并插入结果', () => {
+    const { paste, unpin, onPreferencesChange } = renderOverlay();
     const button = screen.getByTestId('page-terminal-voice-button');
     dispatchPointer(button, 'pointerdown', { pointerId: 2, clientX: 10, clientY: 10 });
-    await advanceDecisionWindow();
+    expect(voiceMock.start).toHaveBeenCalledTimes(1);
 
     dispatchPointer(button, 'pointermove', {
       pointerId: 2,
       clientX: 10 + VOICE_DRAG_THRESHOLD_PX + 1,
       clientY: 10,
     });
-    expect(voiceMock.discardRecording).toHaveBeenCalledTimes(1);
+    expect(voiceMock.discardRecording).not.toHaveBeenCalled();
     expect(voiceMock.stop).not.toHaveBeenCalled();
 
     dispatchPointer(button, 'pointerup', { pointerId: 2, clientX: 20, clientY: 10 });
-    expect(paste).not.toHaveBeenCalled();
+    expect(voiceMock.stop).toHaveBeenCalledTimes(1);
+    expect(onPreferencesChange).toHaveBeenCalledWith({
+      overlayPosition: { x: VOICE_DRAG_THRESHOLD_PX + 1, y: 0 },
+    });
+
+    voiceMock.options?.onResult?.('after drag', {
+      sessionId: 'session-a',
+      sandboxName: 'sandbox-a',
+    });
+    expect(paste).toHaveBeenCalledWith('after drag');
     expect(unpin).toHaveBeenCalledWith('session-a');
+  });
+
+  it('pointercancel 在没有 pointerup 时仍结束录音', () => {
+    renderOverlay();
+    const button = screen.getByTestId('page-terminal-voice-button');
+
+    fireEvent.pointerDown(button, { pointerId: 3, clientX: 10, clientY: 10 });
+    fireEvent.pointerCancel(button, { pointerId: 3, clientX: 10, clientY: 10 });
+
+    expect(voiceMock.stop).toHaveBeenCalledTimes(1);
+    expect(voiceMock.discardRecording).not.toHaveBeenCalled();
+  });
+
+  it('位移小于 8px 不改变持久化位置', () => {
+    const { onPreferencesChange } = renderOverlay();
+    const button = screen.getByTestId('page-terminal-voice-button');
+
+    dispatchPointer(button, 'pointerdown', { pointerId: 4, clientX: 10, clientY: 10 });
+    dispatchPointer(button, 'pointermove', {
+      pointerId: 4,
+      clientX: 10 + VOICE_DRAG_THRESHOLD_PX - 1,
+      clientY: 10,
+    });
+    dispatchPointer(button, 'pointerup', {
+      pointerId: 4,
+      clientX: 10 + VOICE_DRAG_THRESHOLD_PX - 1,
+      clientY: 10,
+    });
+
+    expect(onPreferencesChange).not.toHaveBeenCalled();
+  });
+
+  it('组件卸载清理会 discard 未结束的录音（与拖动取消无关）', () => {
+    const view = renderOverlay();
+    const button = screen.getByTestId('page-terminal-voice-button');
+
+    fireEvent.pointerDown(button, { pointerId: 5, clientX: 10, clientY: 10 });
+    view.unmount();
+
+    expect(voiceMock.discardRecording).toHaveBeenCalledTimes(1);
   });
 
   it('目标实例失效时静默丢弃结果但仍解除 pin', () => {

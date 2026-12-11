@@ -291,11 +291,14 @@ test.describe('控制台终端语音输入', () => {
     expect(restored!.y).toBeCloseTo(right!.y, 0);
   });
 
-  test('拖拽超过阈值取消录音且不发请求，之后仍可正常录音插入', async ({ page }) => {
+  test('拖拽超过阈值改变位置但继续录音，松手后发起一次请求并插入当前终端', async ({ page }) => {
     const sessionId = await prepareVoiceSession(page);
     await configureVoiceServer({ text: 'AFTER_DRAG' });
     const button = page.getByTestId('page-terminal-voice-button');
+    const panel = page.getByTestId('page-terminal-voice-button-shell');
+    const before = await panel.boundingBox();
     const box = await button.boundingBox();
+    expect(before).not.toBeNull();
     expect(box).not.toBeNull();
 
     await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
@@ -303,13 +306,13 @@ test.describe('控制台终端语音输入', () => {
     await page.waitForTimeout(180);
     await page.mouse.move(box!.x + box!.width / 2 + 20, box!.y + box!.height / 2);
     await page.mouse.up();
-    await page.waitForTimeout(800);
-    expect(await sttRequests()).toHaveLength(0);
-
-    await focusTerminal(page, sessionId);
-    await pressAndRelease(page);
     await waitForSttRequest();
     await expectTerminalText(page, sessionId, 'AFTER_DRAG');
+
+    const after = await panel.boundingBox();
+    expect(after).not.toBeNull();
+    expect(after!.x !== before!.x || after!.y !== before!.y).toBe(true);
+    expect(await sttRequests()).toHaveLength(1);
   });
 
   test.describe('静音假麦克风', () => {
