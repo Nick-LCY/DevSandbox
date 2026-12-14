@@ -636,3 +636,48 @@ def _demo_metadata() -> SandboxMetadata:
         network_name="demo-net",
         unit_path="/home/sandbox-demo/.config/systemd/user/docker.service",
     )
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_inspect_container_state_returns_id_and_running(monkeypatch, running) -> None:
+    daemon = UserDaemon(UserContext("u", 1, 1, Path("/home/u")))
+    calls = []
+    container_id = "ab" * 32
+
+    def docker(args, **kwargs):
+        calls.append(args)
+        return CommandResult(tuple(args), 0, f"{container_id} {str(running).lower()}\n", "")
+
+    monkeypatch.setattr(daemon, "docker", docker)
+    assert daemon.inspect_container_state("demo") == (container_id, running)
+    assert calls == [["container", "inspect", "--format", "{{.Id}} {{.State.Running}}", "demo"]]
+
+
+@pytest.mark.parametrize("prefix", ["Error response from daemon", "Error"])
+def test_inspect_container_state_returns_none_for_missing(monkeypatch, prefix) -> None:
+    daemon = UserDaemon(UserContext("u", 1, 1, Path("/home/u")))
+    result = CommandResult(("docker",), 1, "", f"{prefix}: No such container: demo\n")
+    monkeypatch.setattr(daemon, "docker", lambda *args, **kwargs: result)
+    assert daemon.inspect_container_state("demo") is None
+
+
+@pytest.mark.parametrize(
+    ("code", "stdout", "stderr"),
+    [
+        (1, "", "Cannot connect to the Docker daemon"),
+        (1, "", "permission denied"),
+        (1, "", "Error response from daemon: No such container: demo-other"),
+        (1, "", "permission denied\nError: No such container: demo"),
+        (1, "", ""),
+        (0, "", ""),
+        (0, "invalid true", ""),
+        (0, "a" * 64 + " unknown", ""),
+        (0, "a" * 64 + " false\nextra", ""),
+    ],
+)
+def test_inspect_container_state_rejects_unknown_results(monkeypatch, code, stdout, stderr) -> None:
+    daemon = UserDaemon(UserContext("u", 1, 1, Path("/home/u")))
+    result = CommandResult(("docker",), code, stdout, stderr)
+    monkeypatch.setattr(daemon, "docker", lambda *args, **kwargs: result)
+    with pytest.raises(CommandError):
+        daemon.inspect_container_state("demo")

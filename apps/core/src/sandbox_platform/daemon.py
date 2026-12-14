@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .command import CommandResult, run
-from .errors import ValidationError
+from .errors import CommandError, ValidationError
 from .mounts import MountSpec, mounts_to_docker_args
 from .userspace import Privilege
 
@@ -280,6 +280,29 @@ class UserDaemon:
         return result.stdout.strip() or None
 
     # ---------------------------------------------------------------- 容器
+    def inspect_container_state(self, name: str) -> tuple[str, bool] | None:
+        """一次读取完整容器 ID 和运行标志，仅在 Docker 明确报告目标不存在时返回 None。"""
+        result = self.docker(
+            ["container", "inspect", "--format", "{{.Id}} {{.State.Running}}", name],
+            check=False,
+        )
+        if not result.ok:
+            # 只接受单个目标的完整错误，避免把权限、连接或其他对象的错误当成缺失。
+            if result.returncode == 1 and not result.stdout.strip() and result.stderr.strip() in {
+                f"Error response from daemon: No such container: {name}",
+                f"Error: No such container: {name}",
+            }:
+                return None
+            result.raise_for_status()
+
+        match = re.fullmatch(r"([0-9a-f]{64}) (true|false)", result.stdout.strip())
+        if not match:
+            raise CommandError(
+                result.argv, result.returncode, result.stdout, result.stderr,
+                message=f"无法解析容器 {name} 的 ID 和运行状态",
+            )
+        return match[1], match[2] == "true"
+
     def container_exists(self, name: str) -> bool:
         """容器是否存在。"""
         return self.docker(["inspect", name], check=False).ok
