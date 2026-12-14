@@ -108,6 +108,23 @@
 - **OSC 52 常开口径**：不设开关，只处理选择区 `c`，忽略 `p` / `s` / cut buffer；set 写系统剪贴板，query 读系统剪贴板后 base64 经统一 `sendInput()` 回写 PTY，**不走 `term.paste`**。payload 先按 base64 长度预检 64 KiB，解码后再按字节数二次校验；非法 base64、超限和非 `c` 静默丢弃。系统剪贴板读取失败沿 Ctrl+Shift+C 口径处理：`terminal-clipboard` 失败 toast、沿用既有文案、不发响应、不降级。异步落地前检查终端仍挂载且 socket 为 OPEN。
 - **键盘协议协商标记不在快照里，Shift+Enter 必须由前端合成**：kitty 键盘协议等「键盘能力协商」标志不随快照恢复；当前链路也不提供协商应答能力——前端 xterm.js 5.5 不支持该协议，服务端模拟器不注册应答回调。pi 1.6.1 启动时会发送 kitty 查询 `ESC[>7u ESC[?u`，只有终端回 `CSI ? <flags> u` 且 flags 非零才置 `_kittyProtocolActive`；本链路永不应答，因此保持未激活态。未激活时 `ESC+CR` 会被 pi 解析成 `alt+enter`（绑定 `app.message.followUp`，直接发送消息），不是 `shift+enter`；VS Code 新版集成终端因会应答该查询，同一串字节才有效。**稳定约定：偏好开启时经统一 `sendInput()` 发送 pi 的 `NATIVE_SHIFT_ENTER_SEQUENCE`——kitty CSI-u 的 `ESC[13;2u`（7 字节：`0x1b 0x5b 0x31 0x33 0x3b 0x32 0x75`），该解析分支不依赖协议是否激活；不得改回 `ESC+CR`。**偏好关闭时发送 `0x0d`。设置项文案固定为「Shift+Enter 换行」，协议细节留在 `apps/web/frontend/README.md`。
 
+## 手机端终端单击与软键盘
+
+- **单击交给 xterm.js**。终端表面的 `pointerdown` 保留浏览器的兼容鼠标事件，避免无条件 `preventDefault()` 切断选区、链接与鼠标上报。不要自行合成鼠标点击。触摸滚动继续获取和释放 pointer capture，纵向位移达到 8px 且大于横向位移才阻止默认行为和传播，按整行合成 `wheel`。
+- **粘滞修饰键按输入来源处理**。`term.onData` 同时承载文本和终端协议。只有单个可打印 Unicode 码点才应用并清除粘滞 Ctrl / Shift。ESC 序列、控制字符和多字符输入必须原样透传并保留粘滞态，包括 SGR 鼠标、焦点上报、括号粘贴标记和终端应答。功能键条单独走 `encodeVirtualKey()`，仅四个方向键支持长按连发。
+- **功能键条必须整体禁止文本选择与长按菜单**。键条与终端表面（surface）是兄弟节点，无法继承后者的选择样式。必须在 `role="toolbar"` 容器上统一设置 `select-none`、`[-webkit-user-select:none]` 和 `[-webkit-touch-callout:none]`，覆盖软键盘开关和十个功能键，保持终端主体的选择行为不变。图标键必须在按钮上用 `aria-label` 提供中文可访问名称，图标设为 `aria-hidden="true"`。测试按按钮角色和可访问名称定位，如 `getByRole('button', { name: '左方向键' })`，禁止依赖箭头字符文本。
+
+`src/lib/mobile-keyboard.ts` 与 `TerminalView` 分三层管理键盘状态。
+
+| 层次 | 判定与更新规则 |
+|---|---|
+| 输入权限 | 手机端 `.xterm-helper-textarea` 默认 `inputmode="none"`，仍允许 xterm 获焦。正常交互中仅显式打开移除该属性，显式关闭或本实例 `focusout` 恢复 `none`。视口事件可能迟到，不能用遮挡变化或超时改写权限。切回桌面移除手机限制。 |
+| 键盘可见状态 | 触屏设备上要求本实例 textarea 持焦。遮挡为 `window.innerHeight - visualViewport.height`，不计 `offsetTop`。遮挡 ≥ 100px 判开，< 60px 判关，60px 至不足 100px 维持前态。失焦或缺少可视视口数据时判关。语音浮层的键盘避让只看全局遮挡，不要求终端持焦。 |
+| 按钮按下态 | `aria-label="软键盘"` 固定，`aria-pressed` 表示可见或仍有打开意图。打开时立即按下，最多等 600ms，未观测到弹出则可重试。已弹出且仍持焦时，遮挡连续低于 60px 满 250ms 才清除乐观按下态，回到 ≥ 60px 则取消计时。失焦或显式关闭立即复位。 |
+
+- **点击时复查状态**。仅有乐观按下态时再点可取消。判断已显示的键盘是否仍开着时，实时读取焦点和遮挡，避免系统已收起而 `resize` 尚未到达时误关。打开时若 textarea 已持焦，先 `blur()`，待 `focusout` 复位后登记打开意图，下一帧恢复输入并聚焦，避免 iOS 忽略重复 `focus()`。若其他控件已获焦，放弃重新聚焦。
+- **复位限定到实例**。键盘重新聚焦、焦点回填和滚动恢复的动画帧都要核对实例身份并在清理时取消。自动重连复用实例时，在握手发帧后复位手机键盘。若键盘操作序号较断线时已变化，只同步最新权限，保留用户新操作与待执行聚焦帧。
+
 ## 终端全屏与焦点回填
 
 - **终端全屏是纯 CSS 覆盖**：`src/components/TerminalPanel.tsx` 的面板切到 `fixed inset-0 z-40` 盖住整页，**不得改用 `requestFullscreen`**（那是浏览器全屏态，退出得靠 Esc / F11，与「再点按钮退出」的口径不合），**也不得用 `navigator.keyboard.lock` 接管浏览器保留键**（上一条里的禁令继续有效；CSS 覆盖与它不冲突，两者根本不在一层）。
@@ -133,6 +150,7 @@
 ## 终端接入与快照恢复
 
 - **接入 = `attach` + `snapshot` 恢复流**，不是历史回放：连上后**不发任何帧**，等 `hello` 拿到会话尺寸，再发 `{"type":"attach","cols","rows"}`；服务端对齐几何（先模拟器后 PTY、失败回滚）、等静默窗口（0.12 s / 上限 0.8 s）、下发 `snapshot` 分片，之后才续实时流。帧表与兼容矩阵以 `apps/web/backend/API.md` 12.3 为准。
+- **握手前丢弃全部终端输入**。首次连接与每次重连都要重新检查握手进度。`sendInput()` 仅在 WebSocket 为 `OPEN` 且本连接已依次发出 `attach` 和首帧 `resize` 后放行。此前的按键、粘贴、协议应答及 DEC 1004 焦点上报 `ESC[O` / `ESC[I` 一律丢弃，不缓存、不重放。重连复位可能同步触发失焦上报，也要排在这两帧之后。
 - **恢复顺序固定**：`term.resize(快照 geometry)` → `term.reset()` → `term.write(恢复流)`。先对齐几何（恢复流按字面换行相对定位）、再清旧画面与旧模式、再写。
 - **分片拼不拢就丢弃**：缺片 / 序号重复 / 非法 base64 一律不写（`src/lib/terminal-snapshot.ts`，纯函数可单测）；宁可不写，也不写半截画面。
 - **`reset` 之后 OSC 1337 处理器必须仍在**：pwd 通道靠它，恢复流的 reset 不能把它摘掉（有承重单测钉住）。

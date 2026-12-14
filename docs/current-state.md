@@ -6,19 +6,20 @@
 
 ## 在途
 
+- **[[tasks/mobile-enhancement/05-terminal-tap-keyboard.md|手机端终端单击与软键盘修复]]**（2026-12-14）代码与前端门禁完成，**待用户真机验收**。开关在键条内独占一行。四个方向键改用图标并提供中文可访问名称，整个功能键条已设置禁止文本选择和长按菜单的样式。未提交，未跑 Playwright。
 - **[[prds/file-preview-extension.md|PDF 连续滚动、双端工具栏与 PDF / 图片旋转]]** 本轮代码与前端门禁完成，**待用户真机验收**。未提交、未发布、未跑 Playwright。
 
 ## 活跃需求
 
 - **终端语音输入**：桌面打包版的语音功能可用且已发布（`v0.4.1` 测试密钥 + 语音链路已由用户在 Windows 打包版真机实测通过，`v0.4.2` 已修复打包版终端样式问题并发布）；原剩余的两项验收（麦克风四态逐条留证、bracketed paste 显式确认）随 2026-12-10 用户决定撤销的桌面验证任务不再要求，本项已闭合。
-- **手机端支持**：已知遗留包括 iOS Safari 合成滚轮事件与无双指滚动、iOS 中文输入法组合态、iOS 软键盘变化时的视口抖动，以及移动端剪贴板交互。手机触屏无右键，长按又被终端文本选择占用；当前不实现长按菜单或补偿按钮。手机端连接状态文字（连接中 / 已连接 / 重连中 / 重连失败等）已按用户决定移除，暂不显示。手机端功能增强轮的移动 e2e 执行证据仍待补齐。
+- **手机端支持**已修复终端单击被拦截、软键盘收起后按钮状态滞后两项前端问题，真机效果待验。iOS Safari 仍需验证 `inputmode="none"`、重新聚焦唤起键盘、页面滚动与视口抖动、中文输入法组合态及合成滚轮。双指滚动仍不支持，移动剪贴板交互待完善。触屏长按留给文本选择，不加菜单或补偿按钮，连接状态文字按用户决定暂不显示。移动 e2e 仍缺真实执行证据。
 
 ## 已完成（近期）
 
 - **[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|PDF 连续滚动、双端六项工具栏与旋转]]** 前端 110 文件 / 1,857 用例全绿。主入口 gzip 零增长（−13 B，原始 +9 B），PDF 主库与 Worker 体积、辅助资产文件数零变化，零新增依赖。初轮 W6 已解决，已验证页级错误不再影响父层文档状态。
 - **[[tasks/file-preview-extension/RESULTS.md|文件预览扩展：图片 + PDF]]** 图片 ≤ 20 MiB、PDF ≤ 100 MiB 直接预览，Obsidian 内嵌图片鉴权缺陷已修。前端 107 文件 / 1,699 用例全绿，`typecheck` 与 `typecheck:tests` 退出码均为 0，构建通过（2,971 模块）。主入口原始 +4,482 B、gzip +2,005 B，均在预算内。
 - **基础镜像版本解耦**：提交 `de268891` 已将基础镜像发布改为仅支持手动 `workflow_dispatch`，输入 `version` 与 `promote_latest`（默认 `false`）；`base-image/Dockerfile` 的 `BASE_VERSION` 保持 `0.4.2`，Docker Hub 仍只有 `nicklin9907/sandbox-platform-base:0.4.2`，没有 `latest`。本轮 `v0.5.0` 不发布基础镜像。决策见 [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md|ADR 0026]]。
-- **手机端输入增强**：功能键条已扩为固定十键两行，新增退格长按连发、回车和小键盘开关；手机点击终端不自动弹键盘，修饰键粘滞与连发回归已修复。交付记录见 [[tasks/mobile-enhancement/02-mobile-terminal.md|手机端终端输入增强]]。
+- **手机端输入增强**已将功能键条扩为固定十键两行，新增退格、回车和小键盘开关。仅四个方向键支持长按连发，修饰键粘滞与连发回归已修复。交付记录见 [[tasks/mobile-enhancement/02-mobile-terminal.md|手机端终端输入增强]]。
 - **语音输入交互简化**：按下立即录音，拖动不停止或丢弃录音，`pointercancel` 等价于松手；保留整段静音门控，未实现片段级静音裁剪，也未新增取消入口。交付记录见 [[tasks/mobile-enhancement/01-voice-interaction.md|语音输入交互简化]]。
 - **手机端功能增强整轮与按真机反馈修补**：已完成手机端语音立即录音、固定十键两行功能键条、工作区视图与笔记，以及 Obsidian 阅读器、文件上传 / 下载 / 文本预览和按真机反馈的文件、笔记、顶栏、功能键居中、文件窗格 / Obsidian 铺满、返回上一级首行、Obsidian logo 与换根取消路径修补。当前手机文件列表行不显示下载按钮，文本预览工具栏提供下载，不支持预览的文件只在空态显示「下载文件」，桌面列表 hover 下载保留。触屏无右键的替代交互不扩展为通用长按菜单或补偿按钮。交付记录见 [[tasks/mobile-enhancement/03-workspace-navigation.md|手机端工作区视图与 Obsidian 导航]] 与 [[tasks/mobile-enhancement/04-user-feedback-fixes.md|用户实测反馈修补]]。
 
@@ -68,7 +69,7 @@
 - [ ] **发布构建 panic 策略待拍板（不阻断使用）**：决定去掉 `panic = "abort"` 改回 unwind，或为桥接任务增加 panic 兜底并转失败上报。
 - [ ] **代理 referrers 兜底残留**：代理 referrers 仍保留兜底路径，存在缓存及错误码处理不符合预期的风险但不阻断当前结论；收口为兜底响应不入缓存、每次查询先请求上游、缓存扫描器将 referrers 键计入 `skipped`，且仅对 502/503/504/超时兜底并原样透传其他失败码，验收上述行为均符合预期。
 - [ ] **前端单测固定时长等待**：终端相关前端单测仍有多处 `setTimeout` 固定时长等待，可能导致 Windows runner 不稳定；改为条件等待，验收相关单测不再依赖固定时长且在 Windows runner 上稳定通过。
-- [ ] **移动端 pointer 传播真实覆盖**：jsdom 无法覆盖 xterm 子节点到 surface capture 的真实 pointer 传播与 pointer capture，移动端缺少真实覆盖；补充 Playwright 移动用例与真机验证，验收两类行为均有真实覆盖，具体用例待确认。
+- [ ] **手机终端真机与移动 e2e 验收**。按 [[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#待真机验收清单|05 清单]] 验证 iOS Safari、Android Chrome 与真实 PTY 的 SGR 鼠标上报。补充并执行移动 Playwright 用例，验证从 xterm 子节点到终端表面的指针传播、pointer capture 获取与释放、兼容鼠标事件及纵向滚动。
 - [ ] **手机端功能增强 e2e 执行证据**：本轮新增的浮层切换、文件视图往返、Obsidian 树到预览和返回键断言只有源码，因缺少真实控制面 / 宿主 Docker / 真实沙箱未执行；补齐可运行环境后执行相关移动与语音 spec，验收结果有真实执行记录，不能以源码通过代替。
 - [ ] **手机工作区视图语义 helper**：`MobileWorkspaceTabs` 与 `MobileWorkspaceTabPicker` 各自维护视图到按钮语义的映射；抽取共享 helper，验收两处映射只有一个实现且行为不变。
 - [ ] **消除 PDF 静默缺图或空白页**（W2）。pdf.js 可能在 JBIG2 / JPEG2000 图像解码失败后仍报告渲染成功。保持现有 CSP 和 `useWasm: false`，用受影响的扫描版 PDF 验证图像能正常显示，或在无法显示时给出明确提示。
