@@ -1,8 +1,32 @@
+import { cp, readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+function pdfAssets(): Plugin {
+  const main = createRequire(import.meta.url).resolve('pdfjs-dist');
+  const buildDir = dirname(main);
+  return {
+    name: 'pdf-assets',
+    apply: 'build',
+    async buildStart() {
+      // PDF 查看器尚未接入时也发布两个独立文件。接入后 Rollup 复用相同模块和同内容资产。
+      this.emitFile({ type: 'chunk', id: main, preserveSignature: 'strict' });
+      const name = 'pdf.worker.mjs';
+      this.emitFile({ type: 'asset', name, source: await readFile(join(buildDir, name)) });
+    },
+    async writeBundle({ dir }) {
+      if (!dir) return;
+      for (const folder of ['cmaps', 'standard_fonts', 'wasm']) {
+        await cp(join(buildDir, '..', folder), join(dir, 'assets/pdfjs', folder), { recursive: true });
+      }
+    },
+  };
+}
 
 // 开发时前端跑 5173。**开发代理只是兜底**：请求恒为绝对地址直连后端 8000
 // （后端已放开 CORS，跨源直连可用），只有当连接配置里的基址指向 Vite 自己
@@ -23,7 +47,7 @@ export default defineConfig({
   //
   // 开发模式下 Vite 仍按 `/` 提供服务（`base: './'` 只影响构建产物）。
   base: './',
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), pdfAssets()],
   resolve: {
     // `@/xxx` 一律指向 src/xxx，与 tsconfig 的 paths 保持一致。
     alias: {

@@ -10,7 +10,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { TextNotPreviewableError, type ReadFileResult } from '../../api/client';
+import { MediaTooLargeError, TextNotPreviewableError, type ReadFileResult } from '../../api/client';
 import type { FileListEntry } from '../../api/types';
 import { installSyntaxWorkerStub } from '../../lib/syntax-highlight.test-helpers';
 import {
@@ -29,7 +29,11 @@ import { ObsidianWorkspace } from './ObsidianWorkspace';
 const mocks = vi.hoisted(() => ({
   listFiles: vi.fn(),
   readFile: vi.fn(),
+  readMediaFile: vi.fn(),
+  downloadSandboxFile: vi.fn(),
 }));
+
+vi.mock('../../lib/file-download', () => ({ downloadSandboxFile: mocks.downloadSandboxFile }));
 
 vi.mock('../../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/client')>();
@@ -39,6 +43,7 @@ vi.mock('../../api/client', async (importOriginal) => {
       ...actual.api,
       listFiles: mocks.listFiles,
       readFile: mocks.readFile,
+      readMediaFile: mocks.readMediaFile,
     },
   };
 });
@@ -136,6 +141,9 @@ afterEach(() => {
   vi.clearAllMocks();
   mocks.listFiles.mockReset();
   mocks.readFile.mockReset();
+  mocks.readMediaFile.mockReset();
+  mocks.downloadSandboxFile.mockReset();
+  vi.unstubAllGlobals();
   FILE_CONTENTS.clear();
   window.localStorage.clear();
 });
@@ -1801,5 +1809,47 @@ describe('阅读位持久化（07 可选评估项）', () => {
 
     expect(screen.getByTestId('page-sandbox-detail-obsidian-preview-empty')).toBeTruthy();
     expect(mocks.readFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('内嵌图片下载', () => {
+  it('目录缓存已知图片超限，零 fetch 且显示超限提示和下载按钮', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    writeStoredVaultRoot('demo', ROOT);
+    mocks.listFiles.mockResolvedValue([
+      entry({ name: 'index.md' }),
+      entry({ name: 'big image.png', size: 25 * 1024 * 1024 }),
+    ]);
+    setFile('/vault/index.md', '![图](./big%20image.png)');
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('index.md'));
+    await screen.findByText('图片超过 20 MiB，无法内嵌预览');
+    expect(screen.getByRole('button', { name: '下载图片' })).toBeTruthy();
+    expect(mocks.readMediaFile).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.downloadSandboxFile).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('超限图片把沙箱和规范化路径传给共用执行器，关闭后取消 desktop=%s', async desktop => {
+    if (desktop) vi.stubGlobal('__TAURI_INTERNALS__', {});
+    mockVault();
+    writeStoredVaultRoot('demo', ROOT);
+    writeStoredSelection('demo', { path: '/vault/notes/daily.md', name: 'daily.md', size: 64 });
+    setFile('/vault/notes/daily.md', '![图](../media/big%20image.png)');
+    mocks.readMediaFile.mockRejectedValue(new MediaTooLargeError(20 * 1024 * 1024));
+    mocks.downloadSandboxFile.mockImplementation(() => new Promise(() => {}));
+    const { unmount } = renderWorkspace();
+    const download = await screen.findByRole('button', { name: '下载图片' });
+    fireEvent.click(download);
+    fireEvent.click(download);
+    expect(mocks.downloadSandboxFile).toHaveBeenCalledOnce();
+    expect(mocks.downloadSandboxFile).toHaveBeenCalledWith({
+      sandbox: 'demo', path: '/vault/media/big image.png', fileName: 'big image.png', desktop,
+      signal: expect.any(AbortSignal),
+    });
+    const { signal } = mocks.downloadSandboxFile.mock.calls[0][0];
+    unmount();
+    expect(signal.aborted).toBe(true);
   });
 });

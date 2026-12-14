@@ -5,7 +5,7 @@
  * **请求恒为绝对地址**：基址恒非空（默认 `http://127.0.0.1:8000`），
  * 请求一律是 `<基址>/api/...`——不再有「空基址 = 同源 = 相对路径」的分支。
  *
- * 错误消息直接取后端 `{"detail": "中文消息"}` 里的 `detail`，页面原样展示。
+ * HTTP 错误统一清洗鉴权信息后再交给页面。
  */
 
 import {
@@ -13,6 +13,8 @@ import {
   resolveApiBaseUrl,
   type ConnectionConfig,
 } from '../lib/connection';
+import { decidePreview, type MediaPreviewKind } from '../lib/file-preview';
+import { MediaFormatError, validateMediaSignature } from '../lib/media-preview';
 import type {
   AuthTicketResponse,
   CacheImagesResponse,
@@ -69,16 +71,24 @@ const NETWORK_ERROR_MESSAGE = '无法连接后端服务，请确认控制台服�
 /** 健康检查的超时（毫秒）：后端不可达时不能把「正在连接」的加载态挂死。 */
 const HEALTH_TIMEOUT_MS = 10000;
 
-async function readDetail(response: Response): Promise<string> {
+/** 在构造 Error（包括 stack）之前处理最终文案，使用这次请求实际携带的令牌。 */
+function httpError(status: number, body: unknown, token: string): ApiError {
+  const fields = body as { detail?: unknown; message?: unknown } | null;
+  const message = [fields?.detail, fields?.message].find(
+    (value): value is string => typeof value === 'string' && value.length > 0,
+  ) ?? `请求失败（HTTP ${status}）`;
+  const safe = message.replaceAll(token.trim(), '[已隐藏]').replace(/Bearer\s+[^\s,;，；]*/gi, '[已隐藏]');
+  return new ApiError(safe, status);
+}
+
+async function readHttpError(response: Response, token: string): Promise<ApiError> {
+  let body: unknown;
   try {
-    const body = (await response.json()) as { detail?: unknown };
-    if (typeof body?.detail === 'string' && body.detail.length > 0) {
-      return body.detail;
-    }
+    body = await response.json();
   } catch {
-    // 响应体不是 JSON：用状态码兜底。
+    // 非 JSON 错误响应只展示状态码。
   }
-  return `请求失败（HTTP ${response.status}）`;
+  return httpError(response.status, body, token);
 }
 
 /**
@@ -116,7 +126,7 @@ async function request<T>(
   }
 
   if (!response.ok) {
-    throw new ApiError(await readDetail(response), response.status);
+    throw await readHttpError(response, config.token);
   }
   if (response.status === 204) {
     return undefined as T;
@@ -201,6 +211,25 @@ export interface ReadFileOptions {
   signal?: AbortSignal;
 }
 
+export interface ReadMediaFileOptions extends Pick<ReadFileOptions, 'signal' | 'onProgress'> {
+  kind: MediaPreviewKind;
+  /** 列表大小只用于请求前拦截，不能拿它预分配或判断短读。 */
+  size?: number | null;
+  /** 默认采用该格式的硬上限。调用方可以收紧上限。 */
+  maxBytes?: number;
+}
+
+export type ReadMediaFileResult =
+  | { kind: 'image'; blob: Blob; bytes: number }
+  | { kind: 'pdf'; buffer: ArrayBuffer; bytes: number };
+
+export class MediaTooLargeError extends Error {
+  constructor(readonly byteLimit: number) {
+    super('文件超过预览大小上限');
+    this.name = 'MediaTooLargeError';
+  }
+}
+
 /** 只读读取（预览）的结果。 */
 export interface ReadFileResult {
   /**
@@ -240,7 +269,7 @@ export class TextNotPreviewableError extends Error {
 }
 
 /**
- * 读取流**提前结束**：响应头声明的总字节数还没读满就 EOF（连接中断 / 代理截断 /
+ * 媒体收到部分内容响应，或读取流提前结束：声明的总字节数还没读满就 EOF（连接中断 / 代理截断 /
  * exec 泵中途失败）。
  *
  * HTTP 已经是 200、`Content-Length` 也已经发出，服务端无法再用状态码表达失败；
@@ -263,19 +292,6 @@ function filesPath(
   action: 'upload' | 'download' | 'read' | 'list',
 ): string {
   return `${pathOf(name)}/files/${action}`;
-}
-
-/** 从 XHR 的错误响应里取后端 `detail`；取不到用状态码兜底。 */
-function readXhrDetail(xhr: XMLHttpRequest): string {
-  try {
-    const body = JSON.parse(xhr.responseText) as { detail?: unknown };
-    if (typeof body?.detail === 'string' && body.detail.length > 0) {
-      return body.detail;
-    }
-  } catch {
-    // 响应体不是 JSON：用状态码兜底。
-  }
-  return `请求失败（HTTP ${xhr.status}）`;
 }
 
 /**
@@ -360,7 +376,13 @@ function uploadFileWithXhr(
         }
         return;
       }
-      reject(new ApiError(readXhrDetail(xhr), xhr.status));
+      let body: unknown;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // 非 JSON 错误响应只展示状态码。
+      }
+      reject(httpError(xhr.status, body, config.token));
     });
     xhr.addEventListener('error', () => {
       cleanup();
@@ -412,7 +434,7 @@ async function downloadFileWithProgress(
   }
 
   if (!response.ok) {
-    throw new ApiError(await readDetail(response), response.status);
+    throw await readHttpError(response, config.token);
   }
 
   const lengthHeader = response.headers.get('Content-Length');
@@ -486,30 +508,12 @@ function readBooleanHeader(headers: Headers, name: string): boolean {
   return (headers.get(name) ?? '').trim().toLowerCase() === 'true';
 }
 
-/**
- * 只读读取一次文件用于**预览**（fetch 流式读 + 元信息走响应头）。
- *
- * 口径（PRD API-02 / PV-05）：
- *
- * - **先看响应头再决定读不读正文**：`X-File-Binary: true` ⇒ **立即掐掉正文**
- *   （`reader.cancel()`），返回 `binary: true`、`text: ''`——不把一整份二进制
- *   读进内存；
- * - **进度按已接收字节回调**（`onProgress(loaded)`），总大小看返回值的 `size`
- *   （前端用它算百分比：`transferPercent(loaded, size)`）；
- * - **UTF-8 解码用 `fatal: true`**：非法字节序列**抛 `TextNotPreviewableError`**
- *   （不上抛成 `ApiError`：HTTP 是 200，失败在本地解码）；
- * - **流提前结束也抛错**：实际收到字节数 < `X-File-Size` 且服务端**没**声明
- *   `truncated` ⇒ `IncompleteReadError`（不能当合法空文件 / 短文件渲染）；
- * - **截断标记只如实转发**（`truncated`）——正常流程不应出现。
- *
- * 鉴权 / 错误处理与下载（`downloadFileWithProgress`）同款：令牌缺失不发请求
- * （`ConnectionNotConfiguredError`），非 2xx 用后端 `detail`（`ApiError`）。
- */
-async function readFileWithProgress(
+/** 文本和媒体共用的鉴权读取入口。由各自的调用方决定如何消费正文。 */
+async function openFileReadResponse(
   sandbox: string,
   path: string,
-  options: ReadFileOptions = {},
-): Promise<ReadFileResult> {
+  options: Pick<ReadFileOptions, 'maxBytes' | 'signal'> & { requireFullResponse?: boolean },
+) {
   const config = getConnectionConfig();
   if (config.token.trim() === '') {
     throw new ConnectionNotConfiguredError(NOT_CONFIGURED_MESSAGE);
@@ -537,13 +541,49 @@ async function readFileWithProgress(
     throw new ApiError(NETWORK_ERROR_MESSAGE, 0);
   }
 
+  // 媒体必须拿到完整 200，部分响应即使签名正确也不能交给查看器。
+  if (options.requireFullResponse && (
+    (response.ok && response.status !== 200) || response.headers.has('Content-Range')
+  )) {
+    void cancelMediaRead(response.body);
+    throw new IncompleteReadError();
+  }
   if (!response.ok) {
-    throw new ApiError(await readDetail(response), response.status);
+    throw await readHttpError(response, config.token);
   }
 
   const size = readIntHeader(response.headers, READ_SIZE_HEADER);
   const truncated = readBooleanHeader(response.headers, READ_TRUNCATED_HEADER);
   const binary = readBooleanHeader(response.headers, READ_BINARY_HEADER);
+
+  return { response, size, truncated, binary };
+}
+
+/**
+ * 只读读取一次文件用于**预览**（fetch 流式读 + 元信息走响应头）。
+ *
+ * 口径（PRD API-02 / PV-05）：
+ *
+ * - **先看响应头再决定读不读正文**：`X-File-Binary: true` ⇒ **立即掐掉正文**
+ *   （`reader.cancel()`），返回 `binary: true`、`text: ''`——不把一整份二进制
+ *   读进内存；
+ * - **进度按已接收字节回调**（`onProgress(loaded)`），总大小看返回值的 `size`
+ *   （前端用它算百分比：`transferPercent(loaded, size)`）；
+ * - **UTF-8 解码用 `fatal: true`**：非法字节序列**抛 `TextNotPreviewableError`**
+ *   （不上抛成 `ApiError`：HTTP 是 200，失败在本地解码）；
+ * - **流提前结束也抛错**：实际收到字节数 < `X-File-Size` 且服务端**没**声明
+ *   `truncated` ⇒ `IncompleteReadError`（不能当合法空文件 / 短文件渲染）；
+ * - **截断标记只如实转发**（`truncated`）——正常流程不应出现。
+ *
+ * 鉴权 / 错误处理与下载（`downloadFileWithProgress`）同款：令牌缺失不发请求
+ * （`ConnectionNotConfiguredError`），非 2xx 用后端 `detail`（`ApiError`）。
+ */
+async function readFileWithProgress(
+  sandbox: string,
+  path: string,
+  options: ReadFileOptions = {},
+): Promise<ReadFileResult> {
+  const { response, size, truncated, binary } = await openFileReadResponse(sandbox, path, options);
 
   // **二进制早退**：响应头已经说清楚了，正文一个字节都不读（cancel 会关连接，
   // 服务端随之关泵回收 exec 进程）。
@@ -616,6 +656,111 @@ async function readFileWithProgress(
   }
 
   return { text, binary: false, size, bytes: loaded, truncated };
+}
+
+/** 连接可能已被 abort 或远端关闭，清理失败不能覆盖原错误。 */
+async function cancelMediaRead(source: ReadableStream | ReadableStreamDefaultReader | null) {
+  try {
+    await source?.cancel();
+  } catch {
+    // 保留超限、取消或读取失败的原始原因。
+  }
+}
+
+/** 已知长度时直接写入最终缓冲区。未知长度才保留分块，读完后合并一次。 */
+async function readMediaBytes(
+  response: Response,
+  size: number | null,
+  byteLimit: number,
+  { signal, onProgress }: ReadMediaFileOptions,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const target = size === null ? null : new Uint8Array(size);
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  function append(chunk: Uint8Array) {
+    const next = loaded + chunk.byteLength;
+    if (next > byteLimit) throw new MediaTooLargeError(byteLimit);
+    if (target) {
+      if (next > target.length) throw new IncompleteReadError();
+      target.set(chunk, loaded);
+    } else {
+      chunks.push(chunk);
+    }
+    loaded = next;
+    onProgress?.(loaded);
+  }
+
+  if (response.body) {
+    const reader = response.body.getReader();
+    const cancel = () => void cancelMediaRead(reader);
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done || signal?.aborted) break;
+        append(value);
+      }
+    } catch (error) {
+      if (signal?.aborted) throw new DOMException('预览已取消', 'AbortError');
+      cancel();
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+    }
+  } else {
+    append(new Uint8Array(await response.arrayBuffer()));
+  }
+
+  if (signal?.aborted) throw new DOMException('预览已取消', 'AbortError');
+  if (target) {
+    if (loaded !== target.length) throw new IncompleteReadError();
+    return target;
+  }
+  const merged = new Uint8Array(loaded);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+/** 允许二进制正文。先检查完整性，再做格式校验，最后才交给查看器。 */
+export async function readMediaFileWithProgress(
+  sandbox: string,
+  path: string,
+  options: ReadMediaFileOptions,
+): Promise<ReadMediaFileResult> {
+  const { kind, signal, maxBytes } = options;
+  const decision = decidePreview({ fileName: path, size: options.size });
+  if (decision.kind !== kind) throw new MediaFormatError();
+  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 0)) {
+    throw new RangeError('预览字节上限必须是非负整数');
+  }
+  const byteLimit = Math.min(maxBytes ?? decision.byteLimit, decision.byteLimit);
+  const exceedsCustomLimit = maxBytes !== undefined && typeof options.size === 'number' &&
+    Number.isFinite(options.size) && options.size > maxBytes;
+  if (decision.tooLarge || exceedsCustomLimit) {
+    throw new MediaTooLargeError(byteLimit);
+  }
+  if (signal?.aborted) throw new DOMException('预览已取消', 'AbortError');
+  const { response, size, truncated } = await openFileReadResponse(sandbox, path, {
+    requireFullResponse: true,
+    maxBytes: byteLimit + 1,
+    signal,
+  });
+  if (signal?.aborted || truncated || (size !== null && size > byteLimit)) {
+    void cancelMediaRead(response.body);
+    if (signal?.aborted) throw new DOMException('预览已取消', 'AbortError');
+    throw new MediaTooLargeError(byteLimit);
+  }
+
+  const data = await readMediaBytes(response, size, byteLimit, options);
+  if (signal?.aborted) throw new DOMException('预览已取消', 'AbortError');
+  const type = validateMediaSignature(kind, data, path);
+  const bytes = data.byteLength;
+  if (kind === 'pdf') return { kind, buffer: data.buffer, bytes };
+  return { kind, blob: new Blob([data], { type }), bytes };
 }
 
 export const api = {
@@ -823,4 +968,6 @@ export const api = {
    */
   readFile: (name: string, path: string, options?: ReadFileOptions) =>
     readFileWithProgress(name, path, options),
+
+  readMediaFile: readMediaFileWithProgress,
 };

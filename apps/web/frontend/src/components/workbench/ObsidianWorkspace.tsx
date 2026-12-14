@@ -20,12 +20,14 @@
  * `TerminalPanel` 里按沙箱名 `key` 重挂载，换沙箱即换一份状态。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BookOpen, ChevronRight, FileText, Folder, Loader2, RefreshCw } from 'lucide-react';
 
 import { api } from '../../api/client';
 import type { FileListEntry } from '../../api/types';
 import { cn } from '../../lib/cn';
+import { isDesktopRuntime } from '../../lib/connection';
+import { downloadSandboxFile } from '../../lib/file-download';
 import { isLargePreviewFile } from '../../lib/file-preview';
 import {
   OBSIDIAN_TREE_DEFAULT_WIDTH_PX,
@@ -45,6 +47,7 @@ import {
   writeStoredSelection,
   writeStoredVaultRoot,
 } from '../../lib/obsidian-vault';
+import { useToast } from '../Toast';
 import { ObsidianPreview, OBSIDIAN_HEADER_CLASS } from './ObsidianPreview';
 import { PreviewConfirmDialog } from './PreviewConfirmDialog';
 import { SplitHandle } from './SplitHandle';
@@ -319,6 +322,7 @@ function VaultTreeView({
 }
 
 interface ObsidianPreviewViewProps {
+  getFileSize: (path: string) => number | undefined;
   sandbox: string;
   root: string;
   selected: VaultSelectedFile | null;
@@ -335,6 +339,7 @@ interface ObsidianPreviewViewProps {
  * 预览视图边界：Markdown 读取、渲染和 wikilink 解析仍全部由 ObsidianPreview 负责。
  */
 function ObsidianPreviewView({
+  getFileSize,
   sandbox,
   root,
   selected,
@@ -346,6 +351,35 @@ function ObsidianPreviewView({
   onBack,
   onOpenTarget,
 }: ObsidianPreviewViewProps) {
+  const { show } = useToast();
+  const downloads = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const active = downloads.current;
+    return () => {
+      for (const controller of active.values()) controller.abort();
+      active.clear();
+    };
+  }, [sandbox]);
+
+  const downloadImage = useCallback(async (path: string) => {
+    const active = downloads.current;
+    if (active.has(path)) return;
+    const controller = new AbortController();
+    active.set(path, controller);
+    try {
+      await downloadSandboxFile({
+        sandbox, path, fileName: path.slice(path.lastIndexOf('/') + 1),
+        desktop: isDesktopRuntime(), signal: controller.signal,
+      });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        show('error', error instanceof Error ? error.message : String(error), { source: 'obsidian' });
+      }
+    } finally {
+      if (active.get(path) === controller) active.delete(path);
+    }
+  }, [sandbox, show]);
+
   return (
     <section
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
@@ -380,9 +414,11 @@ function ObsidianPreviewView({
           sandbox={sandbox}
           root={root}
           target={selected}
+          getFileSize={getFileSize}
           canGoBack={stackLength > 1}
           onBack={onBack}
           onOpenTarget={onOpenTarget}
+          onDownload={downloadImage}
           onChangeRoot={mobile ? onChangeRoot : undefined}
         />
       )}
@@ -846,6 +882,21 @@ export function ObsidianWorkspace({
   /** 输入框里的值非法（非空提示，红字就地展示，不进 toast）。 */
   const draftInvalid = draftPath.trim() !== '' && normalizeVaultRoot(draftPath) === null;
 
+  // 使用过滤前的目录条目。展开或刷新目录时更新查询结果，保留当前笔记的图片队列。
+  const fileSizes = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const sizes = fileSizes.current;
+    sizes.clear();
+    for (const [dir, { entries }] of Object.entries(dirs)) {
+      for (const entry of entries) {
+        if (entry.kind !== 'file') continue;
+        const path = vaultChildPath(dir, entry.name);
+        if (path) sizes.set(path, entry.size);
+      }
+    }
+  }, [dirs]);
+  const getFileSize = useCallback((path: string) => fileSizes.current.get(path), []);
+
   const expanded = useMemo(() => new Set(expandedPaths), [expandedPaths]);
   const treeContext = useMemo<VaultTreeContext>(
     () => ({
@@ -986,6 +1037,7 @@ export function ObsidianWorkspace({
           )
         ) : (
           <ObsidianPreviewView
+            getFileSize={getFileSize}
             sandbox={sandbox}
             root={root}
             selected={selected}
@@ -1022,6 +1074,7 @@ export function ObsidianWorkspace({
             onKeyDown={handleSplitKeyDown}
           />
           <ObsidianPreviewView
+            getFileSize={getFileSize}
             sandbox={sandbox}
             root={root}
             selected={selected}

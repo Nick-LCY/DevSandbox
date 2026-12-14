@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  IMAGE_PREVIEW_MAX_BYTES,
+  PDF_PREVIEW_MAX_BYTES,
   PREVIEW_LARGE_FILE_BYTES,
   currentPreview,
+  decidePreview,
+  getPreviewByteLimit,
   isLargePreviewFile,
   previewStackReducer,
+  resolvePreviewKind,
   splitPreviewLines,
   type PreviewTarget,
 } from './file-preview';
@@ -38,6 +43,69 @@ describe('大文件判定（> 2 MB 走二次确认）', () => {
     expect(isLargePreviewFile(Number.NaN)).toBe(false);
     expect(isLargePreviewFile(Number.POSITIVE_INFINITY)).toBe(false);
     expect(isLargePreviewFile(-1)).toBe(false);
+  });
+});
+
+describe('预览类型与读取决策', () => {
+  it.each(['JPG', 'jPeG', 'JFIF', 'png', 'Gif', 'WebP', 'bmp', 'avif', 'ICO'])(
+    '图片白名单按最后一个扩展名识别 %s',
+    (extension) => expect(resolvePreviewKind(`目录/a.pdf.${extension}`)).toBe('image'),
+  );
+
+  it('PDF 忽略大小写，其余格式（包括 SVG）走文本通道', () => {
+    expect(resolvePreviewKind('a.png.PdF')).toBe('pdf');
+    for (const name of ['README', 'a.', 'png', 'a.unknown', 'a.svg', 'a.SVG', 'a.pdf.zip',
+      'a.jpg.txt', '/img.png/file', 'a.tiff', 'a.heic', '']) {
+      expect(resolvePreviewKind(name)).toBe('text');
+    }
+  });
+
+  it('硬上限与确认阈值相互独立，文本无上限', () => {
+    expect(IMAGE_PREVIEW_MAX_BYTES).toBe(20_971_520);
+    expect(PDF_PREVIEW_MAX_BYTES).toBe(104_857_600);
+    expect(getPreviewByteLimit('image')).toBe(IMAGE_PREVIEW_MAX_BYTES);
+    expect(getPreviewByteLimit('pdf')).toBe(PDF_PREVIEW_MAX_BYTES);
+    expect(getPreviewByteLimit('text')).toBeNull();
+    expect(decidePreview({ fileName: 'a.svg', size: PDF_PREVIEW_MAX_BYTES + 1 })).toEqual({
+      kind: 'text', byteLimit: null, tooLarge: false, needsConfirmation: true, fallbackReason: null,
+    });
+  });
+
+  it('文本严格超过 2 MiB 才需要确认', () => {
+    const fileName = 'a.txt';
+    for (const delta of [-1, 0, 1]) {
+      const decision = decidePreview({ fileName, size: PREVIEW_LARGE_FILE_BYTES + delta });
+      expect(decision).toMatchObject({ tooLarge: false, needsConfirmation: delta > 0 });
+    }
+  });
+
+  it.each(['a.jpg', 'a.pdf'])('%s 在 2 MiB 前后均直接读取', fileName => {
+    for (const delta of [-1, 0, 1]) {
+      expect(decidePreview({ fileName, size: PREVIEW_LARGE_FILE_BYTES + delta })).toMatchObject({
+        tooLarge: false, needsConfirmation: false,
+      });
+    }
+  });
+
+  it.each([
+    { fileName: 'a.jpg', kind: 'image', byteLimit: IMAGE_PREVIEW_MAX_BYTES },
+    { fileName: 'a.pdf', kind: 'pdf', byteLimit: PDF_PREVIEW_MAX_BYTES },
+  ])('$kind 上限前后各 1 字节均无需确认，严格超限才拦截', ({ fileName, kind, byteLimit }) => {
+    for (const delta of [-1, 0, 1]) {
+      expect(decidePreview({ fileName, size: byteLimit + delta })).toEqual({
+        kind,
+        byteLimit,
+        tooLarge: delta > 0,
+        needsConfirmation: false,
+        fallbackReason: delta > 0 ? 'too-large' : null,
+      });
+    }
+  });
+
+  it.each([undefined, null, NaN, Infinity, -Infinity, -1, 0])('大小为 %s 时直接尝试读取', (size) => {
+    expect(decidePreview({ fileName: 'a.png', size })).toMatchObject({
+      tooLarge: false, needsConfirmation: false, fallbackReason: null,
+    });
   });
 });
 

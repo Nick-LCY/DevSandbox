@@ -3,9 +3,9 @@
  *
  * 口径来源：PRD「方案一 · 预览」PV-04 /「方案四 · Obsidian tab」OBS-11：
  *
- * - **大文件（> 2 MB）**：加载时给**进度条**（进度 = 已接收字节 / 列表条目
- *   `size`，换算走 `transferPercent`），加载完渲染全文；
- * - **小文件**：只有一行「正在读取…」，**不出现进度条**；
+ * - **媒体和大文本（> 2 MiB）**：加载时给**进度条**（进度 = 已接收字节 / 列表条目
+ *   `size`，换算走 `transferPercent`）；
+ * - **小文本**：只有一行「正在读取…」，**不出现进度条**；
  * - **界面上不存在任何「文件过大，仅展示前 N KB」提示条**。
  *
  * 标识默认取文件窗格预览那一套（05 的测试与 e2e 钉着它们）；Obsidian 阅读器
@@ -19,7 +19,7 @@ import { transferPercent } from '../../lib/file-transfer';
 export interface PreviewLoadingProps {
   /** 文件名（进度条的可访问名用它）。 */
   name: string;
-  /** 是否走大文件流程（`true` ⇒ 进度条；`false` ⇒ 只有一行文案）。 */
+  /** 是否展示读取进度（`true` ⇒ 进度条；`false` ⇒ 只有一行文案）。 */
   large: boolean;
   /** 已接收字节数。 */
   loaded: number;
@@ -40,7 +40,7 @@ export function PreviewLoading({
   progressTestId = 'page-file-preview-progress',
 }: PreviewLoadingProps) {
   if (!large) {
-    /* 小文件：直接加载，**不出现进度条** */
+    /* 小文本：直接加载，**不出现进度条** */
     return (
       <div
         data-testid={loadingTestId}
@@ -54,7 +54,7 @@ export function PreviewLoading({
 
   const percent = transferPercent(loaded, total);
   return (
-    /* 大文件：进度条（已接收字节 / 总大小），加载完渲染全文 */
+    /* 媒体和大文本显示进度条（已接收字节 / 总大小） */
     <div
       data-testid={loadingTestId}
       className="flex flex-none flex-col gap-1.5 rounded-lg border border-border bg-muted/40 px-3 py-2"

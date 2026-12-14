@@ -11,7 +11,16 @@ import {
   cacheConnectionConfig,
   setConnectionConfig,
 } from '../lib/connection';
-import { ApiError, ConnectionNotConfiguredError, api, fetchAuthTicket } from './client';
+import { IMAGE_PREVIEW_MAX_BYTES, PDF_PREVIEW_MAX_BYTES } from '../lib/file-preview';
+import { MediaFormatError } from '../lib/media-preview';
+import {
+  ApiError,
+  ConnectionNotConfiguredError,
+  IncompleteReadError,
+  MediaTooLargeError,
+  api,
+  fetchAuthTicket,
+} from './client';
 
 /** fetch 的替身。 */
 const fetchMock = vi.fn();
@@ -20,6 +29,7 @@ const fetchMock = vi.fn();
 function jsonResponse(body: unknown, status = 200): Response {
   return {
     ok: status >= 200 && status < 300,
+    headers: new Headers(),
     status,
     json: async () => body,
   } as unknown as Response;
@@ -87,7 +97,33 @@ describe('请求基址与凭据', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('后端报错：直接取 detail 文案', async () => {
+  it.each(['detail', 'message'])('鉴权 HTTP 错误清洗 %s 中的裸令牌和 Bearer 片段', async field => {
+    const token = 'fictional.+token-42';
+    const connection = { backendBaseUrl: DEFAULT_BACKEND_BASE_URL, token };
+    cacheConnectionConfig(connection);
+    fetchMock.mockResolvedValue(jsonResponse({
+      [field]: `权限不足 (${token})，Authorization: Bearer ${token}, bEaReR other-fictional-token`,
+    }, 403));
+    for (const request of [
+      () => api.health(connection),
+      () => api.readFile('demo', '/a.txt'),
+      () => api.readMediaFile('demo', '/a.png', { kind: 'image' }),
+      () => api.downloadFile('demo', '/a.png'),
+    ]) {
+      const pending = request();
+      // 令牌可能在响应到达前切换，清洗应以请求时的配置为准。
+      cacheConnectionConfig({ ...connection, token: 'replacement' });
+      const error = await pending.catch((reason: unknown) => reason);
+      if (!(error instanceof ApiError)) throw new Error('预期鉴权请求抛出 ApiError');
+      expect(error).toMatchObject({ name: 'ApiError', status: 403, message: expect.stringContaining('权限不足') });
+      const output = [String(error), error.stack, JSON.stringify(error)].join(' ');
+      expect(output).not.toContain(token);
+      expect(output).not.toMatch(/bearer|other-fictional-token/i);
+      cacheConnectionConfig(connection);
+    }
+  });
+
+  it('后端报错：保留安全的 detail 文案', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ detail: '访问令牌无效或缺失' }, 401));
 
     await expect(api.health()).rejects.toMatchObject({
@@ -252,7 +288,7 @@ describe('文件传输接口', () => {
     await expect(pending).resolves.toEqual({ path: '/home/acc-demo/a.txt', bytes: 3 });
   });
 
-  it('上传失败：取后端 detail 原文', async () => {
+  it('上传失败：保留安全的 detail 文案', async () => {
     FakeXhr.instances = [];
     vi.stubGlobal('XMLHttpRequest', FakeXhr as unknown as typeof XMLHttpRequest);
 
@@ -266,6 +302,19 @@ describe('文件传输接口', () => {
       name: 'ApiError',
       message: '目标是一个目录，不能作为上传目标',
       status: 400,
+    });
+  });
+
+  it('上传 XHR 错误同样清洗令牌和 Bearer 片段', async () => {
+    FakeXhr.instances = [];
+    vi.stubGlobal('XMLHttpRequest', FakeXhr);
+    const pending = api.uploadFile('demo', '/x', new File(['abc'], 'a.txt'));
+    const xhr = FakeXhr.instances[0];
+    xhr.status = 403;
+    xhr.responseText = JSON.stringify({ message: '拒绝 sbx_test, Bearer sbx_test' });
+    xhr.emit('load');
+    await expect(pending).rejects.toMatchObject({
+      name: 'ApiError', status: 403, message: '拒绝 [已隐藏], [已隐藏]',
     });
   });
 
@@ -375,7 +424,7 @@ describe('文件传输接口', () => {
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
-  it('下载失败：取后端 detail 原文', async () => {
+  it('下载失败：保留安全的 detail 文案', async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ detail: '文件不存在' }), {
         status: 404,
@@ -525,7 +574,7 @@ describe('只读读取（预览）接口', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('读取失败：取后端 detail 原文与状态码', async () => {
+  it('读取失败：保留安全的 detail 文案与状态码', async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ detail: '目标不是普通文件，无法预览：/a' }), {
         status: 400,
@@ -538,6 +587,218 @@ describe('只读读取（预览）接口', () => {
       message: '目标不是普通文件，无法预览：/a',
       status: 400,
     });
+  });
+});
+
+describe('媒体读取接口', () => {
+  const pdfOptions = { kind: 'pdf', maxBytes: 8 } as const;
+  const readPdf = () => api.readMediaFile('demo', '/a.pdf', pdfOptions);
+
+  /** 只在 read() 时产出下一块，结尾可保持连接，便于断言是否立即取消。 */
+  function streamedResponse(parts: string[], headers: HeadersInit = {}, keepOpen = false) {
+    const cancel = vi.fn();
+    const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
+      const part = parts.shift();
+      if (part !== undefined) controller.enqueue(new TextEncoder().encode(part));
+      else if (!keepOpen) controller.close();
+    });
+    const body = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 });
+    fetchMock.mockResolvedValue(new Response(body, { headers }));
+    return { pull, cancel };
+  }
+
+  it('仅通过 Bearer 鉴权，编码沙箱名和路径，二进制响应生成正确 MIME 的 Blob', async () => {
+    const path = '/home/图片 +?#&/a.JFIF';
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0, 1]);
+    fetchMock.mockResolvedValue(new Response(jpeg, {
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-File-Binary': 'true',
+        'X-File-Size': '5',
+      },
+    }));
+    const { signal } = new AbortController();
+    const result = await api.readMediaFile('demo/a', path, { kind: 'image', signal });
+    if (result.kind !== 'image') throw new Error('预期图片');
+    expect(result.bytes).toBe(5);
+    expect(result.blob.type).toBe('image/jpeg');
+    expect(new Uint8Array(await result.blob.arrayBuffer())).toEqual(jpeg);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(`${DEFAULT_BACKEND_BASE_URL}/api/sandboxes/demo%2Fa/files/read?` +
+      'path=%2Fhome%2F%E5%9B%BE%E7%89%87+%2B%3F%23%26%2Fa.JFIF&max_bytes=20971521');
+    expect(url).not.toContain('sbx_test');
+    expect(Object.fromEntries(init.headers as Headers)).toEqual({ authorization: 'Bearer sbx_test' });
+    expect(init.signal).toBe(signal);
+    expect(init.credentials).toBe('same-origin');
+  });
+
+  it.each([
+    [206, false], [206, true], [200, true], [201, false],
+  ] as const)('HTTP %i，Content-Range=%s 即使 PNG 签名合法也立即取消并报不完整', async (status, range) => {
+    const cancel = vi.fn();
+    const onProgress = vi.fn();
+    const body = new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])); },
+      cancel,
+    });
+    const headers = new Headers();
+    if (range) headers.set('Content-Range', 'bytes 0-7/42');
+    fetchMock.mockResolvedValue(new Response(body, { status, headers }));
+    await expect(api.readMediaFile('demo', '/a.png', { kind: 'image', onProgress }))
+      .rejects.toBeInstanceOf(IncompleteReadError);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(onProgress).not.toHaveBeenCalled();
+  });
+
+  it('PDF 直接返回完整 ArrayBuffer，进度为各块累计字节数，列表旧大小不影响结果', async () => {
+    streamedResponse(['%P', 'DF-', '1.7'], { 'X-File-Size': '8', 'X-File-Binary': 'true' });
+    const progress: number[] = [];
+    const result = await api.readMediaFile('demo', '/a.PDF', {
+      kind: 'pdf', size: 3, onProgress: (loaded) => progress.push(loaded),
+    });
+    expect(fetchMock.mock.calls[0][0]).toContain('max_bytes=104857601');
+    expect(progress).toEqual([2, 5, 8]);
+    if (result.kind !== 'pdf') throw new Error('预期 PDF');
+    expect(result.bytes).toBe(8);
+    expect(result.buffer).toBeInstanceOf(ArrayBuffer);
+    expect(new TextDecoder().decode(result.buffer)).toBe('%PDF-1.7');
+  });
+
+  it('令牌缺失不发请求', async () => {
+    setConnectionConfig({ backendBaseUrl: DEFAULT_BACKEND_BASE_URL, token: '' });
+    await expect(readPdf()).rejects.toBeInstanceOf(ConnectionNotConfiguredError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('已知超限均不发请求，传入更大的上限不能绕过硬上限', async () => {
+    await expect(api.readMediaFile('demo', '/a.png', {
+      kind: 'image', size: IMAGE_PREVIEW_MAX_BYTES + 1, maxBytes: PDF_PREVIEW_MAX_BYTES,
+    })).rejects.toMatchObject({ name: 'MediaTooLargeError', byteLimit: IMAGE_PREVIEW_MAX_BYTES });
+    await expect(api.readMediaFile('demo', '/a.pdf', {
+      kind: 'pdf', size: PDF_PREVIEW_MAX_BYTES + 1,
+    })).rejects.toBeInstanceOf(MediaTooLargeError);
+    await expect(api.readMediaFile('demo', '/a.pdf', { ...pdfOptions, size: 9 }))
+      .rejects.toBeInstanceOf(MediaTooLargeError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { 'X-File-Size': '9', 'X-File-Truncated': 'false' },
+    { 'X-File-Size': '4', 'X-File-Truncated': 'TRUE' },
+  ])(
+    '响应头 %o 表示超限或截断时直接取消，不读正文', async (headers) => {
+      const { pull, cancel } = streamedResponse(['%PDF'], headers);
+      await expect(readPdf()).rejects.toMatchObject({ name: 'MediaTooLargeError', byteLimit: 8 });
+      expect(pull).not.toHaveBeenCalled();
+      expect(cancel).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('大小未知，恰好达到上限可返回完整内容，max_bytes 多请求一字节', async () => {
+    streamedResponse(['%', 'PDF', '-1.7']);
+    const result = await readPdf();
+    if (result.kind !== 'pdf') throw new Error('预期 PDF');
+    expect(result.bytes).toBe(8);
+    expect(new TextDecoder().decode(result.buffer)).toBe('%PDF-1.7');
+    expect(fetchMock.mock.calls[0][0]).toContain('&max_bytes=9');
+  });
+
+  it.each([null, '8', 'invalid'])('流中第 9 字节立即取消，不能返回前 8 字节（声明 %s）', async (size) => {
+    const { pull, cancel } = streamedResponse(['%PDF-1.7', 'x', 'more'],
+      size === null ? {} : { 'X-File-Size': size });
+    await expect(readPdf()).rejects.toBeInstanceOf(MediaTooLargeError);
+    expect(pull).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['5', '3', '0'])('完整签名也不能掩盖长度不符（声明 %s，实收 4）', async (size) => {
+    streamedResponse(['%PDF'], { 'X-File-Size': size });
+    await expect(readPdf()).rejects.toBeInstanceOf(IncompleteReadError);
+  });
+
+  it('无正文时仍检查声明长度', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { headers: { 'X-File-Size': '4' } }));
+    await expect(readPdf()).rejects.toBeInstanceOf(IncompleteReadError);
+  });
+
+  it('扩展名与候选类型不符时拒绝请求，图片子类型不符时拒绝返回 Blob', async () => {
+    await expect(api.readMediaFile('demo', '/a.svg', { kind: 'image' }))
+      .rejects.toBeInstanceOf(MediaFormatError);
+    expect(fetchMock).not.toHaveBeenCalled();
+    streamedResponse(['GIF89a']);
+    await expect(api.readMediaFile('demo', '/a.png', { kind: 'image' }))
+      .rejects.toBeInstanceOf(MediaFormatError);
+  });
+
+  it('请求前已取消，直接返回 AbortError', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(api.readMediaFile('demo', '/a.pdf', { ...pdfOptions, signal: controller.signal }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('等待响应头时取消，保留 AbortError 语义', async () => {
+    const controller = new AbortController();
+    fetchMock.mockImplementation(() => {
+      controller.abort();
+      return Promise.reject(new DOMException('cancelled', 'AbortError'));
+    });
+    await expect(api.readMediaFile('demo', '/a.pdf', { ...pdfOptions, signal: controller.signal }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('收到有效签名后取消，释放 reader，不交付部分数据或创建 URL', async () => {
+    const { cancel } = streamedResponse(['GIF89a'], {}, true);
+    const controller = new AbortController();
+    const create = vi.spyOn(URL, 'createObjectURL');
+    try {
+      await expect(api.readMediaFile('demo', '/a.gif', {
+        kind: 'image', signal: controller.signal, onProgress: () => controller.abort(),
+      })).rejects.toMatchObject({ name: 'AbortError' });
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it('流读取中断时原样拒绝，不能把已收到的签名当成成功结果', async () => {
+    const error = new TypeError('stream interrupted');
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('%PDF')); },
+      pull(controller) { controller.error(error); },
+    });
+    fetchMock.mockResolvedValue(new Response(body));
+    await expect(readPdf()).rejects.toBe(error);
+  });
+
+  it('进度回调抛错会取消 reader，清理失败也保留原错误', async () => {
+    const { cancel } = streamedResponse(['%PDF'], {}, true);
+    cancel.mockRejectedValue(new Error('连接已关闭'));
+    const error = new Error('进度回调失败');
+    await expect(api.readMediaFile('demo', '/a.pdf', {
+      ...pdfOptions, onProgress: () => { throw error; },
+    })).rejects.toBe(error);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('非法 maxBytes 不能绕过流式限制', async () => {
+    for (const maxBytes of [-1, 0.5, NaN, Infinity]) {
+      await expect(api.readMediaFile('demo', '/a.pdf', { kind: 'pdf', maxBytes }))
+        .rejects.toBeInstanceOf(RangeError);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403, 404, 500])('HTTP %i 保留 ApiError 状态码和 detail', async (status) => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: '读取失败' }, status));
+    await expect(readPdf()).rejects.toMatchObject({ name: 'ApiError', status, message: '读取失败' });
+  });
+
+  it('网络异常沿用 ApiError 状态码 0', async () => {
+    fetchMock.mockRejectedValue(new TypeError('network error'));
+    await expect(readPdf()).rejects.toMatchObject({ name: 'ApiError', status: 0 });
   });
 });
 
@@ -666,7 +927,7 @@ describe('注入副本刷新接口', () => {
     await expect(api.refreshInjection('demo-01', 'inj-0-0123456789ab')).resolves.toBeUndefined();
   });
 
-  it('失败：取后端 detail 原文与状态码（含「可能部分更新」）', async () => {
+  it('失败：保留安全的 detail 文案与状态码（含「可能部分更新」）', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({ detail: '刷新写入阶段失败，副本可能部分更新，请修正后重试' }, 500),
     );

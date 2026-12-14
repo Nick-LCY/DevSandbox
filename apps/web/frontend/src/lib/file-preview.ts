@@ -1,9 +1,11 @@
 /**
- * 文件窗格**文本预览**的纯逻辑：大文件判定、预览返回栈、行号切分。
+ * 文件窗格预览的纯逻辑：类型与大小判定、预览返回栈、行号切分。
  *
  * 这里不碰 DOM、不碰网络：面板组件只负责把结果画出来（口径见
  * `docs/prds/file-pane-obsidian.md` 方案一「预览 = 窗格内的第二视图」）。
  */
+
+import { resolveImageMime } from './media-preview';
 
 /* -------------------------------------------------------------- 大文件判定 */
 
@@ -30,6 +32,71 @@ export function isLargePreviewFile(size: number | null | undefined): boolean {
     return false;
   }
   return size > PREVIEW_LARGE_FILE_BYTES;
+}
+
+export const IMAGE_PREVIEW_MAX_BYTES = 20 * 1024 * 1024;
+export const PDF_PREVIEW_MAX_BYTES = 100 * 1024 * 1024;
+
+export type MediaPreviewKind = 'image' | 'pdf';
+export type PreviewKind = 'text' | MediaPreviewKind;
+
+/** 只按末尾扩展名选择通道。SVG 和未知格式继续做文本探测。 */
+export function resolvePreviewKind(fileName: string): PreviewKind {
+  if (fileName.toLowerCase().endsWith('.pdf')) {
+    return 'pdf';
+  }
+  return resolveImageMime(fileName) ? 'image' : 'text';
+}
+
+export function getPreviewByteLimit(kind: MediaPreviewKind): number;
+export function getPreviewByteLimit(kind: PreviewKind): number | null;
+export function getPreviewByteLimit(kind: PreviewKind): number | null {
+  switch (kind) {
+    case 'image': return IMAGE_PREVIEW_MAX_BYTES;
+    case 'pdf': return PDF_PREVIEW_MAX_BYTES;
+    case 'text': return null;
+  }
+}
+
+type ReadablePreview = {
+  tooLarge: false;
+  needsConfirmation: boolean;
+  fallbackReason: null;
+};
+
+export type PreviewDecision =
+  | ({ kind: 'text'; byteLimit: null } & ReadablePreview)
+  | ({ kind: MediaPreviewKind; byteLimit: number } & ReadablePreview)
+  | {
+      kind: MediaPreviewKind;
+      byteLimit: number;
+      tooLarge: true;
+      needsConfirmation: false;
+      fallbackReason: 'too-large';
+    };
+
+/** 文件列表阶段检查媒体硬上限，只有大文本需要确认。 */
+export function decidePreview({
+  fileName,
+  size,
+}: {
+  fileName: string;
+  size?: number | null;
+}): PreviewDecision {
+  const kind = resolvePreviewKind(fileName);
+  const target = kind === 'text'
+    ? { kind, byteLimit: null } as const
+    : { kind, byteLimit: getPreviewByteLimit(kind) } as const;
+  const bytes = typeof size === 'number' && Number.isFinite(size) ? size : 0;
+  if (target.byteLimit !== null && bytes > target.byteLimit) {
+    return { ...target, tooLarge: true, needsConfirmation: false, fallbackReason: 'too-large' };
+  }
+  return {
+    ...target,
+    tooLarge: false,
+    needsConfirmation: kind === 'text' && isLargePreviewFile(size),
+    fallbackReason: null,
+  };
 }
 
 /* ---------------------------------------------------------------- 预览栈 */

@@ -19,12 +19,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
   IncompleteReadError,
+  readMediaFileWithProgress,
+  type ReadMediaFileOptions,
   TextNotPreviewableError,
   type DownloadFileResult,
   type ReadFileResult,
   type TransferProgress,
 } from '../../api/client';
 import type { FileListEntry } from '../../api/types';
+import * as connection from '../../lib/connection';
+import { IMAGE_PREVIEW_MAX_BYTES, PDF_PREVIEW_MAX_BYTES, PREVIEW_LARGE_FILE_BYTES } from '../../lib/file-preview';
 import { installSyntaxWorkerStub } from '../../lib/syntax-highlight.test-helpers';
 import { clearSessionPwd, setSessionPwd } from '../../lib/terminal-pwd';
 import { ToastProvider } from '../Toast';
@@ -35,6 +39,9 @@ const mocks = vi.hoisted(() => ({
   uploadFile: vi.fn(),
   downloadFile: vi.fn(),
   readFile: vi.fn(),
+  readMediaFile: vi.fn(),
+  getDocument: vi.fn(),
+  loadPdf: vi.fn(),
 }));
 
 /**
@@ -47,6 +54,11 @@ const desktopMocks = vi.hoisted(() => ({
   listenDownloadEvents: vi.fn(),
   cancelDesktopDownload: vi.fn(),
 }));
+
+vi.mock('pdfjs-dist', () => {
+  mocks.loadPdf();
+  return { getDocument: mocks.getDocument, GlobalWorkerOptions: { workerSrc: '' } };
+});
 
 vi.mock('../../lib/desktop-file', () => ({
   CANCELLED_MESSAGE: '下载已取消',
@@ -66,6 +78,7 @@ vi.mock('../../api/client', async (importOriginal) => {
       uploadFile: mocks.uploadFile,
       downloadFile: mocks.downloadFile,
       readFile: mocks.readFile,
+      readMediaFile: mocks.readMediaFile,
     },
   };
 });
@@ -214,6 +227,7 @@ function stubResizeObserver(): {
 }
 
 let clickedAnchors: HTMLAnchorElement[] = [];
+let blobSequence = 0;
 let uninstallSyntaxWorker: (() => void) | null = null;
 
 beforeEach(() => {
@@ -223,6 +237,8 @@ beforeEach(() => {
   mocks.uploadFile.mockReset();
   mocks.downloadFile.mockReset();
   mocks.readFile.mockReset();
+  mocks.readMediaFile.mockReset();
+  mocks.getDocument.mockReset();
   mocks.readFile.mockResolvedValue({
     text: 'hello',
     binary: false,
@@ -252,7 +268,7 @@ beforeEach(() => {
   Object.defineProperty(URL, 'createObjectURL', {
     configurable: true,
     writable: true,
-    value: vi.fn(() => 'blob:mock'),
+    value: vi.fn(() => `blob:mock-${++blobSequence}`),
   });
   Object.defineProperty(URL, 'revokeObjectURL', {
     configurable: true,
@@ -2413,5 +2429,350 @@ describe('预览（窗格内的第二视图）', () => {
       screen.getAllByTestId('page-file-preview-line-number').map((node) => node.textContent),
     ).toEqual(['1', '2']);
     expect(screen.queryByTestId('page-file-preview-loading')).toBeNull();
+  });
+});
+
+describe('媒体预览与文本分流', () => {
+  // Web 下载的一秒延迟释放可能跨用例触发，按本次预览实际持有的 URL 计数。
+  const imageUrl = () => screen.getByTestId('page-file-preview-image').querySelector('img')!.src;
+  const releases = (url: string) => vi.mocked(URL.revokeObjectURL).mock.calls.filter(([value]) => value === url);
+  const png = () => ({
+    kind: 'image', bytes: 8,
+    blob: new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: 'image/png' }),
+  });
+  const pdf = () => ({ kind: 'pdf', bytes: 4, buffer: new Uint8Array([37, 80, 68, 70]).buffer });
+  const destroy = vi.fn(async () => {});
+  const paint = vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() }));
+  const documentProxy = {
+    destroy, numPages: 2,
+    getPage: vi.fn(async () => ({
+      getViewport: () => ({ width: 400, height: 600 }), render: paint, cleanup: vi.fn(),
+    })),
+  };
+  const back = () => fireEvent.click(screen.getByTestId('page-file-preview-back-button'));
+  const download = () => fireEvent.click(screen.getByTestId('page-file-preview-toolbar-download-button'));
+  const exit = (action: string) => {
+    if (action === '返回') back();
+    else if (action === 'Esc') fireEvent.keyDown(window, { key: 'Escape' });
+    else fireEvent.click(crumbAt(1));
+  };
+
+  async function open(name: string, size = 10, props?: PanelOverrides) {
+    mocks.listFiles.mockResolvedValue([entry({ name, size })]);
+    const view = renderPanel(props);
+    fireEvent.click(await screen.findByTestId('page-file-browser-row'));
+    return view;
+  }
+
+  beforeEach(() => {
+    mocks.readMediaFile.mockImplementation(async (_, __, options: ReadMediaFileOptions) =>
+      options.kind === 'image' ? png() : pdf());
+    mocks.getDocument.mockImplementation(() => ({ promise: Promise.resolve(documentProxy), destroy: vi.fn() }));
+  });
+
+  it('手机小图片直接读取，显示图片和下载入口，退出撤销 URL', async () => {
+    await open('pic.PNG', 8, { mobile: true });
+    const viewer = await screen.findByTestId('page-file-preview-image');
+    expect(viewer.querySelector('img')?.getAttribute('data-mime')).toBe('image/png');
+    expect(mocks.readMediaFile).toHaveBeenCalledWith('demo-01', '/home/acc-demo/pic.PNG',
+      expect.objectContaining({ kind: 'image', size: 8, maxBytes: IMAGE_PREVIEW_MAX_BYTES }));
+    expect(mocks.loadPdf).not.toHaveBeenCalled();
+    expect(mocks.readFile).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('page-file-preview-copy-button')).toBeNull();
+    expect(screen.queryByTestId('page-file-preview-body')).toBeNull();
+    download();
+    await waitFor(() => expect(clickedAnchors).toHaveLength(1));
+    expect(mocks.downloadFile.mock.calls[0][1]).toBe('/home/acc-demo/pic.PNG');
+    const url = imageUrl();
+    back();
+    expect(releases(url)).toHaveLength(1);
+  });
+
+  it.each([
+    ['huge.png', IMAGE_PREVIEW_MAX_BYTES, '此图片超过 20 MiB'],
+    ['huge.pdf', PDF_PREVIEW_MAX_BYTES, '此 PDF 超过 100 MiB'],
+  ] as const)('%s 超限 1 字节，无确认、读取、PDF 初始化或自动下载，手机空态可下载', async (name, limit, label) => {
+    await open(name, limit + 1, { mobile: true });
+    const fallback = await screen.findByTestId('page-file-preview-too-large');
+    expect(fallback.textContent).toContain(`${label}，无法在线预览。请下载后查看。`);
+    expect(fallback.textContent).toContain((limit + 1).toLocaleString('zh-CN'));
+    expect(screen.queryByTestId('page-file-preview-confirm-dialog')).toBeNull();
+    expect(screen.queryByTestId('page-file-preview-unsupported')).toBeNull();
+    expect(mocks.downloadFile).not.toHaveBeenCalled();
+    fireEvent.click(within(fallback).getByRole('button', { name: '下载文件' }));
+    await waitFor(() => expect(clickedAnchors).toHaveLength(1));
+    expect(mocks.downloadFile.mock.calls[0][1]).toBe(`/home/acc-demo/${name}`);
+    expect(mocks.readFile).not.toHaveBeenCalled();
+    expect(mocks.readMediaFile).not.toHaveBeenCalled();
+    expect(mocks.getDocument).not.toHaveBeenCalled();
+    expect(mocks.loadPdf).not.toHaveBeenCalled();
+    back();
+    expect(rowOf(name)).toBeTruthy();
+  });
+
+  it('小 PDF 按需加载模块，绘制首页，工具栏下载调用桌面保存框', async () => {
+    desktopMocks.pickDownloadPath.mockResolvedValue('/downloads/test.pdf');
+    await open('test.pdf', 4, { desktop: true });
+    await waitFor(() => expect(paint).toHaveBeenCalledOnce());
+    expect(mocks.loadPdf).toHaveBeenCalledOnce();
+    expect(mocks.getDocument).toHaveBeenCalledOnce();
+    expect(documentProxy.getPage).toHaveBeenCalledWith(1);
+    expect(screen.queryByTestId('page-file-preview-copy-button')).toBeNull();
+    download();
+    await waitFor(() => expect(desktopMocks.downloadToDisk).toHaveBeenCalledWith(expect.objectContaining({
+      sandbox: 'demo-01', path: '/home/acc-demo/test.pdf', targetPath: '/downloads/test.pdf',
+    })));
+    expect(mocks.downloadFile).not.toHaveBeenCalled();
+    back();
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['note.unknown', PREVIEW_LARGE_FILE_BYTES - 1, 'text'],
+    ['note.txt', PREVIEW_LARGE_FILE_BYTES, 'text'],
+    ['pic.png', PREVIEW_LARGE_FILE_BYTES, 'image'],
+    ['doc.pdf', PREVIEW_LARGE_FILE_BYTES, 'pdf'],
+  ] as const)('%s 大小 %i 字节无需确认', async (name, size, kind) => {
+    await open(name, size);
+    expect(screen.queryByTestId('page-file-preview-confirm-dialog')).toBeNull();
+    await screen.findByTestId(`page-file-preview-${kind === 'text' ? 'body' : kind}`);
+    expect(mocks.readFile).toHaveBeenCalledTimes(kind === 'text' ? 1 : 0);
+    expect(mocks.readMediaFile).toHaveBeenCalledTimes(kind === 'text' ? 0 : 1);
+  });
+
+  it('文本大于 2 MiB 一字节，取消确认后零请求', async () => {
+    const name = 'note.txt';
+    await open(name, PREVIEW_LARGE_FILE_BYTES + 1);
+    fireEvent.click(await screen.findByTestId('page-file-preview-confirm-cancel-button'));
+    expect(mocks.readMediaFile).not.toHaveBeenCalled();
+    expect(mocks.readFile).not.toHaveBeenCalled();
+    expect(mocks.getDocument).not.toHaveBeenCalled();
+    expect(rowOf(name)).toBeTruthy();
+  });
+
+  it.each([
+    ['pic.png', PREVIEW_LARGE_FILE_BYTES + 1, 'image'],
+    ['pic.png', 3 * 1024 * 1024, 'image'],
+    ['pic.png', IMAGE_PREVIEW_MAX_BYTES, 'image'],
+    ['doc.pdf', PREVIEW_LARGE_FILE_BYTES + 1, 'pdf'],
+    ['pic.png', IMAGE_PREVIEW_MAX_BYTES - 1, 'image'],
+    ['doc.pdf', PDF_PREVIEW_MAX_BYTES, 'pdf'],
+    ['doc.pdf', PDF_PREVIEW_MAX_BYTES - 1, 'pdf'],
+  ] as const)('%s 大小 %i 字节，无确认直接读取，传硬上限，显示进度并预览', async (name, size, kind) => {
+    let finish!: () => void;
+    mocks.readMediaFile.mockImplementationOnce((_, __, options: ReadMediaFileOptions) => new Promise(resolve => {
+      options.onProgress?.(Math.ceil(size / 2));
+      finish = () => resolve(kind === 'image' ? png() : pdf());
+    }));
+    await open(name, size);
+    expect(screen.queryByTestId('page-file-preview-confirm-dialog')).toBeNull();
+    expect(mocks.readMediaFile).toHaveBeenCalledTimes(1);
+    expect(mocks.readMediaFile.mock.calls[0][2]).toMatchObject({
+      kind, size, maxBytes: kind === 'image' ? IMAGE_PREVIEW_MAX_BYTES : PDF_PREVIEW_MAX_BYTES,
+    });
+    expect(screen.getByTestId('page-file-preview-progress').getAttribute('aria-valuenow')).toBe('50');
+    await act(async () => finish());
+    await screen.findByTestId(`page-file-preview-${kind}`);
+  });
+
+  it('鉴权失败的预览错误和下载 toast 均不暴露令牌与 Bearer 片段', async () => {
+    const token = 'fictional-preview.+token';
+    vi.spyOn(connection, 'getConnectionConfig').mockReturnValue({ backendBaseUrl: 'https://example.test', token });
+    const { api } = await vi.importActual<typeof import('../../api/client')>('../../api/client');
+    mocks.readMediaFile.mockImplementationOnce(api.readMediaFile);
+    mocks.downloadFile.mockImplementationOnce(api.downloadFile);
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(Response.json({ detail: `预览受限 ${token} Bearer ${token}` }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ message: `下载受限 Bearer ${token}, ${token}` }, { status: 403 })));
+    await open('pic.png');
+    const error = await screen.findByTestId('page-file-preview-error');
+    expect(error.textContent).toContain('预览受限');
+    download();
+    await waitFor(() => expect(toastsOf('error')[0]?.textContent).toContain('下载受限'));
+    expect(document.body.textContent).not.toContain(token);
+    expect(document.body.textContent).not.toMatch(/bearer/i);
+  });
+
+  it('206 的合法 PNG 片段不交给查看器，取消正文并提示文件不完整', async () => {
+    vi.spyOn(connection, 'getConnectionConfig').mockReturnValue({ backendBaseUrl: 'https://example.test', token: 'test' });
+    const cancel = vi.fn();
+    const body = new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])); },
+      cancel,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 206 })));
+    mocks.readMediaFile.mockImplementationOnce(readMediaFileWithProgress);
+    await open('pic.png');
+    expect((await screen.findByTestId('page-file-preview-error')).textContent).toContain('文件不完整');
+    expect(screen.queryByTestId('page-file-preview-too-large')).toBeNull();
+    expect(screen.queryByTestId('page-file-preview-image')).toBeNull();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each(['header', 'truncated', 'stream'])('列表失准，真实媒体读取在 %s 阶段超限，取消流且隐藏错误大小', async stage => {
+    vi.spyOn(connection, 'getConnectionConfig').mockReturnValue({ backendBaseUrl: 'https://example.test', token: 'test' });
+    const cancel = vi.fn();
+    const stream = new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(9)); }, cancel,
+    });
+    const headers = new Headers();
+    if (stage === 'header') headers.set('X-File-Size', String(PDF_PREVIEW_MAX_BYTES + 1));
+    if (stage === 'truncated') headers.set('X-File-Truncated', 'true');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stream, { headers })));
+    mocks.readMediaFile.mockImplementationOnce((sandbox, path, options: ReadMediaFileOptions) =>
+      readMediaFileWithProgress(sandbox, path, { ...options, maxBytes: stage === 'stream' ? 8 : options.maxBytes }));
+    await open('large.pdf', 4);
+    const empty = await screen.findByTestId('page-file-preview-too-large');
+    expect(within(empty).getByRole('button', { name: '下载文件' })).toBeTruthy();
+    expect(screen.queryByTestId('page-file-preview-size')).toBeNull();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(mocks.getDocument).not.toHaveBeenCalled();
+  });
+
+  it.each(['bad.png', 'bad.pdf'])('%s 签名错误可下载，不交给查看器', async name => {
+    mocks.readMediaFile.mockResolvedValueOnce(name.endsWith('png')
+      ? { ...png(), blob: new Blob(['NOT-PNG']) } : { ...pdf(), buffer: new ArrayBuffer(4) });
+    await open(name);
+    expect((await screen.findByTestId('page-file-preview-error')).textContent).toContain('格式');
+    expect(screen.queryByTestId('page-file-preview-unsupported')).toBeNull();
+    expect(mocks.getDocument).not.toHaveBeenCalled();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    download();
+    expect(mocks.downloadFile.mock.calls[0][1]).toBe(`/home/acc-demo/${name}`);
+  });
+
+  it('图片解码失败释放 URL，保留下载与重试', async () => {
+    await open('pic.png');
+    const viewer = await screen.findByTestId('page-file-preview-image');
+    const url = imageUrl();
+    fireEvent.error(viewer.querySelector('img')!);
+    expect(screen.getByTestId('page-file-preview-error')).toBeTruthy();
+    expect(releases(url)).toHaveLength(1);
+    expect(screen.getByTestId('page-file-preview-toolbar-download-button')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('page-file-preview-retry-button'));
+    await screen.findByTestId('page-file-preview-image');
+    expect(mocks.readMediaFile).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([new IncompleteReadError(), new ApiError('无权限', 403)])('媒体读取失败 %s 进入就地错误，重试重新读取', async error => {
+    mocks.readMediaFile.mockRejectedValueOnce(error);
+    await open('pic.png');
+    expect((await screen.findByTestId('page-file-preview-error')).textContent).toContain(error.message);
+    expect(screen.getByTestId('page-file-preview-toolbar-download-button')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('page-file-preview-retry-button'));
+    await screen.findByTestId('page-file-preview-image');
+    back();
+    expect(rowOf('pic.png')).toBeTruthy();
+  });
+
+  it('PDF 模块加载失败保留下载，重试重新读取并使用新缓冲区，不重复压栈', async () => {
+    mocks.getDocument.mockImplementationOnce(() => { throw Object.assign(new Error(), { name: 'PdfModuleLoadError' }); });
+    await open('test.pdf');
+    expect((await screen.findByTestId('page-file-preview-pdf-error')).textContent).toContain('组件加载失败');
+    expect(screen.getByTestId('page-file-preview-toolbar-download-button')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('page-file-preview-pdf-retry-button'));
+    await waitFor(() => expect(paint).toHaveBeenCalledOnce());
+    expect(mocks.readMediaFile).toHaveBeenCalledTimes(2);
+    const [first, second] = mocks.getDocument.mock.calls;
+    expect(first[0].data.buffer).not.toBe(second[0].data.buffer);
+    back();
+    expect(rowOf('test.pdf')).toBeTruthy();
+  });
+
+  it.each(['返回', 'Esc', '面包屑'])('%s 在读取时取消，迟到的 PDF 不覆盖新图片，退出撤销 URL', async action => {
+    let finish!: () => void;
+    mocks.readMediaFile.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(pdf()); }));
+    mocks.listFiles.mockResolvedValue([entry({ name: 'a.pdf' }), entry({ name: 'b.png' })]);
+    renderPanel();
+    await screen.findAllByTestId('page-file-browser-row');
+    fireEvent.click(rowOf('a.pdf'));
+    const { signal } = mocks.readMediaFile.mock.calls[0][2];
+    expect(screen.getByTestId('page-file-preview-progress')).toBeTruthy();
+    exit(action);
+    expect(signal.aborted).toBe(true);
+    await screen.findAllByTestId('page-file-browser-row');
+    fireEvent.click(rowOf('b.png'));
+    await screen.findByTestId('page-file-preview-image');
+    await act(async () => finish());
+    expect(screen.getByTestId('page-file-preview-title').textContent).toBe('b.png');
+    expect(screen.getByTestId('page-file-preview-image')).toBeTruthy();
+    expect(mocks.getDocument).not.toHaveBeenCalled();
+    const url = imageUrl();
+    exit(action);
+    expect(releases(url)).toHaveLength(1);
+  });
+
+  it.each(['返回', 'Esc', '面包屑'])('%s 在 PDF 初始化时立即销毁 loadingTask', async action => {
+    const stop = vi.fn(async () => {});
+    mocks.getDocument.mockReturnValueOnce({ promise: new Promise(() => {}), destroy: stop });
+    await open('pending.pdf');
+    await screen.findByTestId('page-file-preview-pdf-loading');
+    exit(action);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId('page-file-preview')).toBeNull();
+  });
+
+  it.each([{ sandbox: 'other' }, { sessionId: 'sess-2' }, { workdir: '/other' }])('切换 %o 清空预览并销毁 PDF', async props => {
+    const { rerender } = await open('test.pdf');
+    await waitFor(() => expect(paint).toHaveBeenCalledOnce());
+    rerender(panelElement(props));
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId('page-file-preview')).toBeNull();
+  });
+
+  it('折叠中断读取，同时展开和换沙箱不重放旧路径', async () => {
+    mocks.readMediaFile.mockImplementationOnce(() => new Promise(() => {}));
+    const { rerender } = await open('old.pdf');
+    const { signal } = mocks.readMediaFile.mock.calls[0][2];
+    rerender(panelElement({ collapsed: true }));
+    expect(signal.aborted).toBe(true);
+    rerender(panelElement({ sandbox: 'other' }));
+    await screen.findByTestId('page-file-browser-row');
+    expect(screen.queryByTestId('page-file-preview')).toBeNull();
+    expect(mocks.readMediaFile).toHaveBeenCalledOnce();
+    expect(mocks.getDocument).not.toHaveBeenCalled();
+  });
+
+  it('折叠撤销图片 URL，展开分配新 URL，卸载再次释放', async () => {
+    const { rerender, unmount } = await open('pic.png');
+    await screen.findByTestId('page-file-preview-image');
+    const first = imageUrl();
+    rerender(panelElement({ collapsed: true }));
+    expect(releases(first)).toHaveLength(1);
+    rerender(panelElement());
+    await screen.findByTestId('page-file-preview-image');
+    const second = imageUrl();
+    expect(second).not.toBe(first);
+    unmount();
+    expect(releases(first)).toHaveLength(1);
+    expect(releases(second)).toHaveLength(1);
+  });
+
+  it('PDF 单页渲染错误时可下载，查看器原地重绘不重读文档', async () => {
+    paint.mockImplementationOnce(() => ({ promise: Promise.reject(new Error('render')), cancel: vi.fn() }));
+    await open('test.pdf', 4, { mobile: true });
+    expect((await screen.findByTestId('page-file-preview-pdf-error')).textContent).toContain('第 1 页渲染失败');
+    expect(screen.getByTestId('page-file-preview-toolbar-download-button')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('page-file-preview-pdf-retry-button'));
+    await waitFor(() => expect(paint).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('page-file-preview-pdf-error')).toBeNull();
+    expect(mocks.readMediaFile).toHaveBeenCalledOnce();
+    expect(mocks.getDocument).toHaveBeenCalledOnce();
+  });
+
+  it('折叠销毁 PDF，展开重新读取并新建会话，卸载再次释放', async () => {
+    const { rerender, unmount } = await open('test.pdf');
+    await waitFor(() => expect(paint).toHaveBeenCalledOnce());
+    rerender(panelElement({ collapsed: true }));
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId('page-file-preview-pdf')).toBeNull();
+    rerender(panelElement());
+    await waitFor(() => expect(paint).toHaveBeenCalledTimes(2));
+    expect(mocks.readMediaFile).toHaveBeenCalledTimes(2);
+    const [first, second] = mocks.getDocument.mock.calls;
+    expect(first[0].data.buffer).not.toBe(second[0].data.buffer);
+    unmount();
+    expect(destroy).toHaveBeenCalledTimes(2);
   });
 });

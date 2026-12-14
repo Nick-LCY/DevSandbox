@@ -58,6 +58,8 @@ import { cn } from '../../lib/cn';
 import { formatFileSize } from '../../lib/file-transfer';
 import { isLargePreviewFile } from '../../lib/file-preview';
 import { markdownBodyForRender } from '../../lib/markdown';
+import { createObsidianImageLoader } from '../../lib/obsidian-image-loader';
+import { ObsidianEmbeddedImage, type ObsidianEmbeddedImageProps } from './ObsidianEmbeddedImage';
 import { resolveFenceSyntaxLanguage } from '../../lib/syntax-language';
 import { SyntaxHighlightedCodeBlock } from './SyntaxHighlightedCode';
 
@@ -102,6 +104,10 @@ export interface ObsidianPreviewProps {
   onOpenTarget: (target: ObsidianPreviewTarget) => void;
   /** 移动端换 vault 根入口；桌面端不传，保持原工具栏。 */
   onChangeRoot?: () => void;
+  /** 查询已列举目录中的文件大小，未命中时由读取接口检查。 */
+  getFileSize?: (path: string) => number | undefined;
+  /** 由外层复用文件下载流程。 */
+  onDownload?: (containerPath: string) => void;
 }
 
 /**
@@ -273,6 +279,61 @@ const remarkFenceText = () => (tree: unknown): void => {
   visit(tree);
 };
 
+/** mdast 转 HTML 时会把孤立的 % 自动补成 %25。保留本地图片原文供严格解码，链接仍走默认处理。 */
+const remarkImageSources = () => (tree: unknown): void => {
+  interface Node {
+    type: string;
+    identifier: string;
+    url: string;
+    children?: Node[];
+    data?: { hProperties?: Record<string, unknown> };
+  }
+  const definitions = new Map<string, string>();
+  const images: Node[] = [];
+  function visit(node: Node) {
+    if (node.type === 'definition' && !definitions.has(node.identifier)) {
+      definitions.set(node.identifier, node.url);
+    }
+    if (node.type === 'image' || node.type === 'imageReference') images.push(node);
+    node.children?.forEach(visit);
+  }
+  visit(tree as Node);
+  for (const image of images) {
+    const src = image.type === 'image' ? image.url : definitions.get(image.identifier);
+    if (!src || /^https?:\/\//i.test(src)) continue;
+    image.data ??= {};
+    image.data.hProperties ??= {};
+    image.data.hProperties.src = src;
+  }
+};
+
+type ImageRuntime = Omit<ObsidianEmbeddedImageProps, 'src' | 'alt'>;
+const ImageContext = createContext<ImageRuntime | null>(null);
+
+function DocumentImages({ sandbox, vaultRoot, notePath, getFileSize, onDownload, children }:
+  Omit<ImageRuntime, 'loader'> & Pick<ObsidianPreviewProps, 'getFileSize'> & { children: ReactNode }) {
+  const [images, setImages] = useState<ImageRuntime | null>(null);
+  // 仅渲染态挂载。effect 重建时使用新队列，StrictMode 下也不会复用已销毁的 loader。
+  useEffect(() => {
+    const document = { sandbox, vaultRoot, notePath };
+    const loader = createObsidianImageLoader({ ...document, getFileSize });
+    setImages({ ...document, loader });
+    return () => loader.dispose();
+  }, [sandbox, vaultRoot, notePath, getFileSize]);
+
+  // 换文档的首帧还未执行 effect，不能把旧沙箱或旧根的队列交给新图片。
+  const current = images?.sandbox === sandbox && images.vaultRoot === vaultRoot && images.notePath === notePath
+    ? { ...images, onDownload }
+    : null;
+  return <ImageContext.Provider value={current}>{children}</ImageContext.Provider>;
+}
+
+function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
+  const images = useContext(ImageContext);
+  if (!images) return null;
+  return <ObsidianEmbeddedImage {...images} src={typeof src === 'string' ? src : ''} alt={alt} />;
+}
+
 const markdownComponents: Components = {
   p({ children }) {
     return (
@@ -429,9 +490,7 @@ const markdownComponents: Components = {
       <td className="border border-border px-2 py-1 align-top">{withWikilinks(children)}</td>
     );
   },
-  img({ src, alt }) {
-    return <img src={src} alt={alt ?? ''} className="my-3 max-w-full rounded-lg" />;
-  },
+  img: MarkdownImage,
 };
 
 /* ------------------------------------------------- 主组件 */
@@ -444,6 +503,8 @@ export function ObsidianPreview({
   onBack,
   onOpenTarget,
   onChangeRoot,
+  getFileSize,
+  onDownload,
 }: ObsidianPreviewProps) {
   const { show } = useToast();
   /** 渲染 / 源码：**每个文件回到渲染态**（渲染是主视图）。 */
@@ -904,9 +965,20 @@ export function ObsidianPreview({
             >
               {hasBody ? (
                 <WikilinkContext.Provider value={runtime}>
-                  <Markdown remarkPlugins={[remarkGfm, remarkFenceText]} components={markdownComponents}>
-                    {renderedBody}
-                  </Markdown>
+                  <DocumentImages
+                    sandbox={sandbox}
+                    vaultRoot={root}
+                    notePath={target.path}
+                    getFileSize={getFileSize}
+                    onDownload={onDownload}
+                  >
+                    <Markdown
+                      remarkPlugins={[remarkGfm, remarkFenceText, remarkImageSources]}
+                      components={markdownComponents}
+                    >
+                      {renderedBody}
+                    </Markdown>
+                  </DocumentImages>
                 </WikilinkContext.Provider>
               ) : (
                 <p className="text-[13px] text-muted-foreground">空文件</p>

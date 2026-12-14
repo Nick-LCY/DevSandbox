@@ -15,20 +15,19 @@ import {
   X,
 } from 'lucide-react';
 
-import { api, TextNotPreviewableError } from '../../api/client';
+import { api, MediaTooLargeError, TextNotPreviewableError, type TransferProgress } from '../../api/client';
 import type { FileListEntry } from '../../api/types';
 import { cn } from '../../lib/cn';
-import {
-  CANCELLED_MESSAGE,
-  cancelDownload as cancelDesktopDownload,
-  downloadToDisk,
-  listenDownloadEvents,
-  pickDownloadPath,
-} from '../../lib/desktop-file';
+import { downloadSandboxFile } from '../../lib/file-download';
+import { MediaFormatError, validateMediaSignature } from '../../lib/media-preview';
+import { disposePdfSession, openPdfDocument, type PdfPreviewSession } from '../../lib/pdf-preview';
 import { fileIconUrl } from '../../lib/file-icon-assets';
 import {
   currentPreview,
-  isLargePreviewFile,
+  decidePreview,
+  type MediaPreviewKind,
+  type PreviewDecision,
+  type PreviewKind,
   previewStackReducer,
   splitPreviewLines,
   type PreviewTarget,
@@ -40,7 +39,6 @@ import {
   joinContainerPath,
   normalizeContainerPath,
   parentContainerPath,
-  parseContentDispositionFilename,
   resolveEntryIcon,
   resolveFileIconName,
   sortFileEntries,
@@ -55,6 +53,8 @@ import { resolveFileSyntaxLanguage } from '../../lib/syntax-language';
 import { syntaxThemeFor } from '../../lib/syntax-highlight';
 import { useAppliedTheme } from '../../lib/theme';
 import { useToast } from '../Toast';
+import { ImagePreview } from './ImagePreview';
+import { PdfPreview } from './PdfPreview';
 import { ModalShell } from './ModalShell';
 import { PreviewConfirmDialog } from './PreviewConfirmDialog';
 import { PreviewLoading } from './PreviewLoading';
@@ -78,7 +78,7 @@ interface FileBrowserPanelProps {
   onToggleCollapsed: () => void;
   /** 是否运行在桌面壳里（桌面形态下载 = 原生保存框 + Rust 落盘，见 `desktop-file.ts`）。 */
   desktop: boolean;
-  /** 移动端隐藏列表行下载按钮；文本预览工具栏与不支持预览空态仍提供下载。 */
+  /** 移动端隐藏列表行下载按钮；预览工具栏与回退空态仍提供下载。 */
   mobile?: boolean;
 }
 
@@ -117,55 +117,37 @@ const COPY_FEEDBACK_MS = 1000;
 const BINARY_PREVIEW_MESSAGE = '二进制文件无法预览';
 
 /** 预览（窗格内第二视图）的状态。 */
-type PreviewStatus = 'loading' | 'ready' | 'unsupported' | 'error';
+type PreviewStatus = 'loading' | 'ready' | 'unsupported' | 'too-large' | 'error';
 
-interface PreviewView {
-  status: PreviewStatus;
-  /** 正文文本（`ready` 时有效）。 */
-  text: string;
-  /** 已接收字节数（进度条分子）。 */
-  loaded: number;
-  /** 总字节数（进度条分母；列表条目的 `size` 或响应头 `X-File-Size`）。 */
-  total: number | null;
-  /** `unsupported` / `error` 的文案。 */
-  message: string | null;
-  /** 是否走大文件流程（> 2 MB ⇒ 加载时显示进度条）。 */
-  large: boolean;
+type PreviewView =
+  | { status: 'loading'; kind: PreviewKind; loaded: number; total: number | null; showProgress: boolean }
+  | { status: 'ready'; kind: 'text'; text: string }
+  | { status: 'ready'; kind: 'image'; blob: Blob; mime: string }
+  // 文档加载和错误时保留查看器，由它展示各阶段提示，并独立处理单页重绘。
+  | { status: Exclude<PreviewStatus, 'unsupported' | 'too-large'>; kind: 'pdf'; session: PdfPreviewSession }
+  | { status: 'unsupported'; kind: 'text'; message: string }
+  | { status: 'too-large'; kind: MediaPreviewKind; byteLimit: number; size: number | null }
+  | { status: 'error'; kind: PreviewKind; message: string };
+
+// 媒体 API 返回的 bytes 是计数。只复核签名窗口，避免复制整张图片。
+function imageHeader(blob: Blob): Promise<ArrayBuffer> {
+  const head = blob.slice(0, 1024);
+  if (head.arrayBuffer) return head.arrayBuffer();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(head);
+  });
 }
 
-/** 预览视图的初始态（列表态不渲染它）。 */
 const EMPTY_PREVIEW_VIEW: PreviewView = {
-  status: 'loading',
-  text: '',
-  loaded: 0,
-  total: null,
-  message: null,
-  large: false,
+  status: 'loading', kind: 'text', loaded: 0, total: null, showProgress: false,
 };
 
 function nextUploadId(): string {
   uploadSeq += 1;
   return `upload-${uploadSeq}`;
-}
-
-/**
- * 桌面下载标识的序号（**模块级**：面板重挂载后仍继续递增）。
- *
- * 不能放在组件 ref 里：卸载时取消是异步的（`cancel_download` 发出去就返回），
- * 重挂载再从 `dl-1` 开始会撞上「上一个 `dl-1` 还在收尾」——Rust 侧按标识登记
- * 在途任务，重复标识会直接报错。
- */
-let desktopDownloadSeq = 0;
-
-/**
- * 本次**页面会话**的随机前缀：整页刷新会重置模块级计数器，但 Rust 侧上一个
- * 下载可能还在收尾——加随机前缀保证「刷新前后」的下载标识也不撞。
- */
-const desktopDownloadSessionPrefix = Math.random().toString(36).slice(2, 8);
-
-function nextDesktopDownloadId(): string {
-  desktopDownloadSeq += 1;
-  return `dl-${desktopDownloadSessionPrefix}-${desktopDownloadSeq}`;
 }
 
 function errorMessage(exc: unknown): string {
@@ -174,22 +156,6 @@ function errorMessage(exc: unknown): string {
 
 function isAbortError(exc: unknown): boolean {
   return exc instanceof DOMException && exc.name === 'AbortError';
-}
-
-/** web 形态落盘：Blob → a[download]。**不导航 blob: URL**（桌面 CSP 只放行 img-src 的 blob）。 */
-function saveBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.rel = 'noopener';
-  anchor.style.display = 'none';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  // 延迟回收而不是 0ms：Firefox / Safari 在点击后的下一个任务里仍要读这个 URL，
-  // 立刻 revoke 可能让下载拿不到内容。
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 const rowGrid = 'grid grid-cols-[minmax(0,1fr)_86px_126px] items-center gap-3';
@@ -269,6 +235,9 @@ interface FilePreviewViewProps {
   onBack: () => void;
   onCopy: () => void;
   onDownload: () => void;
+  mobile: boolean;
+  onRetry: () => void;
+  onMediaError: (message: string) => void;
 }
 
 /**
@@ -276,11 +245,12 @@ interface FilePreviewViewProps {
  *
  * 构图（PRD PV-02 / PV-03 / PV-04 / PV-05）：
  *
- * - 工具条 = **返回** + 文件名 / 大小 + **复制**；返回钮在栈空时**不渲染**；
- * - 正文 = **等宽字体 + 行号槽**，**全文渲染**（不做虚拟化：用户已拍板大文件
+ * - 工具条共用返回、文件名、大小和下载，只有文本显示复制按钮；
+ * - 图片和 PDF 使用各自的查看器，超限时显示独立的下载空态；
+ * - 文本正文 = **等宽字体 + 行号槽**，**全文渲染**（不做虚拟化：用户已拍板大文件
  *   全量加载进内存）；
  * - **`.md` 一律纯文本**（这里压根没有任何 markdown 渲染能力）；
- * - **大文件（> 2 MB）**：加载时给**进度条**（已接收字节 / 总大小）；小文件只有
+ * - 媒体和大文本（> 2 MiB）加载时显示进度条；小文本只有
  *   一行「正在读取…」，**不出现进度条**；
  * - **二进制 / 非 UTF-8**：空态构图（居中线框图标 + 文案 + 描边「下载文件」钮）。
  * - **不存在任何「文件过大，仅展示前 N KB」提示条**（PRD 明令删除）。
@@ -293,11 +263,16 @@ function FilePreviewView({
   onBack,
   onCopy,
   onDownload,
+  mobile,
+  onRetry,
+  onMediaError,
 }: FilePreviewViewProps) {
-  const lines = view.status === 'ready' ? splitPreviewLines(view.text) : [];
-  const language = resolveFileSyntaxLanguage(target.name);
+  const textReady = view.status === 'ready' && view.kind === 'text';
+  const lines = textReady ? splitPreviewLines(view.text) : [];
+  const language = textReady ? resolveFileSyntaxLanguage(target.name) : null;
+  const size = view.status === 'too-large' ? view.size : target.size;
   const theme = syntaxThemeFor(useAppliedTheme());
-  const syntaxKey = `${target.path}\u0000${view.status === 'ready' ? view.text : ''}\u0000${theme}\u0000${language ?? 'plain'}`;
+  const syntaxKey = `${target.path}\u0000${textReady ? view.text : ''}\u0000${theme}\u0000${language ?? 'plain'}`;
   const [syntaxState, setSyntaxState] = useState<{
     key: string;
     status: 'loading' | 'ready' | 'error';
@@ -310,7 +285,7 @@ function FilePreviewView({
       data-testid="page-file-preview"
       className="flex min-h-0 flex-1 flex-col gap-2 px-2 pb-2"
     >
-      {/* 工具条：返回 + 文件名 / 大小 + 复制 */}
+      {/* 共用工具条。空态只保留居中的下载入口。 */}
       <div className="flex flex-none items-center gap-1.5">
         {canGoBack && (
           <button
@@ -331,13 +306,15 @@ function FilePreviewView({
         >
           {target.name}
         </span>
-        <span
-          data-testid="page-file-preview-size"
-          className="flex-none font-mono text-[11.5px] tabular-nums text-muted-foreground"
-        >
-          {formatFileSize(target.size)}
-        </span>
-        {view.status !== 'unsupported' && (
+        {size !== null && (
+          <span
+            data-testid="page-file-preview-size"
+            className="flex-none font-mono text-[11.5px] tabular-nums text-muted-foreground"
+          >
+            {formatFileSize(size)}
+          </span>
+        )}
+        {view.status !== 'unsupported' && view.status !== 'too-large' && (
           <button
             type="button"
             onClick={(event) => {
@@ -352,55 +329,68 @@ function FilePreviewView({
             <Download className="size-4" aria-hidden="true" />
           </button>
         )}
-        <button
-          type="button"
-          onClick={onCopy}
-          disabled={view.status !== 'ready'}
-          title={copied ? '已复制' : '复制'}
-          aria-label={copied ? '已复制' : '复制'}
-          data-testid="page-file-preview-copy-button"
-          className={cn(
-            toolButton,
-            'disabled:pointer-events-none disabled:opacity-50',
-          )}
-        >
-          {copied ? (
-            <Check className="size-4" aria-hidden="true" />
-          ) : (
-            <Copy className="size-4" aria-hidden="true" />
-          )}
-        </button>
+        {view.kind === 'text' && (
+          <button
+            type="button"
+            onClick={onCopy}
+            disabled={view.status !== 'ready'}
+            title={copied ? '已复制' : '复制'}
+            aria-label={copied ? '已复制' : '复制'}
+            data-testid="page-file-preview-copy-button"
+            className={cn(
+              toolButton,
+              'disabled:pointer-events-none disabled:opacity-50',
+            )}
+          >
+            {copied ? (
+              <Check className="size-4" aria-hidden="true" />
+            ) : (
+              <Copy className="size-4" aria-hidden="true" />
+            )}
+          </button>
+        )}
       </div>
 
-      {view.status === 'loading' && (
-        /* 大文件给进度条、小文件只有一行「正在读取…」（共用组件，口径见
+      {view.status === 'loading' && !('session' in view) && (
+        /* 媒体和大文本给进度条、小文本只有一行「正在读取…」（共用组件，口径见
            `PreviewLoading`；标识仍是文件窗格那一套）。 */
         <PreviewLoading
           name={target.name}
-          large={view.large}
+          large={view.showProgress}
           loaded={view.loaded}
           total={view.total}
         />
       )}
 
-      {view.status === 'error' && (
+      {view.status === 'error' && !('session' in view) && (
         <div
           role="alert"
           data-testid="page-file-preview-error"
           className="rounded-lg border border-border bg-card px-3 py-4 text-[12.5px] text-destructive"
         >
           {view.message}
+          {view.kind !== 'text' && (
+            <button type="button" className="ml-2 underline" data-testid="page-file-preview-retry-button" onClick={onRetry}>
+              重试
+            </button>
+          )}
         </div>
       )}
 
-      {view.status === 'unsupported' && (
-        /* 二进制 / 非 UTF-8：空态构图（居中线框图标 + 文案 + 描边「下载文件」） */
+      {(view.status === 'unsupported' || view.status === 'too-large') && (
         <div
-          data-testid="page-file-preview-unsupported"
+          data-testid={view.status === 'unsupported' ? 'page-file-preview-unsupported' : 'page-file-preview-too-large'}
           className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-border bg-card px-3 text-center"
         >
           <FileWarning className="size-8 text-muted-foreground" aria-hidden="true" />
-          <p className="text-[13px] text-muted-foreground">{view.message}</p>
+          <p className="text-[13px] text-muted-foreground">
+            {view.status === 'unsupported' ? view.message : (
+              <>{view.kind === 'image' ? '此图片' : '此 PDF '}超过 {view.byteLimit / 1024 / 1024} MiB，无法在线预览。请下载后查看。</>
+            )}
+          </p>
+          {view.status === 'too-large' && view.size !== null && (
+            <p className="text-xs text-muted-foreground">文件大小：{view.size.toLocaleString('zh-CN')} 字节</p>
+          )}
           <button
             type="button"
             onClick={onDownload}
@@ -412,7 +402,21 @@ function FilePreviewView({
         </div>
       )}
 
-      {view.status === 'ready' &&
+      {view.status === 'ready' && view.kind === 'image' && (
+        <ImagePreview blob={view.blob} mime={view.mime} fileName={target.name} mobile={mobile} onError={onMediaError} />
+      )}
+
+      {'session' in view && (
+        <PdfPreview
+          session={view.session}
+          fileName={target.name}
+          mobile={mobile}
+          onRetry={onRetry}
+          onError={(_, message) => onMediaError(message)}
+        />
+      )}
+
+      {textReady &&
         (lines.length === 0 ? (
           <div
             data-testid="page-file-preview-body"
@@ -527,7 +531,7 @@ export function FileBrowserPanel({
   const [preparingUpload, setPreparingUpload] = useState(false);
   /** 预览返回栈（**空栈 = 列表态**）。 */
   const [previewStack, setPreviewStack] = useState<PreviewTarget[]>([]);
-  /** 预览载荷（加载中 / 正文 / 二进制 / 失败）。 */
+  /** 栈顶目标独占的预览载荷。 */
   const [previewView, setPreviewView] = useState<PreviewView>(EMPTY_PREVIEW_VIEW);
   /** 大文件二次确认的目标（`null` = 没有弹框）。 */
   const [previewConfirm, setPreviewConfirm] = useState<PreviewTarget | null>(null);
@@ -564,16 +568,12 @@ export function FileBrowserPanel({
   const cancelledRef = useRef<Set<string>>(new Set());
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const downloadControllersRef = useRef<Map<string, AbortController>>(new Map());
-  /** 桌面形态在途下载（文件名 → 下载标识 + 取消订阅）。 */
-  const desktopDownloadsRef = useRef<Map<string, { id: string; unsubscribe: () => void }>>(
-    new Map(),
-  );
-  /** 桌面形态正在弹保存框的文件名（防重复点击开出两个保存框）。 */
-  const desktopPendingRef = useRef<Set<string>>(new Set());
   const overwriteResolverRef = useRef<((ok: boolean) => void) | null>(null);
   const overwriteItemIdRef = useRef<string | null>(null);
   /** 在途的预览读取（换目录 / 换会话 / 卸载 / 换沙箱时 abort）。 */
   const previewControllerRef = useRef<AbortController | null>(null);
+  const suspendedPreviewRef = useRef<PreviewTarget | null>(null);
+  const pdfSessionRef = useRef<PdfPreviewSession | null>(null);
   /** 复制对勾的复原定时器。 */
   const copyTimerRef = useRef<number | null>(null);
   /** 组件是否还活着（卸载 / 换沙箱后不再提示、不再发请求）。 */
@@ -738,6 +738,26 @@ export function FileBrowserPanel({
     applyPath(sessionPwd);
   }, [sessionPwd, applyPath]);
 
+  const disposeActivePreview = useCallback(() => {
+    suspendedPreviewRef.current = null;
+    previewControllerRef.current?.abort();
+    previewControllerRef.current = null;
+    const session = pdfSessionRef.current;
+    pdfSessionRef.current = null;
+    if (session) void disposePdfSession(session).catch(() => {});
+  }, []);
+
+  const clearPreview = useCallback(() => {
+    disposeActivePreview();
+    setPreviewStack((stack) => previewStackReducer(stack, { type: 'clear' }));
+    setPreviewView(EMPTY_PREVIEW_VIEW);
+    setPreviewConfirm(null);
+    setCopied(false);
+  }, [disposeActivePreview]);
+
+  // 目录补定位、会话与工作目录变化也可能发生在同一个窗格实例中。
+  useLayoutEffect(clearPreview, [clearPreview, sandbox, sessionId, workdir, path]);
+
   /** 收掉全部在途传输（换沙箱 / 卸载时用；只动 ref，不碰状态）。 */
   const abortTransfers = useCallback((): void => {
     generationRef.current += 1;
@@ -749,22 +769,11 @@ export function FileBrowserPanel({
       controller.abort();
     }
     downloadControllersRef.current.clear();
-    // **预览收口**：在途的只读读取与复制定时器一并收掉。
-    previewControllerRef.current?.abort();
-    previewControllerRef.current = null;
+    disposeActivePreview();
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
-    // 桌面形态在途下载：退掉进度订阅 + 让 Rust 侧停流并删临时文件。
-    for (const item of desktopDownloadsRef.current.values()) {
-      item.unsubscribe();
-      void cancelDesktopDownload(item.id).catch(() => {
-        // 收口阶段失败不提示：任务可能已经自己结束了（幂等取消）。
-      });
-    }
-    desktopDownloadsRef.current.clear();
-    desktopPendingRef.current.clear();
     queueRef.current = [];
     cancelledRef.current.clear();
     processingRef.current = false;
@@ -773,7 +782,7 @@ export function FileBrowserPanel({
     overwriteResolverRef.current = null;
     overwriteItemIdRef.current = null;
     resolver?.(false);
-  }, []);
+  }, [disposeActivePreview]);
 
   // 换沙箱：清空在途上传 / 下载、队列与确认框（上个沙箱的活儿不算数），
   // 同时清空列表与列表可信标记——旧沙箱的行绝不能挂到新沙箱的慢查询返回为止。
@@ -788,11 +797,6 @@ export function FileBrowserPanel({
     setDownloads(new Map());
     setOverwriteName(null);
     setPreparingUpload(false);
-    // 预览栈与载荷也要归零（旧沙箱的文件不能留在新沙箱的视图里）
-    setPreviewStack([]);
-    setPreviewView(EMPTY_PREVIEW_VIEW);
-    setPreviewConfirm(null);
-    setCopied(false);
   }, [sandbox, abortTransfers]);
 
   /*
@@ -1252,219 +1256,46 @@ export function FileBrowserPanel({
 
   /* ---------------------------------------------------------------- 下载 */
 
-  /**
-   * 桌面形态下载：原生保存框选路径 → Rust 带令牌流式下载落盘。
-   *
-   * - 保存框取消 = **静默返回**（不弹提示、不发下载命令）；
-   * - 进度走同一个行内 `downloads` Map（事件驱动，载荷里带已写 / 总字节）；
-   * - 成功 toast 带**落盘路径**；失败 toast 用 Rust 的固定中文文案；
-   * - 关闭抽屉 / 切沙箱时由 `abortTransfers` 调 `cancel_download` 收口
-   *   （临时文件由 Rust 侧删除，不留半截文件）。
-   */
-  const startDesktopDownload = useCallback(
-    async (entry: FileListEntry, targetPath: string): Promise<void> => {
-      if (desktopDownloadsRef.current.has(entry.name) || desktopPendingRef.current.has(entry.name)) {
-        return;
-      }
-      desktopPendingRef.current.add(entry.name);
-      const generation = generationRef.current;
-      const downloadId = nextDesktopDownloadId();
-
-      let target: string | null;
-      try {
-        target = await pickDownloadPath(entry.name);
-        if (target === null) {
-          // 用户取消保存框：静默返回。
-          return;
-        }
-        if (generation !== generationRef.current || !aliveRef.current) {
-          return;
-        }
-
-        // 先订阅事件再发命令：大文件的第一块可能在命令返回前就到了。
-        let unsubscribe: () => void = () => {};
-        try {
-          unsubscribe = await listenDownloadEvents(sandbox, downloadId, (event) => {
-            if (event.phase !== 'progress' && event.phase !== 'done') {
-              return;
-            }
-            setDownloads((current) => {
-              if (!current.has(entry.name)) {
-                return current;
-              }
-              const next = new Map(current);
-              next.set(entry.name, {
-                name: entry.name,
-                loaded: event.loaded,
-                total: event.total,
-              });
-              return next;
-            });
-          });
-        } catch (exc) {
-          // 进度订阅失败不拦死下载：降级成「只有开始 / 结束」，但要留痕。
-          console.warn(
-            '[file-browser] 订阅桌面下载进度失败，进度显示降级（下载仍会执行）。',
-            exc,
-          );
-        }
-
-        // 订阅是 IPC 往返：这段窗口里抽屉可能已经关了 / 换了沙箱。此时**不发下载命令**
-        // （否则会凭空起一个没人要的下载，也没人给它发取消），退订后直接退出。
-        if (generation !== generationRef.current || !aliveRef.current) {
-          unsubscribe();
-          return;
-        }
-
-        const slot = { id: downloadId, unsubscribe };
-        desktopDownloadsRef.current.set(entry.name, slot);
-        setDownloads((current) => {
-          const next = new Map(current);
-          next.set(entry.name, {
-            name: entry.name,
-            loaded: 0,
-            total: entry.size > 0 ? entry.size : null,
-          });
-          return next;
-        });
-
-        try {
-          const result = await downloadToDisk({
-            sandbox,
-            path: targetPath,
-            targetPath: target,
-            downloadId,
-          });
-          if (
-            generation === generationRef.current &&
-            aliveRef.current &&
-            desktopDownloadsRef.current.get(entry.name) === slot
-          ) {
-            show('success', `已下载 ${entry.name} 到 ${result.target_path || target}`, {
-              source: 'file-browser',
-            });
-          }
-        } catch (exc) {
-          // 抽屉关了 / 切了沙箱 / 主动取消：静默收口（Rust 的取消文案不弹失败 toast）。
-          if (
-            generation === generationRef.current &&
-            aliveRef.current &&
-            desktopDownloadsRef.current.get(entry.name) === slot &&
-            errorMessage(exc) !== CANCELLED_MESSAGE
-          ) {
-            show('error', errorMessage(exc), { source: 'file-browser' });
-          }
-        } finally {
-          unsubscribe();
-          if (desktopDownloadsRef.current.get(entry.name) === slot) {
-            desktopDownloadsRef.current.delete(entry.name);
-            setDownloads((current) => {
-              if (!current.has(entry.name)) {
-                return current;
-              }
-              const next = new Map(current);
-              next.delete(entry.name);
-              return next;
-            });
-          }
-        }
-      } catch (exc) {
-        // 保存框自身失败（桌面壳缺 dialog 权限 / 老版本没有这条命令）。
-        if (generation === generationRef.current && aliveRef.current) {
-          show('error', errorMessage(exc), { source: 'file-browser' });
-        }
-      } finally {
-        desktopPendingRef.current.delete(entry.name);
-      }
-    },
-    [sandbox, show],
-  );
-
   const startDownload = useCallback(
     async (entry: FileListEntry, targetPathOverride?: string): Promise<void> => {
-      if (downloadControllersRef.current.has(entry.name)) {
-        return;
-      }
-      // `targetPathOverride` 只给「预览空态里的下载钮」用（它手上的路径是**快照**）：
-      // 列表行的下载路径**零改动**（仍是「当前目录 + 条目名」）。
-      const targetPath =
-        targetPathOverride ?? childContainerPath(pathRef.current, entry.name);
-      if (targetPath === null) {
-        return;
-      }
+      const { name, size } = entry;
+      const path = targetPathOverride ?? childContainerPath(pathRef.current, name);
+      const controllers = downloadControllersRef.current;
+      if (path === null || controllers.has(name)) return;
 
-      if (desktop) {
-        // 桌面形态：原生保存框 + Rust 落盘（见 `startDesktopDownload`）。
-        void startDesktopDownload(entry, targetPath);
-        return;
-      }
-
+      // 保存框打开期间也占用下载槽，避免重复打开原生对话框。
       const controller = new AbortController();
+      controllers.set(name, controller);
       const generation = generationRef.current;
-      downloadControllersRef.current.set(entry.name, controller);
-      setDownloads((current) => {
-        const next = new Map(current);
-        next.set(entry.name, {
-          name: entry.name,
-          loaded: 0,
-          total: entry.size > 0 ? entry.size : null,
-        });
-        return next;
-      });
+      const active = () => aliveRef.current && generation === generationRef.current && controllers.get(name) === controller;
+      const progress = ({ loaded, total }: TransferProgress) => {
+        if (active()) setDownloads(current => new Map(current).set(name, { name, loaded, total }));
+      };
       try {
-        const { blob, contentDisposition } = await api.downloadFile(sandbox, targetPath, {
-          signal: controller.signal,
-          onProgress: (progress) => {
-            setDownloads((current) => {
-              if (!current.has(entry.name)) {
-                return current;
-              }
-              const next = new Map(current);
-              next.set(entry.name, {
-                name: entry.name,
-                loaded: progress.loaded,
-                total: progress.total,
-              });
-              return next;
-            });
-          },
+        const result = await downloadSandboxFile({
+          sandbox, path, fileName: name, desktop, signal: controller.signal,
+          onStart: () => progress({ loaded: 0, total: size > 0 ? size : null }),
+          onProgress: progress,
         });
-        const filename = parseContentDispositionFilename(contentDisposition) ?? entry.name;
-        if (generation === generationRef.current && !controller.signal.aborted) {
-          saveBlob(blob, filename);
-        }
-        if (
-          generation === generationRef.current &&
-          aliveRef.current &&
-          !controller.signal.aborted
-        ) {
-          show('success', `已下载 ${filename}`, { source: 'file-browser' });
+        if (result && active()) {
+          const destination = result.targetPath ? ` 到 ${result.targetPath}` : '';
+          show('success', `已下载 ${result.fileName}${destination}`, { source: 'file-browser' });
         }
       } catch (exc) {
-        if (
-          generation === generationRef.current &&
-          aliveRef.current &&
-          !controller.signal.aborted &&
-          !isAbortError(exc)
-        ) {
-          show('error', errorMessage(exc), { source: 'file-browser' });
-        }
+        if (active()) show('error', errorMessage(exc), { source: 'file-browser' });
       } finally {
-        // 只收自己这一槽：旧会话的 finally 不能把重开后的同名下载清掉。
-        if (downloadControllersRef.current.get(entry.name) === controller) {
-          downloadControllersRef.current.delete(entry.name);
+        if (controllers.get(name) === controller) {
+          controllers.delete(name);
           setDownloads((current) => {
-            if (!current.has(entry.name)) {
-              return current;
-            }
+            if (!current.has(name)) return current;
             const next = new Map(current);
-            next.delete(entry.name);
+            next.delete(name);
             return next;
           });
         }
       }
     },
-    [desktop, sandbox, show, startDesktopDownload],
+    [desktop, sandbox, show],
   );
 
   /* ------------------------------------------------------------ 预览 */
@@ -1474,116 +1305,110 @@ export function FileBrowserPanel({
   /** 是否处于预览态（窗格内的第二视图）。 */
   const inPreview = activePreview !== null;
 
-  /** 退出预览态（不发送任何请求；在途读取被 abort）。 */
-  const clearPreview = useCallback((): void => {
-    previewControllerRef.current?.abort();
-    previewControllerRef.current = null;
-    setPreviewStack((stack) => previewStackReducer(stack, { type: 'clear' }));
-    setPreviewView(EMPTY_PREVIEW_VIEW);
-    setCopied(false);
-  }, []);
-
-  /**
-   * 发起一次预览读取（**只有确认 / 小文件才走到这里**）。
-   *
-   * 请求参数（PRD API-02）：`max_bytes` 传**列表条目的 `size`** ⇒ 正常流程请求
-   * **全量**，因此前端正常路径**永远看不到截断声明**。
-   */
+  /** 重试、返回上一层和展开都只重新读取栈顶，不重复压栈。 */
   const startPreview = useCallback(
-    async (target: PreviewTarget): Promise<void> => {
-      previewControllerRef.current?.abort();
+    async (
+      target: PreviewTarget,
+      decision = decidePreview({ fileName: target.name, size: target.size }),
+    ): Promise<void> => {
+      disposeActivePreview();
+      setCopied(false);
+      const { kind, byteLimit } = decision;
+      if (decision.tooLarge) {
+        setPreviewView({ status: 'too-large', kind: decision.kind, byteLimit: decision.byteLimit, size: target.size });
+        return;
+      }
+
       const controller = new AbortController();
       previewControllerRef.current = controller;
       const generation = generationRef.current;
-      const large = isLargePreviewFile(target.size);
       const total = target.size > 0 ? target.size : null;
-      setPreviewStack((stack) => previewStackReducer(stack, { type: 'push', target }));
-      setCopied(false);
       setPreviewView({
-        status: 'loading',
-        text: '',
-        loaded: 0,
-        total,
-        message: null,
-        large,
+        status: 'loading', kind, loaded: 0, total,
+        showProgress: kind !== 'text' || decision.needsConfirmation,
       });
       const alive = (): boolean =>
-        aliveRef.current &&
-        generation === generationRef.current &&
-        !controller.signal.aborted;
+        aliveRef.current && generation === generationRef.current &&
+        previewControllerRef.current === controller && !controller.signal.aborted;
+      const options = {
+        signal: controller.signal,
+        onProgress: (loaded: number) => {
+          if (!alive()) return;
+          setPreviewView(current => current.status === 'loading' && 'loaded' in current
+            ? { ...current, loaded } : current);
+        },
+      };
       try {
-        const result = await api.readFile(sandbox, target.path, {
-          // 按列表 size 请求全量（0 字节文件不传上限）
-          maxBytes: target.size > 0 ? target.size : null,
-          signal: controller.signal,
-          onProgress: (loaded) => {
-            if (!alive()) {
-              return;
-            }
-            setPreviewView((current) =>
-              current.status === 'loading' ? { ...current, loaded } : current,
-            );
-          },
-        });
-        if (!alive()) {
-          return;
-        }
-        if (result.binary) {
-          setPreviewView({
-            status: 'unsupported',
-            text: '',
-            loaded: result.bytes,
-            total: result.size ?? total,
-            message: BINARY_PREVIEW_MESSAGE,
-            large,
+        if (kind === 'text') {
+          const result = await api.readFile(sandbox, target.path, {
+            ...options,
+            // 按列表 size 请求全量（0 字节文件不传上限）
+            maxBytes: total,
           });
+          if (!alive()) return;
+          setPreviewView(result.binary
+            ? { status: 'unsupported', kind, message: BINARY_PREVIEW_MESSAGE }
+            : { status: 'ready', kind, text: result.text });
           return;
         }
-        setPreviewView({
-          status: 'ready',
-          text: result.text,
-          loaded: result.bytes,
-          total: result.size ?? total,
-          message: null,
-          large,
+
+        const result = await api.readMediaFile(sandbox, target.path, {
+          ...options, kind, size: target.size, maxBytes: byteLimit,
+        });
+        if (!alive()) return;
+        if (result.kind !== kind) throw new MediaFormatError();
+        if (result.kind === 'image') {
+          const head = await imageHeader(result.blob);
+          if (!alive()) return;
+          const mime = validateMediaSignature('image', new Uint8Array(head), target.name);
+          setPreviewView({ status: 'ready', kind: 'image', blob: result.blob, mime });
+          return;
+        }
+
+        validateMediaSignature('pdf', new Uint8Array(result.buffer), target.name);
+        const session = openPdfDocument({ data: result.buffer });
+        // 立即接住拒绝，即便 React 在查看器首次提交前取消挂载也不会泄漏拒绝。
+        pdfSessionRef.current = session;
+        setPreviewView({ status: 'loading', kind: 'pdf', session });
+        void session.promise.then(() => {
+          if (alive()) setPreviewView({ status: 'ready', kind: 'pdf', session });
+        }, () => {
+          // PdfPreview 负责错误分类、提示和重试入口。
+          if (alive()) setPreviewView({ status: 'error', kind: 'pdf', session });
         });
       } catch (exc) {
-        if (!alive() || isAbortError(exc)) {
-          return;
-        }
-        if (exc instanceof TextNotPreviewableError) {
-          // 非 UTF-8：与二进制同一套空态（PRD PV-05）
-          setPreviewView({
-            status: 'unsupported',
-            text: '',
-            loaded: 0,
-            total,
-            message: exc.message,
-            large,
-          });
-          return;
-        }
-        // 读取失败是**视图状态**（就地错误态），不弹 toast
-        // （与「目录读取失败」同一口径）。
-        setPreviewView({
-          status: 'error',
-          text: '',
-          loaded: 0,
-          total,
-          message: errorMessage(exc),
-          large,
-        });
-      } finally {
-        if (previewControllerRef.current === controller) {
-          previewControllerRef.current = null;
+        if (!alive() || isAbortError(exc)) return;
+        if (kind === 'text' && exc instanceof TextNotPreviewableError) {
+          setPreviewView({ status: 'unsupported', kind, message: exc.message });
+        } else if (kind !== 'text' && exc instanceof MediaTooLargeError) {
+          // 响应已证明列表大小失准，异常只携带限额。
+          setPreviewView({ status: 'too-large', kind, byteLimit: exc.byteLimit, size: null });
+        } else {
+          setPreviewView({ status: 'error', kind, message: errorMessage(exc) });
         }
       }
     },
-    [sandbox],
+    [disposeActivePreview, sandbox],
   );
 
+  const pushPreview = useCallback((target: PreviewTarget, decision?: PreviewDecision) => {
+    setPreviewStack(stack => previewStackReducer(stack, { type: 'push', target }));
+    void startPreview(target, decision);
+  }, [startPreview]);
+
+  // 折叠时卸载媒体查看器，只留下目标快照。展开时重新获取字节。
+  useLayoutEffect(() => {
+    if (collapsed && activePreview && previewView.kind !== 'text' && previewView.status !== 'too-large') {
+      disposeActivePreview();
+      suspendedPreviewRef.current = activePreview;
+      setPreviewView(EMPTY_PREVIEW_VIEW);
+    } else if (!collapsed && activePreview && suspendedPreviewRef.current === activePreview) {
+      void startPreview(activePreview);
+    }
+  }, [collapsed, activePreview, previewView.kind, previewView.status, disposeActivePreview, startPreview]);
+
   /**
-   * 请求预览：**大文件先弹二次确认**（确认才发请求，取消一个请求都不发）。
+   * 请求预览：**大文本先弹二次确认**（确认才发请求，取消一个请求都不发）。
    *
    * 目录行没有预览（目录不可预览）；条目名为空 / 含 `/` 时也静默不动作。
    */
@@ -1601,13 +1426,14 @@ export function FileBrowserPanel({
         name: entry.name,
         size: entry.size,
       };
-      if (isLargePreviewFile(entry.size)) {
+      const decision = decidePreview({ fileName: target.name, size: target.size });
+      if (decision.needsConfirmation) {
         setPreviewConfirm(target);
         return;
       }
-      void startPreview(target);
+      pushPreview(target, decision);
     },
-    [startPreview],
+    [pushPreview],
   );
 
   const activateEntry = useCallback(
@@ -1631,9 +1457,9 @@ export function FileBrowserPanel({
     const target = previewConfirm;
     setPreviewConfirm(null);
     if (target !== null) {
-      void startPreview(target);
+      pushPreview(target);
     }
-  }, [previewConfirm, startPreview]);
+  }, [previewConfirm, pushPreview]);
 
   /** 二次确认：**取消不发请求**（留在列表态）。 */
   const cancelLargePreview = useCallback((): void => {
@@ -1642,12 +1468,14 @@ export function FileBrowserPanel({
 
   /** 返回（工具条返回钮与 `Esc` 等价）：退一层预览栈，栈空即回列表。 */
   const backFromPreview = useCallback((): void => {
-    previewControllerRef.current?.abort();
-    previewControllerRef.current = null;
-    setPreviewStack((stack) => previewStackReducer(stack, { type: 'pop' }));
+    disposeActivePreview();
+    const stack = previewStackReducer(previewStack, { type: 'pop' });
+    setPreviewStack(stack);
     setPreviewView(EMPTY_PREVIEW_VIEW);
     setCopied(false);
-  }, []);
+    const previous = currentPreview(stack);
+    if (previous) void startPreview(previous);
+  }, [disposeActivePreview, previewStack, startPreview]);
 
   /**
    * `Esc` 与返回钮等价（**只在预览态监听**；二次确认弹框开着时交给弹框自己）。
@@ -1673,7 +1501,7 @@ export function FileBrowserPanel({
   const copyPreviewText = useCallback((): void => {
     // 非 ready（loading / error / unsupported）不复制：否则会往剪贴板写空串，
     // 还亮对勾 1 秒。按钮本身已 disabled，这里做第二道防线。
-    if (previewView.status !== 'ready') {
+    if (previewView.status !== 'ready' || previewView.kind !== 'text') {
       return;
     }
     const text = previewView.text;
@@ -1707,9 +1535,9 @@ export function FileBrowserPanel({
     } catch {
       reportFailure();
     }
-  }, [previewView.status, previewView.text, show]);
+  }, [previewView, show]);
 
-  /** 空态里的「下载文件」：走**既有下载通道**（路径用预览目标的快照）。 */
+  /** 工具条与空态下载均使用当前预览目标的路径快照。 */
   const downloadPreviewedFile = useCallback((): void => {
     if (activePreview === null) {
       return;
@@ -2097,7 +1925,7 @@ export function FileBrowserPanel({
 
           {/*
             **两种视图二选一**（不是弹层、不是抽屉）：
-            - 预览态 ⇒ 窗格内的第二视图（工具条 + 行号正文 / 空态）；
+            - 预览态 ⇒ 窗格内的第二视图（工具条 + 文本 / 媒体 / 空态）；
             - 列表态 ⇒ 目录列表（下面的原有结构，行为零改动）。
           */}
           {inPreview && activePreview !== null ? (
@@ -2109,6 +1937,15 @@ export function FileBrowserPanel({
               onBack={backFromPreview}
               onCopy={copyPreviewText}
               onDownload={downloadPreviewedFile}
+              mobile={mobile}
+              onRetry={() => void startPreview(activePreview)}
+              onMediaError={(message) => {
+                setPreviewView(current => {
+                  if (current !== previewView) return current;
+                  if ('session' in current) return { ...current, status: 'error' };
+                  return { status: 'error', kind: current.kind, message };
+                });
+              }}
             />
           ) : (
           <>
