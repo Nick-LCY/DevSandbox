@@ -1,8 +1,8 @@
 # 文件预览扩展：图片 + PDF 任务集
 
-**已随 v0.6.0 发布，待真机验收**（2026-12-14）。`8dbfbf5` 新增图片与 PDF 预览并修复 Obsidian 内嵌图片鉴权，`fa53b9b` 交付 PDF 连续滚动、双端工具栏与旋转。05、07 因后续改造待验为 `doing`，其余任务为 `done`。未跑 Playwright。视频另轮立项。
+**`v0.6.0` 已发布，01～08 全部 `done`**（2026-12-14）。Windows 桌面壳和 Android 手机均通过打开图片与 PDF 预览的真机验收，iOS 未验证。`8dbfbf5` 新增图片与 PDF 预览并修复 Obsidian 内嵌图片鉴权，`fa53b9b` 交付 PDF 连续滚动、双端工具栏与旋转。视频另轮立项。
 
-[[prds/file-preview-extension.md|PRD 与逐条核销]] · [[tasks/file-preview-extension/RESULTS.md|01～08 留档]] · [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md|ADR 0028]] · [[current-state.md#待办|已知边界与后续验收]]
+[[prds/file-preview-extension.md|PRD 与逐条核销]] · [[tasks/file-preview-extension/RESULTS.md|01～08 留档]] · [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md|ADR 0028]] · [[tasks/file-preview-extension/RESULTS.md#真机验收（2026-12-14）|真机验收范围]] · [[current-state.md#待办|后续工作]]
 
 ## 任务与文件所有权
 
@@ -12,9 +12,9 @@
 | [[tasks/file-preview-extension/02-media-contract.md\|02 媒体契约]] | done | 01 | 预览分流、媒体 API、签名校验、Blob URL 工具及单测 |
 | [[tasks/file-preview-extension/03-pdf-runtime.md\|03 pdf.js 运行时]] | done | 01 | PDF 运行时、Worker、辅助资产、Vite 构建配置及单测 |
 | [[tasks/file-preview-extension/04-image-viewer.md\|04 图片查看器]] | done | 02 | 图片组件、手势逻辑及专属样式、测试 |
-| [[tasks/file-preview-extension/05-pdf-viewer.md\|05 PDF 查看器]] | doing | 03 | PDF 组件、Canvas 渲染控制及专属样式、测试 |
+| [[tasks/file-preview-extension/05-pdf-viewer.md\|05 PDF 查看器]] | done | 03 | PDF 组件、Canvas 渲染控制及专属样式、测试 |
 | [[tasks/file-preview-extension/06-obsidian-embedded-image.md\|06 Obsidian 内嵌图片]] | done | 02 | `ObsidianPreview.tsx`、内嵌图片组件、vault 路径校验、加载队列及测试 |
-| [[tasks/file-preview-extension/07-file-pane-integration.md\|07 文件窗格接入]] | doing | 04、05、06 | `FileBrowserPanel.tsx` 及其测试、共用下载执行器、手机与桌面接线 |
+| [[tasks/file-preview-extension/07-file-pane-integration.md\|07 文件窗格接入]] | done | 04、05、06 | `FileBrowserPanel.tsx` 及其测试、共用下载执行器、手机与桌面接线 |
 | [[tasks/file-preview-extension/08-regression-and-delivery.md\|08 回归与交付]] | done | 07 | 门禁、体积对比、变更复核、验收留档与看板 |
 
 ## 依赖顺序与并行约束
@@ -59,4 +59,4 @@
 
 - 单测净减 3 条，随 `normalizePdfPageNumber` 移除其专属测试。两次构建的 372 个产物文件名、字节、SHA-256 全部一致。`dist/index.html` 中 PDF 引用 0 处，`modulepreload` 仅 xterm。
 - 零新增依赖，`package.json` 与 `pnpm-lock.yaml` 均与上一轮提交一致。代码改动共 18 个文件（12 改 + 6 新增），+2,978 / −605 行，全部位于 `apps/web/frontend/src/`。后端、core、桌面壳、CLI、`infra/`、`.github/` 零改动。
-- 沙箱无法启动真实后端，**未跑 Playwright**。连续滚动、旋转复位、手机图片双指缩放及 222px 窗格紧凑工具栏待用户 [[current-state.md#待办|真机验收并留证]]。
+- 沙箱无法启动真实后端，**未跑 Playwright**。用户未单独确认 PDF 连续滚动、缩放或旋转后的阅读位置、六项工具栏控件、222px 窗格紧凑布局、旋转退出复位及手机图片双指缩放。

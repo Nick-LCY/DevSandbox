@@ -19,7 +19,7 @@ status: done
 ## 进展 / 结果
 
 - 基线为前端 **95 文件 / 1,392 用例全绿**，两套类型检查与构建通过。主入口原始 **557,106 B**、`gzip -6 -n` **172,211 B**，增量预算分别为 **+10,240 B / +3,072 B**。交付材料未列基线提交、Node / pnpm 版本和基线入口文件名，未据最终产物反推。
-- 唯一新增生产依赖为 `pdfjs-dist@5.4.624`。图片确定为 PNG、JPEG、GIF、WebP、BMP、ICO、AVIF。窗格与 Obsidian 复用 Bearer 读取，桌面 CSP 保持不变，目标浏览器真机兼容性待验证。
+- 唯一新增生产依赖为 `pdfjs-dist@5.4.624`。图片确定为 PNG、JPEG、GIF、WebP、BMP、ICO、AVIF。窗格与 Obsidian 复用 Bearer 读取，桌面 CSP 保持不变。[[tasks/file-preview-extension/RESULTS.md#真机验收（2026-12-14）|真机验收]]确认 Windows 桌面壳与 Android 手机能打开图片和 PDF 预览，未逐格式留证，iOS 未验证。
 - 最终构建通过（2,971 模块），主入口原始 / gzip 实增 +4,482 B / +2,005 B，均在预算内。见 [[tasks/file-preview-extension/RESULTS.md#门禁数字]]。
 
 ## 依赖

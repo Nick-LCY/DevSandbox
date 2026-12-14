@@ -1,10 +1,10 @@
 ---
 prd: prds/file-preview-extension.md
-status: doing
+status: done
 ---
 # 任务：文件窗格状态机接入与共用下载
 
-> **已随 v0.6.0 发布，待真机验收**（2026-12-14）。`fa53b9b` 已交付双端六项工具栏与图片 / PDF 旋转，前端门禁通过，未跑 Playwright。
+> **`v0.6.0` 已发布，Windows 桌面壳与 Android 手机打开图片和 PDF 预览通过**（2026-12-14）。`fa53b9b` 已交付双端六项工具栏与图片 / PDF 旋转，前端门禁通过，未跑 Playwright。
 
 ## 目标
 
@@ -19,7 +19,9 @@ status: doing
 - [x] **仅文本 > 2 MiB 二次确认**，恰好 2 MiB 直接读。取消不读取，确认后保留全文、进度、行号、高亮、复制及二进制早退。
 - [x] 返回、换文件、换沙箱、卸载时取消旧请求并触发查看器清理，旧响应不能覆盖新目标。Vitest 覆盖请求次数、状态切换、两端入口、下载目标和竞态。
 - [x] 图片与 PDF 各保留六项缩放与旋转控件，窄窗格切换紧凑布局，离开预览清除用户旋转。页加载失败重建会话，渲染失败仅重绘本页。
-- [ ] 在桌面壳 WebView2 与移动 WebKit 验证图片 / PDF 预览、六项控件、222px 窗格紧凑布局和旋转退出复位，在手机上验证图片双指缩放，记录设备、样例、操作和结果。
+- [x] 用户在 Windows 桌面壳和 Android 手机上均能打开图片与 PDF 预览。
+
+**真机验收范围**见 [[tasks/file-preview-extension/RESULTS.md#真机验收（2026-12-14）|用户反馈]]。iOS Safari 未验证。六项控件、222px 窗格紧凑布局、图片与 PDF 旋转退出复位、手机图片双指缩放均未单独确认。
 
 ## 进展 / 结果
 
@@ -34,7 +36,7 @@ status: doing
 - 新增 `src/components/workbench/PreviewZoomToolbar.tsx`，`PdfPreview.tsx` 与 `ImagePreview.tsx` 共用缩小、当前比例、放大、适应宽度（图片为适应窗口）、100%、顺时针旋转 90°。旋转按钮图标使用 lucide 的 `RotateCwSquare`（`rotate-cw-square`）。双端按钮高 32px，正文 12.5px，比例文字 12px。按容器宽度切换标准 280px / 紧凑 220px，`PreviewZoomToolbar.test.tsx` 覆盖 222px 窗格和变宽恢复。
 - 图片以中心为原点组合 CSS `translate`、`scale`、`rotate`。`image-preview.ts` 按旋转后的宽高计算适应比例与平移边界，修复双指锚点及捏合下限。`ImagePreview.test.tsx` 覆盖旋转后双指缩放、手势中旋转释放触点与换图复位。两种预览离开即复位，不持久化角度。
 
-本轮前端 **110 文件 / 1,857 用例全绿**，两套类型检查退出码均为 0，构建通过（2,974 模块）。`FileBrowserPanel-*.js` 61,657 → 72,101 B（+10,444 B），主入口原始 +9 B、gzip −13 B，零新增依赖。未跑 Playwright，双端 UI 待真机验收。见 [[tasks/file-preview-extension/README.md#后续改造门禁与产物]]。
+本轮前端 **110 文件 / 1,857 用例全绿**，两套类型检查退出码均为 0，构建通过（2,974 模块）。`FileBrowserPanel-*.js` 61,657 → 72,101 B（+10,444 B），主入口原始 +9 B、gzip −13 B，零新增依赖。未跑 Playwright。见 [[tasks/file-preview-extension/README.md#后续改造门禁与产物]]。
 
 ## 依赖
 

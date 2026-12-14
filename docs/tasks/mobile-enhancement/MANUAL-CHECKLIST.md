@@ -15,7 +15,7 @@
 
 ## 一、手机终端按键与键盘
 
-本节按 05 更新。单击、焦点、输入法、时间窗口与真实 PTY 的专项检查见 [[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#待真机验收清单|05 待真机验收清单]]。
+2026-12-14 的 Android Chrome 实测结果与 iOS Safari 三项未验证风险见 [[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#真机验收清单|05 真机验收清单]]。以下为通用回归模板，保留各项组合操作供复测。
 
 - [ ] 开关下方的十个功能键固定为 5 列 × 2 行，不随视口切换列数，每键触控高度至少为 40px。
 - [ ] 退格等图标键的图标横向居中；文字键结构与尺寸保持原样。

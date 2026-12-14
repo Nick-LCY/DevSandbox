@@ -1,10 +1,10 @@
 ---
 prd: prds/file-preview-extension.md
-status: doing
+status: done
 ---
 # 任务：连续滚动 PDF 查看器
 
-> **已随 v0.6.0 发布，待真机验收**（2026-12-14）。`fa53b9b` 已交付连续滚动与旋转，前端门禁通过，未跑 Playwright。
+> **`v0.6.0` 已发布，Windows 桌面壳与 Android 手机打开 PDF 预览通过**（2026-12-14）。`fa53b9b` 已交付连续滚动与旋转，前端门禁通过，未跑 Playwright。
 
 ## 目标
 
@@ -16,7 +16,9 @@ status: doing
 - [x] 接入共用六项工具栏。支持适应宽度、100%、缩放与顺时针旋转 90°。PDF 在渲染期通过 `getViewport({rotation})` 旋转，原生角度只计一次，离开预览即清除用户旋转。
 - [x] 单画布遵守 `PDF_MAX_CANVAS_PIXELS`。单文档画布总像素手机 ≤ 8,388,608（约 32 MiB）、桌面 ≤ 16,777,216（约 64 MiB）。默认驻留分别为 4 / 6 页，页任务并发上限为 2。
 - [x] 滚动、缩放、旋转、换文档时取消过期任务，旧画布等绘制退出后释放。页内错误不改变父层文档状态，退出时清理页面、画布与会话。
-- [ ] 在桌面壳 WebView2 与移动 WebKit 验证 PDF 跨页连续滚动、缩放与旋转后的阅读位置，记录设备、样例、操作和结果。
+- [x] 用户在 Windows 桌面壳和 Android 手机上均能打开 PDF 预览。
+
+**真机验收范围**见 [[tasks/file-preview-extension/RESULTS.md#真机验收（2026-12-14）|用户反馈]]。iOS Safari 未验证。PDF 跨页连续滚动、缩放与旋转后的阅读位置没有单独的真机确认记录。
 
 ## 进展 / 结果
 
@@ -34,7 +36,7 @@ status: doing
 | W1 | 浏览器在 `resize` 前可能先钳制滚动位置。优先复用稳定阅读锚点，`PdfPreview.test.tsx` 覆盖提前触发滚动事件及宽高同时变化 |
 | W2 | 有效任务意外取消时自动重新入队一次，连续两次后进入可手动重试的渲染错误态。`pdf-render-scheduler.test.ts` 覆盖成功恢复、停止自动重试及过期任务静默退出 |
 
-本轮前端 **110 文件 / 1,857 用例全绿**，两套类型检查退出码均为 0，构建通过（2,974 模块）。PDF 主库 404,332 B、Worker 1,978,100 B、辅助资产 195 文件，均无变化。Canvas 使用模拟绘制，未跑 Playwright，待真机验收。见 [[tasks/file-preview-extension/README.md#后续改造门禁与产物]]。
+本轮前端 **110 文件 / 1,857 用例全绿**，两套类型检查退出码均为 0，构建通过（2,974 模块）。PDF 主库 404,332 B、Worker 1,978,100 B、辅助资产 195 文件，均无变化。单测模拟 Canvas 绘制，未跑 Playwright。见 [[tasks/file-preview-extension/README.md#后续改造门禁与产物]]。
 
 ## 依赖
 

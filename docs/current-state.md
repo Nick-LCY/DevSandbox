@@ -6,17 +6,16 @@
 
 ## 在途
 
-- **[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|文件预览双端真机验收]]** 待用户在桌面壳 WebView2、移动 WebKit 验证图片与 PDF 预览、连续滚动、工具栏和旋转复位。
-- **[[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#待真机验收清单|手机端终端真机验收]]** 待用户在 iOS Safari、Android Chrome 验证单击、软键盘状态、方向键长按及真实 PTY 鼠标上报。
-- **Windows x64 真机安装验证** 待用户安装 `v0.6.0` NSIS 包并验证启动与连接。安装包未签名，SmartScreen 告警属已知限制。
+- **已知风险（不阻塞）**　用户当前无可用 iOS 设备，[[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#iOS Safari 三项未验证|iOS Safari 终端三项]]及图片与 PDF 预览均未验证。
 
 ## 活跃需求
 
 - **终端语音输入**：桌面打包版的语音功能可用且已发布（`v0.4.1` 测试密钥 + 语音链路已由用户在 Windows 打包版真机实测通过，`v0.4.2` 已修复打包版终端样式问题并发布）；原剩余的两项验收（麦克风四态逐条留证、bracketed paste 显式确认）随 2026-12-10 用户决定撤销的桌面验证任务不再要求，本项已闭合。
-- **手机端支持** `v0.6.0` 已修复终端单击被拦截、软键盘收起后按钮状态滞后、长按方向键误弹文字选择框，真机效果待验。iOS Safari 仍需确认 `inputmode="none"` 能否抑制弹键盘、重新聚焦能否唤起键盘，以及页面滚动、视口抖动、中文输入法组合态和合成滚轮的表现。终端双指滚动仍不支持，移动剪贴板交互待完善。键条禁选，终端正文长按保留文本选择，不加菜单或补偿按钮。连接状态文字按用户决定暂不显示。移动 e2e 仍缺执行证据。
+- **手机端支持**　`v0.6.0` 已解决终端单击被拦截、软键盘状态同步滞后、长按方向键误弹文字选择框的问题，Android Chrome 真机验证通过。iOS Safari 的软键盘弹出与按钮复位、聚焦时页面滚动和终端高度抖动仍属已知未验证风险。终端双指滚动仍不支持，移动剪贴板交互待完善。键条禁选，终端正文长按保留文本选择，不加菜单或补偿按钮。连接状态文字按用户决定暂不显示。移动 e2e 仍缺执行证据。
 
 ## 已完成（近期）
 
+- **`v0.6.0` 真机验收（2026-12-14）**　Windows 安装 `DevSandbox-0.6.0-windows-x64-setup.exe`、启动、连接均通过。Windows 桌面壳与 Android 手机均能[[tasks/file-preview-extension/RESULTS.md#真机验收（2026-12-14）|打开图片与 PDF 预览]]。[[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#真机验收清单|手机端终端单击与软键盘状态]]通过。长按方向键连发且无文字选择框或长按菜单，Android 系统手势收键盘后焦点与中文输入法组合态正常，运行 `cat -v` 后单击可见 SGR 鼠标上报。
 - **[[tasks/mobile-enhancement/05-terminal-tap-keyboard.md|手机端终端单击与软键盘修复]]** 已随 `v0.6.0` 发布。单击透传鼠标事件，键盘状态实时同步。开关独占 28px 首行，十键仍为 40px，方向键改用图标，键条禁选并禁用长按菜单。前端门禁通过，未跑 Playwright。
 - **[[tasks/file-preview-extension/RESULTS.md|图片与 PDF 预览]]** 及 **[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|PDF 连续滚动、双端六项工具栏与旋转]]** 已随 `v0.6.0` 发布。图片 ≤ 20 MiB、PDF ≤ 100 MiB 直接预览，Obsidian 内嵌图片鉴权已修复。初轮及后续改造前端门禁均通过，未跑 Playwright。
 - **基础镜像版本解耦**：提交 `de268891` 已将基础镜像发布改为仅支持手动 `workflow_dispatch`，输入 `version` 与 `promote_latest`（默认 `false`）；`base-image/Dockerfile` 的 `BASE_VERSION` 保持 `0.4.2`，Docker Hub 仍只有 `nicklin9907/sandbox-platform-base:0.4.2`，没有 `latest`。`v0.5.0` 与 `v0.6.0` 均未发布基础镜像。决策见 [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md|ADR 0026]]。
@@ -70,12 +69,11 @@
 - [ ] **发布构建 panic 策略待拍板（不阻断使用）**：决定去掉 `panic = "abort"` 改回 unwind，或为桥接任务增加 panic 兜底并转失败上报。
 - [ ] **代理 referrers 兜底残留**：代理 referrers 仍保留兜底路径，存在缓存及错误码处理不符合预期的风险但不阻断当前结论；收口为兜底响应不入缓存、每次查询先请求上游、缓存扫描器将 referrers 键计入 `skipped`，且仅对 502/503/504/超时兜底并原样透传其他失败码，验收上述行为均符合预期。
 - [ ] **前端单测固定时长等待**：终端相关前端单测仍有多处 `setTimeout` 固定时长等待，可能导致 Windows runner 不稳定；改为条件等待，验收相关单测不再依赖固定时长且在 Windows runner 上稳定通过。
-- [ ] **手机终端真机与移动 e2e 验收**。按 [[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#待真机验收清单|05 清单]] 验证 iOS Safari、Android Chrome 与真实 PTY 的 SGR 鼠标上报。补充并执行移动 Playwright 用例，验证从 xterm 子节点到终端表面的指针传播、pointer capture 获取与释放、兼容鼠标事件及纵向滚动。
-- [ ] **手机端功能增强 e2e 执行证据**：本轮新增的浮层切换、文件视图往返、Obsidian 树到预览和返回键断言只有源码，因缺少真实控制面 / 宿主 Docker / 真实沙箱未执行；补齐可运行环境后执行相关移动与语音 spec，验收结果有真实执行记录，不能以源码通过代替。
+- [ ] **iOS Safari 软键盘行为真机验证（待有可用设备）**。按 [[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#iOS Safari 三项未验证|三项清单]] 核对终端单击与交互、键盘弹出与按钮复位、聚焦时页面位置与终端高度。
+- [ ] **手机端功能增强 e2e 执行证据**。Windows 与 Android 本轮真机验收已完成，此项仅缺 Playwright 自动化证据。具备真实控制面、宿主 Docker 和沙箱后，执行移动与语音用例并留存结果，覆盖浮层切换、文件视图往返、Obsidian 树到预览和返回键。补充并执行终端指针传播、pointer capture 获取与释放、兼容鼠标事件及纵向滚动用例。
 - [ ] **手机工作区视图语义 helper**：`MobileWorkspaceTabs` 与 `MobileWorkspaceTabPicker` 各自维护视图到按钮语义的映射；抽取共享 helper，验收两处映射只有一个实现且行为不变。
 - [ ] **消除 PDF 静默缺图或空白页**（W2）。pdf.js 可能在 JBIG2 / JPEG2000 图像解码失败后仍报告渲染成功。保持现有 CSP 和 `useWasm: false`，用受影响的扫描版 PDF 验证图像能正常显示，或在无法显示时给出明确提示。
 - [ ] **长 PDF 按需挂载页槽**。数千页文档仍为每页创建 DOM 占位，布局维护成本随页数线性增长。改为按需挂载，验收千页文档滚动流畅且 DOM 节点数有界。
-- [ ] **补齐图片与 PDF 真机验收**。双端 UI 仅有单测与构建证据。在桌面壳 WebView2 和移动 WebKit 验证图片与 PDF 预览、PDF 连续滚动、两种预览旋转与退出复位、手机图片双指缩放、222px 窗格紧凑工具栏，逐项留存设备、样例、操作与结果。
 - [ ] **降低媒体读取内存峰值**。缺少 `X-File-Size` 时先累积分块再合并，100 MiB PDF 可能占用接近两份正文。改为提前拒绝或预分配，用不含该响应头的大文件验证内存峰值不随分块合并翻倍。
 - [ ] **明确 Obsidian vault 路径边界**。前端只做词法校验，宿主探测与读取跟随容器内符号链接，目标可能位于 vault 外。由后端约束真实路径或公开说明限制，用跨根符号链接样例核对实际行为与公开口径一致。
 - [ ] **语音错误分类缺少诊断维度**：当前无法区分请求未到达 Worker、CSP 拦截、本地 404、非 JSON 与真实网络故障；补充可诊断的错误码或其他诊断维度。

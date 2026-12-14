@@ -67,7 +67,7 @@
   - **GitHub 正式 Release**（<https://github.com/Nick-LCY/DevSandbox/releases/tag/v0.6.0>）于 `2026-12-14T07:08:33Z` 发布，`isDraft=false`、`isPrerelease=false`，已标记为 Latest。资产 `DevSandbox-0.6.0-windows-x64-setup.exe` 为 **7,010,005 字节（约 6.69 MiB）**，未签名，SmartScreen 告警仍属已知限制。相比 `v0.5.0` 的 4,808,936 字节（约 4.59 MiB）增加 2,201,069 字节，源于安装包新增 PDF 预览所需的 pdf.js 主库、Worker 和辅助资产，属于预期增长。分包明细见 [[tasks/file-preview-extension/RESULTS.md#依赖与构建产物实证|预览构建产物]]。
   - **线上核验**。Cloudflare Worker 部署成功，`https://dev.sankabox.com/` 返回 200，`POST https://dev.sankabox.com/edge/stt`（空 JSON）返回 400，属非法请求的正常拒绝。本轮不发布基础镜像，`base-image/Dockerfile` 的 `BASE_VERSION` 仍为 `0.4.2`，未触发 `Publish Base Image` 工作流。
   - **本地预检边界**。NSIS 需 Windows runner，本地未出包，安装包数量与非空检查由 Actions 执行。`base-image/verify-rootless.sh` 与宿主级 root 测试需要真实 systemd 用户会话，本地未执行。沙箱前端全量单测中 `TerminalPanel` 会话焦点回填用例偶发失败一次，单文件复跑及随后两轮全量复跑均通过。该用例存在已知时序问题，本次预检未改测试或业务代码。
-  - **待用户真机验收**。在桌面壳 WebView2 与移动 WebKit 验证 [[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|图片与 PDF 预览、连续滚动、双端工具栏及旋转复位]]，在 iOS Safari、Android Chrome 和真实 PTY 验证 [[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#待真机验收清单|终端单击、软键盘状态与方向键长按]]，在 Windows x64 验证 NSIS 安装、启动与连接。文件预览和手机端终端两项均未跑 Playwright。
+  - **用户真机验收（2026-12-14）**。Windows x64 安装上述 NSIS 包、启动与连接均通过。Windows 桌面壳与 Android 手机均能打开[[tasks/file-preview-extension/RESULTS.md#真机验收（2026-12-14）|图片与 PDF 预览]]。Android Chrome 长按方向键连发且无文字选择框或长按菜单，系统手势收键盘后焦点与中文输入法组合态验证通过。终端运行 `cat -v` 后单击可见 SGR 鼠标上报。用户当前无可用 iOS 设备，iOS 预览与 [[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#真机验收清单|iOS Safari 终端三项]]均未验证。文件预览和手机端终端均未跑 Playwright。
 
 ## 状态口径（不得越界声明）
 

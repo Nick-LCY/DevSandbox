@@ -1,6 +1,6 @@
 # 文件预览扩展：图片 + PDF
 
-**图片与 PDF 预览及后续改造已随 `v0.6.0` 发布，待用户真机验收。验收 01～30 已按单测、构建实测和静态核查逐条核销，未跑 Playwright。** 见 [[tasks/file-preview-extension/RESULTS.md|初轮留档]]、[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|后续改造]]、[[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md|ADR 0028]]、[[architecture/decisions/0029-PDF连续滚动的有界渲染与内存预算.md|ADR 0029]]。
+**图片与 PDF 预览及后续改造已随 `v0.6.0` 发布。2026-12-14 用户确认 Windows 桌面壳与 Android 手机打开图片和 PDF 预览通过，iOS 未验证。** 验收 01～30 已按单测、构建实测和静态核查逐条核销，未跑 Playwright。 见 [[tasks/file-preview-extension/RESULTS.md|初轮留档]]、[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|后续改造]]、[[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md|ADR 0028]]、[[architecture/decisions/0029-PDF连续滚动的有界渲染与内存预算.md|ADR 0029]]。
 
 ## 背景
 
@@ -53,7 +53,7 @@
 
 ## 验收标准
 
-勾选表示有自动化或静态核查证据。后续改造前端全量 **110 文件 / 1,857 用例**，不按条目重复计数。01～07 使用样例字节，jsdom 模拟图片尺寸、加载与触点。组件测试模拟 Canvas 绘制，Node 用例执行真实 pdf.js 解析。真机显示、手机手势、WebView2 与移动 WebKit 仍待 [[current-state.md#待办|真机验收]]。
+勾选表示有自动化或静态核查证据。后续改造前端全量 **110 文件 / 1,857 用例**，不按条目重复计数。01～07 使用样例字节，jsdom 模拟图片尺寸、加载与触点。组件测试模拟 Canvas 绘制，Node 用例执行真实 pdf.js 解析。[[tasks/file-preview-extension/RESULTS.md#真机验收（2026-12-14）|真机反馈]]仅确认打开图片与 PDF 预览，连续滚动、手机双指缩放、紧凑工具栏与旋转退出复位等未单独确认。
 
 ### 内联查看
 
