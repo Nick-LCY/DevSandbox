@@ -6,7 +6,7 @@
 
 ## 在途
 
-- **[[tasks/mobile-enhancement/05-terminal-tap-keyboard.md|手机端终端单击与软键盘修复]]**（2026-12-14）代码与前端门禁完成，**待用户真机验收**。开关在键条内独占一行。四个方向键改用图标并提供中文可访问名称，整个功能键条已设置禁止文本选择和长按菜单的样式。未提交，未跑 Playwright。
+- **[[tasks/mobile-enhancement/05-terminal-tap-keyboard.md|手机端终端单击与软键盘修复]]**（2026-12-14）代码与前端门禁完成，**待用户真机验收**。软键盘开关独占首行，行高从 40px 缩至 28px，十键仍为 40px。Chromium 375×812 实测终端增高 12px，多显示 1 行。四个方向键改用图标并提供中文可访问名称，键条已设置禁止文本选择和长按菜单的样式。未提交，未跑 Playwright。
 - **[[prds/file-preview-extension.md|PDF 连续滚动、双端工具栏与 PDF / 图片旋转]]** 本轮代码与前端门禁完成，**待用户真机验收**。未提交、未发布、未跑 Playwright。
 
 ## 活跃需求

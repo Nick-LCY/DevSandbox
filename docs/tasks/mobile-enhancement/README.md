@@ -18,7 +18,7 @@
 
 ## 交付与验收
 
-- **05** 已通过前端 110 个测试文件 / 1,885 个用例、双类型检查和构建。缺少真实后端与沙箱镜像，未执行 Playwright。设备与真实 PTY 验收见 [[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#待真机验收清单|05 待真机验收清单]]。
+- **05** 已通过前端 110 个测试文件 / 1,886 个用例、双类型检查和构建。缺少真实后端与沙箱镜像，未执行 Playwright。设备与真实 PTY 验收见 [[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#待真机验收清单|05 待真机验收清单]]。
 - **01～04** 已完成开发、前端单测、双类型检查、构建和后端会话测试。Playwright 全量未执行，移动与语音用例缺执行证据。详见 [[tasks/mobile-enhancement/RESULTS.md|01～04 门禁与证据边界]]。
 - 用户下一步执行 [[tasks/mobile-enhancement/MANUAL-CHECKLIST.md\|手机端功能增强轮手工检查清单]]，覆盖手机终端、语音、标签浮层、文件视图、Obsidian 和桌面回归抽查。
 - 工作区导航模型及其 push / replace、桌面归一化、`obsidian` 保留段和终端常驻规则见 [[architecture/decisions/0027-手机工作区导航模型与终端常驻.md\|ADR 0027]]。

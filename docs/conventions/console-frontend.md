@@ -112,6 +112,7 @@
 
 - **单击交给 xterm.js**。终端表面的 `pointerdown` 保留浏览器的兼容鼠标事件，避免无条件 `preventDefault()` 切断选区、链接与鼠标上报。不要自行合成鼠标点击。触摸滚动继续获取和释放 pointer capture，纵向位移达到 8px 且大于横向位移才阻止默认行为和传播，按整行合成 `wheel`。
 - **粘滞修饰键按输入来源处理**。`term.onData` 同时承载文本和终端协议。只有单个可打印 Unicode 码点才应用并清除粘滞 Ctrl / Shift。ESC 序列、控制字符和多字符输入必须原样透传并保留粘滞态，包括 SGR 鼠标、焦点上报、括号粘贴标记和终端应答。功能键条单独走 `encodeVirtualKey()`，仅四个方向键支持长按连发。
+- **软键盘开关与十键分别设置触控高度**。软键盘开关独占首行，整行可点，高约 **28px**（`col-span-full min-h-7 py-0`）。键盘与箭头图标各为 16px，居中排列，间距用 `gap-1.5`。下方十键固定为 5 列 × 2 行，每键触控目标高度至少 **40px**（`min-h-10`）。`min-h-10` 仅用于这十个功能键，避免开关行挤占终端可用高度。
 - **功能键条必须整体禁止文本选择与长按菜单**。键条与终端表面（surface）是兄弟节点，无法继承后者的选择样式。必须在 `role="toolbar"` 容器上统一设置 `select-none`、`[-webkit-user-select:none]` 和 `[-webkit-touch-callout:none]`，覆盖软键盘开关和十个功能键，保持终端主体的选择行为不变。图标键必须在按钮上用 `aria-label` 提供中文可访问名称，图标设为 `aria-hidden="true"`。测试按按钮角色和可访问名称定位，如 `getByRole('button', { name: '左方向键' })`，禁止依赖箭头字符文本。
 
 `src/lib/mobile-keyboard.ts` 与 `TerminalView` 分三层管理键盘状态。
