@@ -188,7 +188,7 @@ export function TerminalKeyBar({
     >
       <button
         type="button"
-        className="col-span-full inline-flex min-h-10 w-full touch-manipulation items-center justify-center gap-2 rounded-md border border-primary bg-card text-foreground active:bg-muted"
+        className="col-span-full inline-flex min-h-7 w-full touch-manipulation items-center justify-center gap-1.5 rounded-md border border-primary bg-card py-0 text-foreground active:bg-muted"
         data-testid="page-terminal-keyboard-toggle"
         aria-label="软键盘"
         aria-pressed={keyboardOpen}

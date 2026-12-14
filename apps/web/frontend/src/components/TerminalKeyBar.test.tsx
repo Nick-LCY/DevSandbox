@@ -84,6 +84,16 @@ describe('TerminalKeyBar', () => {
     expect(buttons.every((button) => !button.disabled)).toBe(true);
   });
 
+  it('软键盘开关独占 28px 的紧凑行，十个功能键保留 40px 最小高度', () => {
+    renderBar();
+    const bar = screen.getByRole('toolbar', { name: '终端功能键' });
+    const [toggle, ...keys] = within(bar).getAllByRole('button');
+    expect(Array.from(toggle.classList)).toEqual(
+      expect.arrayContaining(['col-span-full', 'min-h-7', 'py-0']),
+    );
+    expect(keys.every((key) => key.classList.contains('min-h-10'))).toBe(true);
+  });
+
   it('整个功能键条禁止选择文字和弹出长按菜单', () => {
     renderBar();
     const bar = screen.getByRole('toolbar', { name: '终端功能键' });

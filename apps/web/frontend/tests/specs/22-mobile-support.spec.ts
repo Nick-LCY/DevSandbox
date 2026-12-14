@@ -407,7 +407,8 @@ test.describe('手机端支持主验收', () => {
     expect(keyBarBox).not.toBeNull();
     expect(toggleBox).not.toBeNull();
     expect(surfaceBox).not.toBeNull();
-    expect(toggleBox!.height).toBeGreaterThanOrEqual(40);
+    expect(toggleBox!.height).toBeGreaterThanOrEqual(28);
+    expect(toggleBox!.height).toBeLessThanOrEqual(32);
     expect(toggleBox!.x).toBeCloseTo(first!.x, 0);
     expect(toggleBox!.x + toggleBox!.width).toBeCloseTo(last!.x + last!.width, 0);
     expect(toggleBox!.y).toBeGreaterThanOrEqual(keyBarBox!.y);
