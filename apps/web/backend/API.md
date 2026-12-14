@@ -119,9 +119,9 @@
 | 源路径范围 | 注入源不得落在**任何沙箱用户家目录**内（含本次目标沙箱自己的家目录）；家目录集合经 `getent passwd` 现查（只认系统用户名以平台沙箱用户名前缀开头的条目，家目录取 passwd 字段，必须真实存在）；命中即拒绝，文案为「注入的宿主路径落在沙箱用户家目录内，不允许注入：{路径}（含本次沙箱自己的家目录）」 |
 | 双重校验 | 受限范围查**两遍**：① 词法归一化后比一遍（折叠 `.` / `..`、压平前导多斜杠）；② `readlink -f` 解析出符号链接指向的真实路径后再比一遍。中间路径段是符号链接的情况（`/tmp/link/secret`，`link` 指向受限目录）词法上看不出来，只有真实路径看得穿；命中即拒绝，文案为「注入的宿主路径经符号链接解析后落在受限范围：{真实路径}（声明路径 {声明路径}）」 |
 | 非常规文件 | 注入的目录里含 FIFO / 设备 / 套接字时拒绝（复制它们在容器里没有意义，读 FIFO 还会阻塞）；文案为「注入的宿主目录里含非常规文件（FIFO/设备/套接字），不支持注入：{条目}」 |
-| 启动前副本存在性 | 启动沙箱前逐条特权探测副本还在不在：副本没了（家目录被清理）直接报「注入文件副本已不存在，无法启动沙箱：{路径}」，不让 Docker 静默建一个空目录挂进容器 |
+| 启动前副本存在性 | 已运行时跳过。原地启动或新建前逐条特权检查托管副本，缺失则报错，防止 Docker 将空目录挂进容器 |
 
-> 复制是**创建时快照**：宿主原件之后的变更不会回灌到沙箱，要新鲜内容就重建沙箱。
+> 复制是**创建时快照**。启停不会重新复制宿主原件。运行中的沙箱可对已保存的注入条目显式刷新副本，见第 18 章。
 
 ---
 
@@ -143,7 +143,7 @@
 | `mounts` | `list[MountSpec]` | 用户声明挂载 |
 | `files` | `list[MountSpec]` | 注入文件的只读副本挂载（**不进** `mounts`：那一份是「平台不回收」的口径，注入副本随家目录回收） |
 | `dependency_containers` | `list[str]` | 已知依赖容器名 |
-| `command` / `env` / `workdir` | `list[str]` / `dict[str, str]` / `str` | 容器启动参数（重启时复用） |
+| `command` / `env` / `workdir` | `list[str]` / `dict[str, str]` / `str` | 新建主容器时使用的声明。原地启动沿用已有配置 |
 | `created_at` / `updated_at` | `str` | 时间戳 |
 
 ### `MetadataStore`
@@ -202,6 +202,7 @@
 | 单元动作 | `daemon_reload()` / `enable_daemon()` / `disable_daemon()` / `start_daemon()` / `stop_daemon()` / `restart_daemon()` | 返回 `CommandResult`；`start_daemon` 带 `--no-block`，就绪判定统一交给 `wait_for_socket` |
 | 镜像 | `image_exists(image) -> bool` / `pull_image(image) -> CommandResult` / `load_image(tar_path) -> CommandResult` / `image_id(image) -> str \| None` | — |
 | 容器 | `container_exists(name) -> bool` / `container_id(name) -> str \| None` / `container_running(name) -> bool` / `list_containers(all_containers=True) -> list[dict]` | — |
+| 主容器状态 | `inspect_container_state(name) -> tuple[str, bool] \| None` | 一次读取完整 ID 与运行标志。仅明确报告该容器不存在时返回 `None`，连接、权限或解析失败抛 `CommandError` |
 | 容器标签 | `container_labels(name) -> dict[str, str]` | 取容器标签（取不到返回空字典）；转发容器的重建判定靠它比对转发标识 |
 | 按标签枚举 | `container_names_by_label(label) -> list[str]` | `docker ps -a --filter label=<label>`；枚举平台自建资源用（转发容器回收） |
 | 网络容器 | `containers_on_network(network) -> list[str] \| None` | 探测失败返回 `None`（与「确实没有容器」区分开），调用方据此判断清单是否完整 |
@@ -241,7 +242,7 @@
 | 路径 | 调用 | 判定 |
 |---|---|---|
 | 创建 | `ensure_image_from_source(..., "host")`（`require_host_image=True`） | 宿主必须有该镜像，否则抛 `ImageNotFoundError`；**不经镜像代理拉取** |
-| 启动 | `ensure_image_from_source(..., "host", require_host_image=False)` | 沙箱守护进程里已有该镜像就直接用（宿主镜像已删、守护进程还在时仍能启动）；守护进程里没有时才把宿主副本作为注入源；两边都没有则报 `ImageNotFoundError` |
+| 启动时确认主容器缺失 | `ensure_image_from_source(..., "host", require_host_image=False)` | 优先使用沙箱守护进程已有的镜像，缺失时从宿主注入，两边都没有则报 `ImageNotFoundError`。复用主容器跳过此步 |
 
 ---
 
@@ -470,8 +471,8 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 | 查询 | `get(name) -> SandboxMetadata` | 不存在抛 `NotFoundError`；先过沙箱名校验 |
 | 列表 | `list() -> list[SandboxMetadata]` | 尽力刷新运行状态（用户已删 → `deleted`） |
 | 创建 | `create(request: CreateRequest) -> CreateResult` | 固定 7 步，任一步失败回滚已完成步骤；同名创建串行化并原子占用名字 |
-| 启动 | `start(name: str) -> SandboxMetadata` | 复用同一用户、同一子 ID 段、同一守护进程单元；只恢复沙箱容器，依赖容器由使用方自行拉起 |
-| 关闭 | `stop(name: str, stop_dependencies: bool = True) -> SandboxMetadata` | 依赖容器是否一并停止由显式参数控制，默认停；**该沙箱的转发容器也一并停止**（转发记录保留） |
+| 启动 | `start(name: str, *, image_cache_url=None, image_cache_token=None) -> SandboxMetadata` | 复用同一用户、子 ID 段、守护进程单元与已有主容器。仅确认主容器缺失时创建。依赖容器由使用方自行拉起 |
+| 关闭 | `stop(name: str, stop_dependencies: bool = True) -> SandboxMetadata` | 停止并保留主容器与可写层。默认尝试停止依赖容器，失败只记 ERROR。联动停止转发容器并保留转发记录 |
 | 回收清单 | `reclaim_plan(name: str) -> ReclaimPlan` | 删除前展示用 |
 | 删除 | `delete(name: str) -> DeleteResult` | 按固定回收清单回收，幂等 |
 | 刷新 | `refresh_injection(name: str, entry_id: str) -> RefreshResult` | 刷新一条注入的托管副本（运行中沙箱，**不停机**）；**只认本实例元数据里已保存的条目标识**（源 / 副本 / 容器目标一律从元数据查得，不接受调用方给路径）；与该沙箱的 `start` / `stop` / `delete` **互斥**（冲突即拒，不排队）；失败抛 `RefreshError`（带 `reason` 分类码，见第 18 章） |
@@ -498,7 +499,7 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 | ② | 登记子 UID/GID 段 | 清除 `/etc/subuid`、`/etc/subgid` 条目 |
 | ③ | 写 systemd 用户单元、开启 linger、启动守护进程 | 停用并删除单元、关闭 linger（回滚动作在写单元后立刻登记，启动失败也会回滚） |
 | ④ | 解析用户声明挂载（校验宿主路径存在、容器路径绝对、套接字路径不被占用、宿主路径对沙箱用户可见） | 无宿主副作用，无需回滚 |
-| ⑤ | 准备镜像与网络，启动沙箱容器（挂载套接字、用户声明挂载与注入文件副本） | 删除容器与网络 |
+| ⑤ | 准备镜像与网络，启动沙箱容器（挂载套接字、用户声明挂载与注入文件副本） | 仅按本次 `docker run` 成功返回的完整 ID 回滚容器。无有效 ID 时跳过容器删除。平台网络独立回收，用户指定网络保留 |
 | ⑥ | 写入沙箱元数据 | 删除元数据 |
 | ⑦ | 组装连接方式与命令提示 | 无 |
 
@@ -507,9 +508,9 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 只读挂载；它失败时回滚动作是删掉整个暂存目录（**只有真复制了副本才登记**这个
 回滚动作：没有副本时删暂存目录会误伤同一账号上上一轮留下的东西）。
 
-启动路径把注入副本一并挂回之前，先逐条特权探测副本还在不在：副本没了直接报
-「注入文件副本已不存在，无法启动沙箱：{路径}」，不让 Docker 静默建一个空目录
-挂进容器。
+启动时先探测同名主容器。已运行则同步实际 ID 和运行状态，直接返回。
+其余分支在准备共享代理之前逐条检查注入副本。缺失时抛出
+`LifecycleError`，保留原容器，不补建空目录，也不重新复制宿主文件。
 
 ### 创建前置：统一镜像代理
 
@@ -538,7 +539,7 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 | 取值 | 语义 | 准备镜像的路径 |
 |---|---|---|
 | `auto`（默认） | 先走代理，失败再回退宿主 | 沙箱守护进程已有 → 交给沙箱守护进程经统一镜像代理拉取（缓存命中走本地）→ 代理拉取失败且宿主本地有该镜像则由宿主导出注入 → 两条途径都失败直接报错（**不降级直连**） |
-| `host` | 强制从宿主导出注入 | 创建路径：宿主没有该镜像直接报错（`ImageNotFoundError`），**不经镜像代理拉取**；宿主有则 `docker save` → `docker load` 注入沙箱守护进程（守护进程里已有时跳过重复注入）。启动路径：守护进程里已有就直接用，宿主副本只在守护进程缺失时作为注入源（见 `images.py` 章节） |
+| `host` | 强制从宿主导出注入 | 创建沙箱时要求宿主有镜像，否则报 `ImageNotFoundError`。通过 `docker save` → `docker load` 注入，已有时跳过重复注入，不经镜像代理拉取。启动时仅在确认主容器缺失后准备镜像，沙箱守护进程缺少该镜像时才需要宿主副本 |
 
 > `auto` 分支的判定只看「宿主本地有没有这个镜像」，**不再按镜像命名前缀区分**
 > 「平台自建镜像」——前缀机制已下线，`sandbox-platform/` 前缀不再有任何特殊含义。
@@ -549,7 +550,7 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 
 `host` 模式与 `auto` 模式都在创建第 ⑤ 步准备镜像时执行；`host` 强制从宿主注入，
 因此不经镜像代理。该来源随沙箱元数据一起落盘（`SandboxMetadata.image_source`），
-`start` 时按同一来源准备镜像（启动路径不强制要求宿主镜像），
+`start` 仅在确认同名主容器不存在时按同一来源准备镜像，复用原容器时不更新镜像，
 旧的元数据文件没有该字段时按 `auto` 处理。非法取值直接报错，不静默降级。
 
 ### 入参校验
@@ -666,8 +667,8 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 | POST | `/api/sandboxes` | `CreateSandboxRequest` | 201 + `CreateSandboxResponse` | `SandboxService.create` |
 | GET | `/api/sandboxes` | — | `SandboxSummary[]` | `SandboxService.list` |
 | GET | `/api/sandboxes/{name}` | — | `SandboxDetail` | `SandboxService.get` |
-| POST | `/api/sandboxes/{name}/start` | — | `SandboxDetail` | `SandboxService.start` |
-| POST | `/api/sandboxes/{name}/stop` | `StopSandboxRequest`（可省略） | `SandboxDetail` | `SandboxService.stop` |
+| POST | `/api/sandboxes/{name}/start` | — | `SandboxDetail` | `SandboxService.start` 幂等复用同名主容器，仅确认缺失时新建 |
+| POST | `/api/sandboxes/{name}/stop` | `StopSandboxRequest`（可省略） | `SandboxDetail` | `SandboxService.stop` 保留主容器、ID 和可写层 |
 | GET | `/api/sandboxes/{name}/reclaim` | — | `ReclaimPlanModel`（沙箱不存在 → 404） | `SandboxService.reclaim_plan` |
 | DELETE | `/api/sandboxes/{name}` | — | `DeleteSandboxResponse` | `SandboxService.delete` |
 | POST | `/api/sandboxes/{name}/injections/{entry_id}/refresh` | **只有条目标识**（路径参数）；**不接受查询参数、不接受请求体** | **204 无内容** | 注入副本刷新（见第 18 章） |
@@ -714,6 +715,23 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 |---|---|---|---|
 | `stop_dependencies` | `bool` | `true` | 是否一并停止依赖容器（对应命令行 `--keep-dependencies` 的反面） |
 
+**主容器启停**
+
+沙箱不存在时返回 404。对于已有沙箱，`start` 先确保专属守护进程可用。若需启动守护进程，先安装本地合并 CA 束。随后按名称严格探测主容器的完整 ID 和运行状态，任何启动分支都不删除已有主容器。
+
+| 实测主容器状态 | `start` 的处理 |
+|---|---|
+| 已运行 | 同步实际 ID 和 `running`，幂等返回。跳过注入副本检查、共享代理、镜像和网络准备 |
+| 已停止 | 先检查注入副本，再确保共享代理就绪，执行 `docker start <完整 ID>`。沿用原镜像、挂载、环境变量和可写层 |
+| 明确不存在 | 先检查注入副本，再确保共享代理就绪，准备镜像与网络，按已保存的声明执行 `docker run`。新容器无法恢复原可写层 |
+
+平台仅在新建主容器时注入环境变量。复用时不会因配置变化重建，也不会补齐或刷新缓存凭据。删除沙箱或在平台之外删除容器会丢失容器内未挂载的文件，用户声明的宿主挂载源不受影响。
+
+`stop` 只对运行中的主容器执行 `docker stop <完整 ID>`。已停止或确认缺失时跳过主容器停止命令。默认尝试一并停止依赖容器，探测或停止失败记 `ERROR` 并继续处理，不改变 REST 成功结果。`stop_dependencies=false` 跳过依赖停止。转发容器仍联动停止，记录保留。
+
+- Docker 不可达、权限不足或输出无法解析均报错。平台检查建网和启停命令结果，操作后按名称复查。原地启停核对首次探测的 ID，新建核对 `docker run` 返回的完整 ID。同名容器被替换、启动后未运行或停止后仍运行均报错。`LifecycleError` 按 11.4 返回 500。
+- 首次探测就纠正过期元数据。命令失败后尽量复查，复查失败时保留最后确认的状态。确认缺失记为 `stopped` 并保留最后已知 ID。
+
 ### 11.3 响应字段
 
 | 模型 | 字段 | 说明 |
@@ -753,7 +771,7 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 
 | 项 | 口径 |
 |---|---|
-| 代理不可达不降级 | 代理不可达时**一律直接失败，不降级直连**（一期既定原则）：创建 / 启动沙箱时报错，`POST /api/proxy/restart` 报 `restarted=false`。接口层不提供任何绕过代理的开关 |
+| 代理不可达不降级 | 创建沙箱、启动已停止的主容器或补建缺失的主容器都要求代理就绪，失败时不降级直连。已运行的主容器幂等返回，跳过代理检查。`POST /api/proxy/restart` 失败时报告 `restarted=false` |
 | 代理没起来不是接口错误 | `GET /api/proxy/status` 如实回报「不健康」与明细（`healthy=false`、`detail` 给出原因），不报 4xx / 500；状态查询永不抛异常（宿主命令失败、超时、证书读不出来都降级成不健康 + 明细） |
 | 重启失败的返回方式 | `POST /api/proxy/restart` 仍返回 200，用 `restarted=false` 与 `message` 说明结果；失败原因（宿主命令原文）只进服务日志，不回显到响应。失败分支的 `message` 会追加 CA 状态说明（CA 变了但证书链未重装） |
 | CA 指纹变化 | 重启后比对代理 CA 指纹；指纹与重启前不一致时自动为已有沙箱用户重装合并 CA 束（复用 `install_ca_bundle`），并回传 `ca_changed=true` 与 `reinstalled_users` |
@@ -763,7 +781,7 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 | 缓存只增不减 | **不提供任何清理代理缓存的接口**：缓存目录只增不减，`GET /api/proxy/status` 只展示占用字节数 |
 | 不做远程拉取 | **不提供网页拉取镜像的接口**：`GET /api/images` 只实时枚举宿主本地镜像（含用户本地构建、任何仓库都没有的镜像），创建沙箱时只从这份列表里选 |
 
-> **特权端点的风险说明（已收窄）**：`POST /api/proxy/restart` 能打断正在拉镜像的沙箱（代理不可达时创建 / 启动直接失败）。三期起它不再是「未认证的特权端点」——**全部 `/api` 都受令牌保护**（见第 14 章）。但令牌是**单一凭据**：拿到它即拥有平台的全部能力。回环这一跳没有网络边界保护（本机任意进程都能连上端口），但接口仍要求令牌；令牌是唯一准入门槛。
+> **特权端点的风险说明（已收窄）**：`POST /api/proxy/restart` 能打断正在拉镜像的沙箱（代理不可达会影响创建和需要实际启动容器的请求）。三期起它不再是「未认证的特权端点」——**全部 `/api` 都受令牌保护**（见第 14 章）。但令牌是**单一凭据**：拿到它即拥有平台的全部能力。回环这一跳没有网络边界保护（本机任意进程都能连上端口），但接口仍要求令牌；令牌是唯一准入门槛。
 
 
 ---
@@ -1808,15 +1826,15 @@ root 属主排除区，服务用户写不进）。启动幂等：已存在不覆
 
 **令牌轮换**：重写凭据文件即时生效（中间件每请求重读，服务零重启）——旧令牌立即
 401。已注入沙箱内的旧 env 随之失效（`cached-images` 进入 401 降级态：一行中文提示、
-退出码 3、不阻塞拉取）；console 对该沙箱「停止 → 启动」一次即重新注入新值。
+退出码 3、不阻塞拉取）。停止再启动保留原容器的环境，旧令牌不会自动更新。
 
 ### 17.4 部署前提与已知边角
 
 | 项 | 口径 |
 |---|---|
 | **部署前提（已接受）** | 当前部署绑 `0.0.0.0:28642` + LAN IP，端到端可用；仓库单元默认绑 `127.0.0.1:8000`——**部署绑回环时本功能沙箱侧失效**：`cached-images` 连不上端点走降级提示（一行中文、退出码 3、不阻塞后续 `docker pull`），**console 视图不受影响**（视图是服务端自己读自己，不走注入给沙箱的地址） |
-| 可达地址 | 创建 / 启动沙箱时平台强制注入 `SANDBOX_IMAGE_CACHE_URL`（后端可达地址）与 `SANDBOX_IMAGE_CACHE_TOKEN`（受限令牌）两个 env：地址由配置项 `SANDBOX_CONSOLE_SANDBOX_URL` 优先 + 宿主非回环 IPv4 + 实际监听端口自动探测兜底；两者皆不可得 → 跳过注入打日志、**创建不失败**（注入是增益能力，两值不进 metadata） |
-| **CLI 边角（已知）** | CLI 创建 / CLI 直接 `start` 不传注入参数 → 沙箱缺这对 env（`cached-images` 报缺凭据、退出码 2）——行为与现状一致，属已知边角：**console 里对该沙箱执行一次「停止 → 启动」即自愈**（服务端在 start 路径同样递参，核心包重装配容器时平台强制注入） |
+| 注入时机 | 服务端在创建和启动请求中推导缓存地址与令牌。仅新建主容器时注入 `SANDBOX_IMAGE_CACHE_URL` 和 `SANDBOX_IMAGE_CACHE_TOKEN`。地址优先用 `SANDBOX_CONSOLE_SANDBOX_URL`，否则探测宿主非回环 IPv4 与实际监听端口。缺值跳过对应项并记日志，不阻断创建。平台注入值优先且不进元数据 |
+| CLI | CLI 不传这两个参数。已有容器原地启动时保留原值，控制台启停也不会补齐缺失值。缺凭据时 `cached-images` 退出码为 2 |
 | 存量沙箱 | `base:0.4.0` 之前创建的沙箱不带 `cached-images` 命令；**重建至 `base:0.4.2` 后在场**（0.4.1 起消费 tags=only 表格视图，0.4.2 起输出仅表体且命令正常态零追加；重建由用户执行，见 `base-image/README.md` 的存量沙箱口径） |
 
 ### 17.5 示例
@@ -1961,7 +1979,7 @@ helper 调用与失败分类都在核心包里；服务端只做**入参闸门 +
 
 | 项 | 口径 |
 |---|---|
-| 停机沙箱 | **直接拒绝**（400「沙箱未运行，无法刷新副本」）——刷新**不做自动启动**（那会重建容器、违背「不停机」） |
+| 停机沙箱 | 返回 400「沙箱未运行，无法刷新副本」。刷新只适用于运行中的沙箱，不自动启动。启动也不会刷新副本 |
 | 互斥 | 同一沙箱内**刷新之间**互斥，且刷新与该沙箱的**启动 / 停止 / 删除**互斥；冲突**立即被拒**（409，**不排队**）——生命周期操作撞上刷新时同样回 **409**（既有管理面口径） |
 | 鉴权 | 端点挂在 `/api` 前缀下 ⇒ **被 Bearer 令牌中间件自动保护**（**不另写鉴权分支**）：无令牌 / 错令牌 / **只读缓存令牌（`sbxr_`）**一律 **401** |
 | 跨源 | **CORS 白名单零改动**（本轮只用 POST，既有白名单已含） |

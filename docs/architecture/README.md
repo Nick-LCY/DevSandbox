@@ -39,6 +39,7 @@
 | 0027 | [[architecture/decisions/0027-手机工作区导航模型与终端常驻.md\|手机工作区导航模型与终端常驻]] | 已接受 |
 | 0028 | [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md\|图片与 PDF 预览复用鉴权读取与按需渲染]] | 已接受 |
 | 0029 | [[architecture/decisions/0029-PDF连续滚动的有界渲染与内存预算.md\|PDF 连续滚动的有界渲染与内存预算]] | 已接受 |
+| 0030 | [[architecture/decisions/0030-沙箱启动复用已有主容器.md\|沙箱启动复用已有主容器]] | 已接受 |
 
 架构决策清单见 [[architecture/decisions/README.md]]。
 

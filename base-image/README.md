@@ -1,6 +1,6 @@
 # 平台基础镜像 `nicklin9907/sandbox-platform-base`
 
-所有沙箱镜像的唯一底座。只含五样东西：**bash、docker 客户端、通用工具层（9 个包）、纯 bash 入口脚本、`cached-images` 缓存清单命令**，外加一个容器层临时目录 `/workspace`。
+所有沙箱镜像的唯一底座。提供 **bash、docker 客户端、通用工具层（9 个包）、纯 bash 入口脚本、`cached-images` 缓存清单命令**和容器层工作目录 `/workspace`。
 
 不含任何业务运行时（无 node / pnpm / python3 / psql / mc），也不内置任何 volume 挂载点。
 
@@ -29,7 +29,7 @@
 | `/entrypoint.sh` | 入口脚本 | 纯 bash，只依赖 bash 与 docker |
 | `/usr/local/bin/cached-images` | 缓存清单命令（0.4.0 新增） | 纯 bash + curl，零 jq、零 JSON 解析；三态退出码 0 / 2 / 3 |
 | `/etc/bash.bashrc` | 平台注入的 OSC 1337 pwd 上报段 | **追加**在文件末尾（原内容保留）；`bash -i` 起会话时把当前目录以 `ESC ] 1337 ; CurrentDir=<path> BEL` 上报 |
-| `/workspace` | 便捷空目录 | 容器层目录（非 volume），随容器删除而消失 |
+| `/workspace` | 便捷空目录 | 默认写在容器可写层，停止再启动保留文件，删除沙箱时随容器回收 |
 
 镜像内**没有** `/opt/deps/` 目录、**没有** `load-deps.sh` / `fetch-deps.sh`、**没有任何 `.tar` 归档**。
 
@@ -78,9 +78,11 @@ library/python:3.12-slim  5e2bdb1b0d54  43.3MB  2026-11-12 14:33:22
 - **超时封顶**：`--connect-timeout 5 --max-time 10`，任何网络形态下不挂 shell（实测：拒连即刻返回、监听不回包 10 秒封顶）；
 - **凭据形态**：`Authorization: Bearer <受限令牌>`——受限令牌（`sbxr_` 前缀）仅对这一条只读读径有效，由服务端生成与轮换、平台全权管理。
 
-### env 注入与已知边角
+### 缓存环境变量与令牌轮换
 
-两个 env（`SANDBOX_IMAGE_CACHE_URL` = 后端可达地址、`SANDBOX_IMAGE_CACHE_TOKEN` = 受限令牌）由服务端在**创建 / 启动沙箱**时平台强制注入（CLI 创建路径不传参 → 沙箱缺这对 env，属已知边角：console 里对该沙箱执行一次「停止 → 启动」即自愈）。**令牌轮换**（服务端重写凭据文件）后，已注入沙箱内的旧令牌立即 401 → 命令走 ③ 降级态；console 对沙箱重启一次即重新注入新值。
+服务端在创建或启动沙箱时推导 `SANDBOX_IMAGE_CACHE_URL`（后端可达地址）与 `SANDBOX_IMAGE_CACHE_TOKEN`（受限令牌）。仅首次创建或确认主容器缺失后新建时才注入非空值。复用已有容器时，镜像与环境变量保持原样。
+
+CLI 不提供这两个参数。已有容器缺少凭据时，控制台启停也不会补齐，`cached-images` 退出码为 2。服务端轮换令牌后，旧令牌立即失效，命令收到 401 并以退出码 3 降级。停止再启动不会更新旧令牌。
 
 ### 存量沙箱口径（PRD 26）
 
@@ -201,9 +203,9 @@ docker build \
 | 路径 | 约定 | 说明 |
 |------|------|------|
 | `/var/run/docker.sock` | **固定挂载点** | 宿主守护进程套接字挂到这里；docker 客户端默认就找这个路径，用户无需设置 `DOCKER_HOST` |
-| `/workspace` | 容器层临时目录 | **不是** volume，不落宿主机；容器删除即消失。需要持久化就自己把宿主目录挂进来 |
+| `/workspace` | 容器层工作目录 | 未挂载时，停止再启动会复用同一主容器及其文件。删除沙箱或从外部删除容器后，平台无法恢复这些文件。需要跨容器保留时，在创建沙箱时声明宿主目录挂载 |
 
-镜像里除 `/var/run/docker.sock` 外**不预置任何宿主机挂载目标**：没有会话目录、没有代码目录。Dockerfile 无 `VOLUME` 指令，`docker image inspect` 的 `Volumes` 字段为空。其它挂载全部由用户在启动沙箱时显式声明。
+Docker 套接字是唯一固定挂载。Dockerfile 无 `VOLUME` 指令，`docker image inspect` 的 `Volumes` 字段为空。平台不为 `/workspace` 新增卷或迁移文件。用户在创建沙箱时声明的宿主挂载源不随沙箱删除而回收。
 
 运行示例（免 root 守护进程）：
 
@@ -254,7 +256,7 @@ docker build -t my-sandbox:0.1.0 -f ./Dockerfile .
 
 注意：
 
-- 用户镜像里不要再写 `VOLUME` 或预置挂载目标，保持「挂载由启动时声明」的统一约定；
+- 用户镜像里不要写 `VOLUME` 或预置挂载目标，挂载由用户在创建沙箱时声明。
 - 若用户镜像里装了业务运行时（node / python / psql 等），那是用户层的责任，基础镜像本身不含这些；
 - 基础镜像的入口脚本会被继承。若用户镜像要换入口，直接覆盖 `ENTRYPOINT`，但要保留「docker 客户端缺失时以 127 退出」的约定。
 

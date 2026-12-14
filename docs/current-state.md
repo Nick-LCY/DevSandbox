@@ -4,6 +4,8 @@
 
 推送 `vX.Y.Z` tag 即触发软件发布。基础镜像仅通过 `workflow_dispatch` 手动发布，`promote_latest` 默认为 `false`。本轮未发布基础镜像，`BASE_VERSION` 仍为 `0.4.2`，Docker Hub 仅有 `nicklin9907/sandbox-platform-base:0.4.2`，无 `latest`。详见 [[conventions/release-process.md|发布流程与版本记录]]。
 
+**`main` 修复（`5b5288c`）**。[[tasks/start-reuse-container/README.md|沙箱停止再启动]] 在原容器仍在时保留主容器 ID 和未挂载的 `/workspace` 文件。删除沙箱仍回收这些文件。复用容器不会刷新缓存令牌，见 [[architecture/decisions/0030-沙箱启动复用已有主容器.md|ADR 0030]]。[[tasks/start-reuse-container/02-documentation.md|三个模块的启停说明]] 已同步。定向验证通过，全量 e2e 未运行。
+
 ## 已知风险（不阻塞）
 
 - **iOS Safari 终端**。暂无可用设备，以下三项待真机验证。

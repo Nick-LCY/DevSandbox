@@ -196,14 +196,14 @@ xterm 的状态机负责跨帧序列边界（一条 OSC 序列可能被拆到两
 
 - base image 的 Dockerfile **新增** `ENV LANG=C.UTF-8` 与 `ENV LC_ALL=C.UTF-8`（**纯新增**——现状 Dockerfile **一条 ENV 都没有**，容器内 locale 处于**未定义态**）；
 - 这与看板 TODO「**终端中文间歇乱码**」的排查方向②「**容器内 locale 非 UTF-8**」直接相关——该项**落地后该 TODO 不自动关闭**，**以实测观察是否收敛为准**。
-- 此外，容器创建时平台**强制注入** `LANG` / `LC_ALL` = `C.UTF-8`（**平台值优先**于用户同名 env，与 `SANDBOX_NETWORK` 同口径，覆盖创建与重启两条路径）——镜像 ENV 是基础层，平台注入是强制层，防止用户 env 静默把 locale 打回非 UTF-8。
+- 此外，容器创建时平台**强制注入** `LANG` / `LC_ALL` = `C.UTF-8`（**平台值优先**于用户同名 env，与 `SANDBOX_NETWORK` 一样，仅在新建主容器时注入）——镜像 ENV 是基础层，平台注入是强制层，防止用户 env 静默把 locale 打回非 UTF-8。
 
 **② 创建沙箱容器时注入 `SANDBOX_NETWORK`**
 
 - **值 = 实际生效的 docker 网络名**：默认 `<沙箱名>-net`；**用户创建时指定了自定义网络则取用户指定值**——**绝不能字符串拼 `<沙箱名>-net`**；
 - **用途**：沙箱内挂载了**自己用户的 rootless docker 套接字**、镜像里有 **docker CLI**，内部 `docker run --network "$SANDBOX_NETWORK"` 即可与**沙箱容器、转发容器同网按名互访**；
 - **注入机制**：`SANDBOX_NETWORK` 是**容器内变量**（与既有终端会话 exec 注入的 `SANDBOX_TERMINAL_SESSION` **命名风格一致**），**不是宿主平台参数**（平台参数前缀是 `SANDBOX_PLATFORM_*`）；建议注入在**容器运行的 env 合并处**、**不写入 metadata、不经 API 响应掩码**；
-- **创建与重启两条路径都要覆盖**，**核心包单测齐备**。
+- 按 [[architecture/decisions/0030-沙箱启动复用已有主容器.md|ADR 0030]]，首次创建与确认主容器缺失后新建时注入。已有容器停止再启动沿用原环境。
 
 **ADR 0004 修订范围的扩大**：[[architecture/decisions/0004-镜像契约与默认沙箱镜像.md|ADR 0004]] §3「运行时极简」写有「沙箱启动即一个 bash，不加载任何 profile 脚本；不能靠 shell 初始化脚本注入环境变量与别名」。原任务 08 已计划为 bashrc 的 PS1 注入**追加一条 ADR 修订行**——本轮**修订范围扩大**：**PS1 注入**与 **Dockerfile 新增 ENV 指令**两条都要由该修订行覆盖（修订行由**任务 08** 统一落，历史表述不改写）。
 
@@ -268,7 +268,7 @@ xterm 的状态机负责跨帧序列边界（一条 OSC 序列可能被拆到两
 ### 镜像与环境（ENV）
 
 - [x] **ENV-01** base image 的 Dockerfile 含 **`ENV LANG=C.UTF-8`** 与 **`ENV LC_ALL=C.UTF-8`** 两条；镜像**版本 bump** 且**构建通过**、`verify.sh` **判定通过**；用新镜像起的沙箱里，**交互 shell 内实测** `LANG` / `LC_ALL` 均为 `C.UTF-8`。——**证据（既有落档 + 真机旁证）**：02 轮 Dockerfile `ENV LANG/LC_ALL=C.UTF-8`（L50-51）+ bump / `verify.sh` 通过（commit `3708d26`）；真机旁证：08 轮 e2e 全程跑 `0.3.1`。
-- [x] **ENV-02** 平台创建的沙箱容器 env 含 **`SANDBOX_NETWORK=<实际生效网络名>`**（默认 `<沙箱名>-net`；**用户指定自定义网络时取自定义值**）；该值**不写入 metadata、不经 API 响应掩码**；**创建与重启两条路径**均有**核心包单测**覆盖。——**证据（单测）**：核心 `test_network_env.py`（429 全绿内）——创建 / 重启双路径。
+- [x] **ENV-02** 平台创建的沙箱容器 env 含 **`SANDBOX_NETWORK=<实际生效网络名>`**（默认 `<沙箱名>-net`；**用户指定自定义网络时取自定义值**）；该值**不写入 metadata、不经 API 响应掩码**；原验收的创建与重启双路径属于当时的实现。现行 `test_network_env.py` 覆盖首次创建和启动时确认容器缺失后新建的注入行为。
 
 ### 验收与文档（QA）
 
