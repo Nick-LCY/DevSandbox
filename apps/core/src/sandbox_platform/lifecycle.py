@@ -1233,19 +1233,18 @@ class SandboxService:
 
         container = metadata.container_name
         state = self._inspect_and_sync(daemon, metadata)
+        expected_id = state[0] if state is not None else None
         if state is not None and state[1]:
             return metadata
 
-        expected_id = None
         try:
             self._ensure_staged_files_exist(metadata.files)
             self._ensure_proxy_ready("启动沙箱", user)
-            if state is None:
+            if expected_id is None:
                 expected_id = self._create_missing_container(
                     daemon, metadata, image_cache_url, image_cache_token
                 )
             else:
-                expected_id = state[0]
                 result = daemon.start_container(expected_id)
                 if not result.ok:
                     raise LifecycleError("启动沙箱", f"启动沙箱容器失败：{result.output.strip()}")

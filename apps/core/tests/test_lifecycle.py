@@ -743,6 +743,22 @@ def test_replacement_during_main_command(service, lifecycle_daemon, monkeypatch,
     service.forwards.stop_for_sandbox.assert_not_called()
 
 
+def test_start_reports_replacement_during_failed_proxy_setup(service, lifecycle_daemon, monkeypatch):
+    daemon = lifecycle_daemon
+    original = _seed(service, daemon, running=False)
+
+    def fail_proxy(step, user):
+        daemon.replace(True)
+        raise LifecycleError(step, "代理准备失败")
+
+    monkeypatch.setattr(service, "_ensure_proxy_ready", fail_proxy)
+    with pytest.raises(LifecycleError, match="同名容器冲突.*ID 已变化"):
+        service.start("demo")
+    persisted = service.get("demo")
+    assert persisted.container_id == daemon.current_id != original
+    assert persisted.state == "running" and daemon.targets == []
+
+
 def test_stale_state_corrected_before_failed_precheck(service, lifecycle_daemon):
     daemon = lifecycle_daemon
     _seed(service, daemon, missing_file=True)
