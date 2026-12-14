@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -221,24 +221,80 @@ export function TerminalView({
   const [stickyModifiers, setStickyModifiers] = useState<StickyTerminalModifiers>(() =>
     resetStickyTerminalModifiers(),
   );
-  const keyboardOpen = useKeyboardOpen(mobile);
-  const toggleKeyboard = useCallback(() => {
-    const term = termRef.current;
-    if (!term) {
+  const getKeyboardInput = useCallback(() => termRef.current?.textarea, []);
+  const {
+    open: keyboardVisible,
+    pressed: keyboardOpen,
+    requestOpen,
+    reset: resetKeyboard,
+    sync: syncKeyboard,
+    syncInputMode,
+  } = useKeyboardOpen(mobile && active, getKeyboardInput);
+  const keyboardOperation = useRef(0);
+  const keyboardFrame = useRef<number | null>(null);
+  const cancelKeyboardFocus = useCallback(() => {
+    if (keyboardFrame.current !== null) {
+      window.cancelAnimationFrame(keyboardFrame.current);
+      keyboardFrame.current = null;
+    }
+  }, []);
+  const applyKeyboardClosedMode = useCallback((input: HTMLTextAreaElement) => {
+    cancelKeyboardFocus();
+    resetKeyboard();
+    syncInputMode(input);
+  }, [cancelKeyboardFocus, resetKeyboard, syncInputMode]);
+
+  // 连接常驻，握手时读取最新布局，避免因移动端断点变化重建 WebSocket。
+  const onReconnected = useEffectEvent((term: Terminal, operationAtDisconnect: number) => {
+    const input = term.textarea;
+    if (!mobile || termRef.current !== term || !input) return;
+    if (keyboardOperation.current !== operationAtDisconnect) {
+      // 断线期间用户已操作过开关，保留当前焦点和待执行的聚焦帧。
+      syncInputMode(input);
       return;
     }
-    if (keyboardOpen) {
+    applyKeyboardClosedMode(input);
+    if (document.activeElement === input) term.blur();
+  });
+  const toggleKeyboard = useCallback(() => {
+    const term = termRef.current;
+    const input = term?.textarea;
+    if (!term || !input) return;
+    keyboardOperation.current += 1;
+    // 已显示时重读高度，覆盖系统已收起但 resize 尚未送达的情况。
+    if ((keyboardOpen && !keyboardVisible) || syncKeyboard()) {
+      applyKeyboardClosedMode(input);
       term.blur();
-    } else {
-      term.focus();
+      return;
     }
-  }, [keyboardOpen]);
+
+    // iOS 需要先失焦再聚焦。等 focusout 复位后才登记这次打开意图。
+    const refocus = document.activeElement === input;
+    if (refocus) term.blur();
+    requestOpen();
+    const focusInput = () => {
+      syncInputMode(input);
+      term.focus();
+      syncKeyboard();
+    };
+    if (refocus) {
+      keyboardFrame.current = window.requestAnimationFrame(() => {
+        keyboardFrame.current = null;
+        if (termRef.current !== term || term.textarea !== input || !input.isConnected) return;
+        if (document.activeElement !== document.body && document.activeElement !== input) {
+          applyKeyboardClosedMode(input);
+          return;
+        }
+        focusInput();
+      });
+    } else {
+      focusInput();
+    }
+  }, [keyboardOpen, keyboardVisible, applyKeyboardClosedMode, requestOpen, syncKeyboard, syncInputMode]);
   /** 重新量尺寸的入口（连接 effect 闭包里的 `safeFit`）：断开后置 null。 */
   const refitRef = useRef<(() => void) | null>(null);
   /** 统一的去抖量尺寸入口；ResizeObserver 与 visualViewport 共用。 */
   const scheduleFitRef = useRef<(() => void) | null>(null);
-  /** 聚焦的入口（连接 effect 闭包里的 `term.focus()`）：断开后置 null。 */
-  const focusRef = useRef<(() => void) | null>(null);
   /** 上一次生效的可见性（判断 false → true 的那一跳）。 */
   const wasActiveRef = useRef(active);
   /**
@@ -248,8 +304,8 @@ export function TerminalView({
    * 内容已经变了。记「距底部行数」才能跟住原来那段输出。
    */
   const scrollRef = useRef<number | null>(null);
-  /** 已消费到的焦点回填请求序号（一次请求只回填一次）。 */
-  const consumedFocusRef = useRef(0);
+  /** 区分同一次挂载中尚未执行的聚焦请求和已完成或属于旧实例的请求。 */
+  const focusRequestRef = useRef({ id: 0, sessionId, retryToken, completed: true });
   const { show } = useToast();
   /** 反馈接口走引用：换身份时不重建终端连接。 */
   const showRef = useRef(show);
@@ -277,20 +333,23 @@ export function TerminalView({
 
     let disposed = false;
     let attempt = 0;
+    let operationAtDisconnect: number | null = null;
     let finished = false;
     let gaveUp = false;
     let retryTimer: number | null = null;
     let stableTimer: number | null = null;
     let socket: WebSocket | null = null;
+    /** 每条连接发完 attach 和首帧 resize 后，才放行输入和后续尺寸变化。 */
+    let attachSent = false;
 
     /**
      * 统一的终端输入发送入口。
      *
-     * xterm 的 onData、Shift+Enter 映射与 OSC 52 查询响应都走这里；未连接时
-     * 静默丢弃，避免任何路径在 socket 未 OPEN 时直接发送。
+     * xterm 的 onData、Shift+Enter 映射与 OSC 52 查询响应都走这里。
+     * 握手前的输入（包括 DEC 1004 焦点上报）直接丢弃，不在重连后重放。
      */
     const sendInput = (data: string): void => {
-      if (!socket || socket.readyState !== WebSocket.OPEN) {
+      if (!attachSent || !socket || socket.readyState !== WebSocket.OPEN) {
         return;
       }
       socket.send(new TextEncoder().encode(data));
@@ -299,14 +358,6 @@ export function TerminalView({
     /** 上一条票据失败的提示键（同一句不重复弹）。 */
     let lastTicketFailureKey = '';
 
-    /**
-     * attach 帧发过了吗（每条连接各自一份）。
-     *
-     * **attach 必须是第一个控制帧**：服务端拿它对齐尺寸，再导出屏幕快照。
-     * 在这之前发出去的 resize 帧一律空转（否则尺寸帧会抢在 attach 前面到，
-     * 服务端会先按旧尺寸改一轮）。
-     */
-    let attachSent = false;
     /**
      * 本次连接收到的快照分片（按序号累积）。
      *
@@ -352,8 +403,7 @@ export function TerminalView({
       isAlive: () => !disposed,
     };
     onPasteHandle?.(sessionId, pasteHandle);
-    // 实例入口：可见性切换（refit）与焦点回填（focus）都在 effect 之外发生，
-    // 通过这三个引用拿到连接闭包里的能力。
+    // 可见性切换与焦点回填在连接 effect 外发生，需要核对实例身份。
     termRef.current = term;
     // 连接生命周期外也复用组件级 reset：按键序列结束时只在 pointerup / cancel / capture 丢失处复位。
     virtualKeyHandlerRef.current = (
@@ -369,9 +419,6 @@ export function TerminalView({
           applicationCursorKeysMode: term.modes.applicationCursorKeysMode,
         }),
       );
-    };
-    focusRef.current = (): void => {
-      term.focus();
     };
 
     /**
@@ -807,6 +854,8 @@ export function TerminalView({
       if (disposed || finished || gaveUp) {
         return;
       }
+      // 连续取票或握手失败时保留首次断线的序号。
+      operationAtDisconnect ??= keyboardOperation.current;
       attempt += 1;
       if (attempt >= MAX_RECONNECT_FAILURES) {
         // 连续失败到上限：停掉自动重连，改由用户点「重试」手动触发。
@@ -936,14 +985,17 @@ export function TerminalView({
             const cols = term.cols;
             const rows = term.rows;
             if (socket && socket.readyState === WebSocket.OPEN) {
-              // 标记置位与真正的发送放在同一个分支里：连接不是 OPEN 时什么都没发
-              // 出去，不能把「已发」先记上（否则尺寸帧会在没 attach 的连接上空转）。
-              attachSent = true;
               // **attach 必须是第一个控制帧**：报自己的窗口大小，
               // 服务端据此对齐会话尺寸，再导出屏幕快照。
               socket.send(encodeAttach(cols, rows));
               // 第二帧 resize：兼容旧后端（它不认 attach，只会处理 resize）。
               socket.send(encodeResize(cols, rows));
+              attachSent = true;
+              // DEC 1004 下 blur 会同步发送 ESC[O，要等 attach 和 resize 发完。
+              if (operationAtDisconnect !== null) {
+                onReconnected(term, operationAtDisconnect);
+                operationAtDisconnect = null;
+              }
               // 降级兜底：窗口内没等到快照分片就补两步 resize（旧后端 / 模拟器关闭）。
               scheduleSnapshotFallback();
             }
@@ -1041,7 +1093,8 @@ export function TerminalView({
 
     const dataDisposable = term.onData((data: string) => {
       const modifiers = stickyModifiersRef.current;
-      if (!hasStickyTerminalModifiers(modifiers)) {
+      // onData 也承载鼠标、焦点、粘贴和终端应答。只有单个可打印码点消费粘滞键。
+      if (!hasStickyTerminalModifiers(modifiers) || !/^[\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]$/u.test(data)) {
         sendInput(data);
         return;
       }
@@ -1109,9 +1162,22 @@ export function TerminalView({
       virtualKeyHandlerRef.current = null;
       resetStickyModifiers();
       refitRef.current = null;
-      focusRef.current = null;
+      scrollRef.current = null;
     };
   }, [resetStickyModifiers, sessionId, retryToken]);
+
+  // 跟随 term.open 后的实例和手机布局切换，避免仅因断点变化而重建连接。
+  useEffect(() => {
+    const input = termRef.current?.textarea;
+    if (!input) return undefined;
+    if (!mobile) {
+      // 常驻实例切回桌面时恢复 xterm 的默认行为。
+      if (input.inputMode === 'none') input.removeAttribute('inputmode');
+      return undefined;
+    }
+    applyKeyboardClosedMode(input);
+    return cancelKeyboardFocus;
+  }, [mobile, active, sessionId, retryToken, applyKeyboardClosedMode, cancelKeyboardFocus]);
 
   /**
    * CSS 变量变化通常会触发终端挂载盒的 ResizeObserver；这里再直接订阅
@@ -1246,11 +1312,7 @@ export function TerminalView({
         // 功能键条 / 语音浮层等路径不捕获，也不接管本次手势。
         return;
       }
-      // Mobile terminal taps are input-surface gestures, not a request to open
-      // the software keyboard. Preventing the compatibility mouse event here
-      // keeps xterm from focusing its helper textarea; scrolling still uses
-      // the pointer state machine below.
-      event.preventDefault();
+      // 保留浏览器生成的鼠标事件，让 xterm 处理单击。软键盘由 inputmode 控制。
       const transition = transitionTerminalPointer(pointerState, {
         type: 'start',
         point: { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY },
@@ -1359,12 +1421,11 @@ export function TerminalView({
       return;
     }
     // 变可见：rAF 里等布局落定（display:none → block 的那一帧）再量尺寸。
-    window.requestAnimationFrame(() => {
-      const term = termRef.current;
+    const term = termRef.current;
+    if (!term) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (termRef.current !== term) return;
       refitRef.current?.();
-      if (!term) {
-        return;
-      }
       const fromBottom = scrollRef.current;
       if (fromBottom === null) {
         return;
@@ -1384,7 +1445,8 @@ export function TerminalView({
       }
       scrollRef.current = null;
     });
-  }, [active]);
+    return () => window.cancelAnimationFrame(frame);
+  }, [active, sessionId, retryToken]);
 
   /**
    * 焦点回填：**按请求序号消费**。
@@ -1392,20 +1454,25 @@ export function TerminalView({
    * - 序号 >0 且与上次消费到的不同 ⇒ 消费一次（一次请求只回填一次）；
    * - 只在**可见**时回填：隐藏的终端抢焦点是错的；
    * - rAF：等布局落定再聚焦（xterm 的 helper 文本框此刻才在正确的位置）；
-   * - 重连 / 重试不重放旧请求（依赖项里没有 `retryToken`）。
+   * - 实例重建时取消待执行帧，已消费的请求不在新实例上重放。
    */
   useEffect(() => {
-    if (focusRequestId <= 0 || focusRequestId === consumedFocusRef.current) {
-      return;
-    }
-    if (!active) {
-      return;
-    }
-    consumedFocusRef.current = focusRequestId;
-    window.requestAnimationFrame(() => {
-      focusRef.current?.();
+    const term = termRef.current;
+    if (focusRequestId <= 0 || !active || !term) return;
+    const previous = focusRequestRef.current;
+    // StrictMode 会在首帧前清理并重跑 effect，同一会话、同一次重试可补排未执行的帧。
+    if (previous.id === focusRequestId && (
+      previous.completed || previous.sessionId !== sessionId || previous.retryToken !== retryToken
+    )) return;
+    const request = { id: focusRequestId, sessionId, retryToken, completed: false };
+    focusRequestRef.current = request;
+    const frame = window.requestAnimationFrame(() => {
+      if (termRef.current !== term) return;
+      request.completed = true;
+      term.focus();
     });
-  }, [focusRequestId, active]);
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusRequestId, active, sessionId, retryToken]);
 
   /*
    * xterm-screen 的 min-content 宽度会随 fit 后的列数变化；终端栈到分屏容器的

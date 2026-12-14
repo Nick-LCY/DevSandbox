@@ -51,6 +51,7 @@ import { clearTerminalSessions, createSandbox, listSandboxes } from '../helpers/
 import { gotoDetail } from '../helpers/console';
 import { readFixtures } from '../helpers/sandbox';
 import {
+  MODE_MARK,
   countTerminalMatches,
   expectTerminalConnected,
   expectTerminalMatches,
@@ -59,6 +60,7 @@ import {
   openTerminal,
   pasteIntoTerminal,
   selectTerminal,
+  startCatVWithMode,
   surfaceOf,
   typeInTerminalWithoutClick,
 } from '../helpers/terminal';
@@ -67,14 +69,6 @@ import {
 const SANDBOX_NAME = 'acc-snapshot';
 /** 平台基础镜像（宿主已有）：本用例只关心终端现场，不依赖任何个人镜像。 */
 const IMAGE = 'nicklin9907/sandbox-platform-base:0.3.0';
-
-/**
- * 后台进程打出来的「模式序列已送达」记号。
- *
- * 它紧跟在模式序列**之后**写进 PTY：xterm 按字节顺序处理，记号出现在屏幕上
- * 时，模式序列早已被解析 ⇒ 模式确已生效（而不是「printf 敲进去了」）。
- */
-const MODE_MARK = 'ACC_MODE_MARK';
 
 /**
  * 被验的那条会话（建一次就复用：每个沙箱的终端会话数有上限，5 个）。
@@ -120,41 +114,6 @@ async function resetTerminal(page: Page, sessionId: string): Promise<void> {
   await page.waitForTimeout(500);
   await typeInTerminalWithoutClick(page, sessionId, "printf '\\033c'");
   await page.waitForTimeout(1000);
-}
-
-/**
- * 让容器内跑起 `cat -v`（非 canonical、不回显），并**由后台进程**打开终端模式。
- *
- * 为什么要后台开模式：bash 的 readline 在**提交命令行的那一刻**会发一包
- * `ESC[?2004l`（关掉括号粘贴，免得命令自己的输出被裹进去）——前台
- * `printf '\033[?2004h'` 开出来的模式当场就被它关掉了。后台进程等 readline
- * 退场（前台命令已经跑起来）之后再开，才是真的开着。
- *
- * 这一条同时给出两个可靠的判据（**不用**「屏幕上出现命令原文」那种弱判据——
- * 命令回显在命令执行前就有，那时 `cat -v` 还没进前台）：
- *
- * ① **模式序列已送达**：`ACC_MODE_MARK` 紧跟在模式序列后面写进 PTY，
- *    xterm 按字节顺序处理 ⇒ 记号上屏时模式已生效；
- * ② **`cat -v` 真在前台**：后台进程顺手发一包 DA1 探测（`ESC [ c`），
- *    xterm 的应答（`ESC [ ? 1 ; 2 c`）是写进 **PTY 输入** 的，只有**前台
- *    进程**能读到它并显示出来 ⇒ 屏幕上出现 `1;2c` 就证明前台是 `cat -v`
- *    （canonical 模式下应答会卡在 tty 的行缓冲里，压根不会上屏）。
- *
- * @param modeArg 交给容器内 `printf` 的模式序列（shell 记法，如 `\033[?2004h`）。
- */
-async function startCatVWithMode(
-  page: Page,
-  sessionId: string,
-  modeArg: string,
-): Promise<void> {
-  const command =
-    `(sleep 1; printf '${modeArg}'; printf '${MODE_MARK}'; printf '\\033[c') ` +
-    '& stty -icanon -echo; cat -v';
-  await typeInTerminalWithoutClick(page, sessionId, command);
-  // ① 模式序列已送达（记号在它后面 ⇒ 模式已生效）
-  await expectTerminalMatches(page, sessionId, new RegExp(MODE_MARK), 60_000);
-  // ② cat -v 真在前台（DA1 的应答只有前台进程读得到）
-  await expectTerminalMatches(page, sessionId, /1;2c/, 60_000);
 }
 
 /**

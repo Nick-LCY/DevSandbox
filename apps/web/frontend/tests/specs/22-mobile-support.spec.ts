@@ -11,11 +11,13 @@ import { randomUUID } from 'node:crypto';
 import { devices, expect, test, type Page } from '@playwright/test';
 
 import { clearTerminalSessions, createSandbox, deleteSandbox, listSandboxes } from '../helpers/api';
+import { fileRow } from '../helpers/file-pane';
 import {
-  expectTerminalConnected,
+  expectTerminalMatches,
   expectTerminalText,
-  openTerminal,
+  startCatVWithMode,
   surfaceOf,
+  terminalText,
   typeInTerminal,
 } from '../helpers/terminal';
 
@@ -27,22 +29,16 @@ let sandboxClaimed = false;
 // 移动能力只在本文件局部覆盖，不新增 Playwright project，避免桌面 spec 重跑一遍。
 test.use({ ...devices['Pixel 7'], hasTouch: true });
 
-async function openSandboxRoute(page: Page): Promise<void> {
+async function openMobileTerminal(page: Page): Promise<string> {
   await page.goto(`/#/sandboxes/${encodeURIComponent(SANDBOX_NAME)}`);
   await expect(page.getByTestId('page-sandbox-detail-terminal-panel')).toBeVisible();
-  await expect
-    .poll(
-      async () => await page.getByTestId('page-sandbox-detail-terminal-new-button').isEnabled(),
-      { timeout: 30_000, message: '移动工作台没有等到运行中的沙箱终端入口' },
-    )
-    .toBe(true);
-}
-
-async function openMobileTerminal(page: Page): Promise<string> {
-  await openSandboxRoute(page);
-  const sessionId = await openTerminal(page);
-  await expectTerminalConnected(page);
-  await expect(surfaceOf(page, sessionId)).toBeVisible();
+  // 每条用例已清空会话。手机端没有桌面标签条的新建按钮和连接状态文案。
+  await page.getByTestId('page-sandbox-detail-terminal-empty-create-button').click();
+  const surface = page.getByTestId('page-sandbox-detail-terminal-surface');
+  await expect(surface).toBeVisible();
+  await expect(surface.locator('.xterm-rows')).toHaveText(/\S/, { timeout: 60_000 });
+  const sessionId = await surface.getAttribute('data-session-id');
+  if (!sessionId) throw new Error('终端没有会话标识');
   return sessionId;
 }
 
@@ -68,63 +64,18 @@ async function setSimulatedKeyboardViewport(page: Page, height: number): Promise
   }, height);
 }
 
-/**
- * 在真实浏览器 DOM 上派发 TouchEvent，走产品的捕获阶段触摸状态机。
- * 这覆盖可模拟的触摸路径，不把合成事件扩展解释为 iOS 或 Android 真机表现。
- */
-async function dispatchTouchSwipe(
-  page: Page,
-  sessionId: string,
-  points: Array<{ x: number; y: number }>,
-): Promise<void> {
-  await page.evaluate(
-    ({ sessionId: currentSessionId, points: touchPoints }) => {
-      const surface = document.querySelector<HTMLElement>(
-        `[data-testid="page-sandbox-detail-terminal-surface"][data-session-id="${CSS.escape(currentSessionId)}"]`,
-      );
-      const target = surface?.querySelector<HTMLElement>('.xterm');
-      if (!target) {
-        throw new Error('找不到移动终端的 xterm 触摸目标');
-      }
-
-      const makeTouch = (point: { x: number; y: number }): Touch =>
-        new Touch({
-          identifier: 1,
-          target,
-          clientX: point.x,
-          clientY: point.y,
-          screenX: point.x,
-          screenY: point.y,
-          pageX: point.x,
-          pageY: point.y,
-        });
-      const dispatch = (
-        type: 'touchstart' | 'touchmove' | 'touchend',
-        active: Touch[],
-        changed: Touch[],
-      ): void => {
-        target.dispatchEvent(
-          new TouchEvent(type, {
-            bubbles: true,
-            cancelable: true,
-            touches: active,
-            changedTouches: changed,
-            targetTouches: active,
-          }),
-        );
-      };
-
-      const first = makeTouch(touchPoints[0]);
-      dispatch('touchstart', [first], [first]);
-      for (const point of touchPoints.slice(1)) {
-        const next = makeTouch(point);
-        dispatch('touchmove', [next], [next]);
-      }
-      const last = makeTouch(touchPoints[touchPoints.length - 1]);
-      dispatch('touchend', [], [last]);
-    },
-    { sessionId, points },
-  );
+/** 由 Chromium 生成真实指针流，覆盖指针捕获与拖动中的事件重定向。 */
+async function dispatchTouchSwipe(page: Page, points: Array<{ x: number; y: number }>): Promise<void> {
+  const client = await page.context().newCDPSession(page);
+  try {
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [points[0]] });
+    for (const point of points.slice(1)) {
+      await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
+    }
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally {
+    await client.detach();
+  }
 }
 
 test.describe('手机端支持主验收', () => {
@@ -178,11 +129,12 @@ test.describe('手机端支持主验收', () => {
     expect(tabsBox).not.toBeNull();
     expect(surfaceBox).not.toBeNull();
     expect(topBarBox!.height).toBeCloseTo(44, 0);
-    // Pixel 7 的设备像素取整可能把 CSS 42px 渲染为 41px；允许单像素光栅误差。
-    expect(tabsBox!.height).toBeGreaterThanOrEqual(41);
-    expect(tabsBox!.height).toBeLessThanOrEqual(43);
-    expect(surfaceBox!.y).toBeGreaterThanOrEqual(topBarBox!.y + 42 + 40);
-    expect(surfaceBox!.y + surfaceBox!.height).toBeCloseTo(shellBox!.y + shellBox!.height, 0);
+    expect(tabsBox!.height).toBeCloseTo(44, 0);
+    expect(surfaceBox!.y).toBeGreaterThanOrEqual(tabsBox!.y + tabsBox!.height);
+    const barBox = await page.getByTestId('terminal-key-bar').boundingBox();
+    expect(barBox).not.toBeNull();
+    expect(surfaceBox!.y + surfaceBox!.height).toBeCloseTo(barBox!.y, 0);
+    expect(barBox!.y + barBox!.height).toBeCloseTo(shellBox!.y + shellBox!.height, 0);
 
     await expect(page.getByTestId('page-layout-sidebar')).toHaveCount(0);
     await expect(page.getByTestId('page-file-pane')).toHaveCount(0);
@@ -192,7 +144,9 @@ test.describe('手机端支持主验收', () => {
     const terminalTab = page.getByTestId('page-mobile-workspace-tabs-current');
     const terminalTabBox = await terminalTab.boundingBox();
     expect(terminalTabBox).not.toBeNull();
-    expect(terminalTabBox!.height).toBeGreaterThanOrEqual(32);
+    // 当前会话标题是只读文本，三个可操作按钮单独检查触控尺寸。
+    expect(terminalTabBox!.y).toBeGreaterThanOrEqual(tabsBox!.y);
+    expect(terminalTabBox!.y + terminalTabBox!.height).toBeLessThanOrEqual(tabsBox!.y + tabsBox!.height);
     await assertMinimumTargetSize(page, 'page-mobile-workspace-tabs-main');
     await assertMinimumTargetSize(page, 'page-mobile-workspace-tabs-secondary');
     await assertMinimumTargetSize(page, 'page-mobile-workspace-tabs-picker');
@@ -398,11 +352,24 @@ test.describe('手机端支持主验收', () => {
       .toBeGreaterThan(0);
   });
 
-  test('功能键条静态布局：375px 下十键两行五列、开关居中且不遮终端末行', async ({ page }) => {
+  test('终端单击与功能键条：375px 下十键两行五列、整行开关居中且不遮终端末行', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     const sessionId = await openMobileTerminal(page);
-    // 只模拟 visualViewport 缩减来触发键盘态；不弹出真实软键盘。
+    const surface = surfaceOf(page, sessionId);
+    const input = surface.locator('.xterm-helper-textarea');
+    const toggle = page.getByTestId('page-terminal-keyboard-toggle');
+    await expect(toggle).toHaveAccessibleName('软键盘');
+    await expect(input).toHaveAttribute('inputmode', 'none');
+    await input.blur();
+    await surface.locator('.xterm-screen').tap();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveAttribute('inputmode', 'none');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await toggle.tap();
+    await expect(input).toBeFocused();
+    await expect(input).not.toHaveAttribute('inputmode', 'none');
     await setSimulatedKeyboardViewport(page, 300);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 
     const keyBar = page.getByTestId('terminal-key-bar');
     await expect(keyBar).toBeVisible();
@@ -412,46 +379,82 @@ test.describe('手机端支持主验收', () => {
       ),
     ).toHaveLength(5);
     const keyButtons = keyBar.locator('button[data-testid^="terminal-key-"]');
-    expect(await keyButtons.evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))).toEqual([
-      'Esc',
-      'Ctrl',
-      'Shift',
-      'Tab',
-      '退格',
-      '←',
-      '↓',
-      '↑',
-      '→',
-      'Enter',
-    ]);
-    await expect(keyButtons).toHaveCount(10);
-    for (const button of await keyButtons.all()) {
+    const keyNames = [
+      'Esc', 'Ctrl', 'Shift', 'Tab', '退格',
+      '左方向键', '下方向键', '上方向键', '右方向键', 'Enter',
+    ];
+    await expect(keyButtons).toHaveCount(keyNames.length);
+    for (const [index, name] of keyNames.entries()) {
+      const button = keyButtons.nth(index);
+      await expect(button).toHaveAccessibleName(name);
       const box = await button.boundingBox();
       expect(box).not.toBeNull();
       expect(box!.width).toBeGreaterThanOrEqual(32);
-      expect(box!.height).toBeGreaterThanOrEqual(32);
+      expect(box!.height).toBeGreaterThanOrEqual(40);
     }
     expect(await keyButtons.evaluateAll((buttons) => {
       const rows = new Set(buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
       return rows.size;
     })).toBe(2);
 
-    const toggle = page.getByTestId('page-terminal-keyboard-toggle');
-    await expect(toggle).toBeVisible();
-    await assertMinimumTargetSize(page, 'page-terminal-keyboard-toggle');
+    const first = await keyButtons.first().boundingBox();
+    const last = await keyButtons.last().boundingBox();
+    expect(first).not.toBeNull();
+    expect(last).not.toBeNull();
     const keyBarBox = await keyBar.boundingBox();
     const toggleBox = await toggle.boundingBox();
     const surfaceBox = await surfaceOf(page, sessionId).boundingBox();
     expect(keyBarBox).not.toBeNull();
     expect(toggleBox).not.toBeNull();
     expect(surfaceBox).not.toBeNull();
-    expect(toggleBox!.x + toggleBox!.width / 2).toBeCloseTo(
-      keyBarBox!.x + keyBarBox!.width / 2,
-      0,
+    expect(toggleBox!.height).toBeGreaterThanOrEqual(40);
+    expect(toggleBox!.x).toBeCloseTo(first!.x, 0);
+    expect(toggleBox!.x + toggleBox!.width).toBeCloseTo(last!.x + last!.width, 0);
+    expect(toggleBox!.y).toBeGreaterThanOrEqual(keyBarBox!.y);
+    expect(toggleBox!.y + toggleBox!.height).toBeLessThanOrEqual(first!.y);
+    const icons = await toggle.locator('svg').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { left, right, top, height } = node.getBoundingClientRect();
+        return { left, right, top, height };
+      }),
     );
-    // 键区的正常流布局在终端表面之后；胶囊的视觉凸出不侵入终端末行。
+    expect(icons).toHaveLength(2);
+    expect(icons[0].right).toBeLessThan(icons[1].left);
+    // 箭头过渡时外接矩形会变宽，按两个图标的中心点计算整组中心。
+    const centerX = (icons[0].left + icons[0].right + icons[1].left + icons[1].right) / 4;
+    expect(centerX).toBeCloseTo(toggleBox!.x + toggleBox!.width / 2, 0);
+    for (const icon of icons) {
+      expect(icon.top + icon.height / 2).toBeCloseTo(toggleBox!.y + toggleBox!.height / 2, 0);
+    }
     expect(keyBarBox!.y).toBeGreaterThanOrEqual(surfaceBox!.y + surfaceBox!.height);
-    await expect(surfaceOf(page, sessionId)).toBeVisible();
+    await expect.poll(async () => {
+      const lastRow = await surface.locator('.xterm-rows > div').last().boundingBox();
+      return lastRow ? lastRow.y + lastRow.height : Infinity;
+    }).toBeLessThanOrEqual(keyBarBox!.y);
+    await toggle.tap();
+    await expect(input).not.toBeFocused();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('开启 DEC 1000/1006 后，终端单击向 PTY 发送同一坐标的 SGR 按下和释放序列', async ({ page }) => {
+    const sessionId = await openMobileTerminal(page);
+    await startCatVWithMode(page, sessionId, '\\033[?1000h\\033[?1006h');
+    const surface = surfaceOf(page, sessionId);
+    await surface.locator('.xterm-screen').tap();
+    // cat -v 将 ESC 显示为 ^[，大写 M 表示按下，小写 m 表示释放。
+    const pair = /\^\[\[<0;(\d+;\d+)M\^\[\[<0;\1m/;
+    await expectTerminalMatches(page, sessionId, pair, 60_000);
+    const ctrl = page.getByTestId('terminal-key-ctrl');
+    await ctrl.tap();
+    await expect(ctrl).toHaveAttribute('aria-pressed', 'true');
+    await surface.locator('.xterm-screen').tap();
+    // 第二次轻触必须再产生一对完整序列，避免第一次的回显让断言误通过。
+    await expect.poll(async () => {
+      const text = await terminalText(page, sessionId);
+      return text.match(new RegExp(pair.source, 'g'))?.length ?? 0;
+    }, { timeout: 60_000 }).toBe(2);
+    await expect(ctrl).toHaveAttribute('aria-pressed', 'true');
+    await expect(surface.locator('.xterm-helper-textarea')).toHaveAttribute('inputmode', 'none');
   });
 
   test('触摸滚动：纵向手势进入 WheelEvent，横向手势放行且终端保持可用', async ({ page }) => {
@@ -474,7 +477,7 @@ test.describe('手机端支持主验收', () => {
       });
     }, sessionId);
 
-    await dispatchTouchSwipe(page, sessionId, [
+    await dispatchTouchSwipe(page, [
       { x: 200, y: 600 },
       { x: 202, y: 560 },
       { x: 204, y: 480 },
@@ -486,7 +489,7 @@ test.describe('手机端支持主验收', () => {
       () => (window as Window & { __mobileWheelCount?: number }).__mobileWheelCount ?? 0,
     );
 
-    await dispatchTouchSwipe(page, sessionId, [
+    await dispatchTouchSwipe(page, [
       { x: 120, y: 400 },
       { x: 180, y: 402 },
       { x: 280, y: 404 },
@@ -496,24 +499,30 @@ test.describe('手机端支持主验收', () => {
       () => (window as Window & { __mobileWheelCount?: number }).__mobileWheelCount ?? 0,
     );
     expect(wheelAfterHorizontal).toBe(wheelAfterVertical);
-    await expectTerminalConnected(page);
+    await typeInTerminal(page, sessionId, "printf 'SCROLL_%s' OK");
+    await expectTerminalText(page, sessionId, 'SCROLL_OK');
     await expect(surfaceOf(page, sessionId)).toBeVisible();
     expect(pageErrors).toEqual([]);
   });
 
   test.describe('桌面文件列表', () => {
-    test.use({ ...devices['Desktop Chrome'], hasTouch: false });
+    // describe 内只能覆盖浏览器上下文，defaultBrowserType 会要求启动新 worker。
+    const { defaultBrowserType: _browser, ...desktop } = devices['Desktop Chrome'];
+    test.use(desktop);
 
     test('桌面列表 hover 时仍有下载按钮', async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 900 });
-      const sessionId = await openMobileTerminal(page);
-      await page.goto(`/#/sandboxes/${SANDBOX_NAME}/${sessionId}/files`);
-
-      const row = page.getByTestId('page-file-browser-row').first();
+      await openMobileTerminal(page);
+      // Docker 提供的 /etc/hosts 是普通文件，起始目录和排序不影响定位。
+      await page.locator('[data-testid="page-file-browser-crumb"][data-depth="-1"]').click();
+      await fileRow(page, 'etc').click();
+      const row = fileRow(page, 'hosts');
       const download = row.getByTestId('page-file-browser-row-download-button');
-      await expect(row).toBeVisible();
+      await expect(row).toHaveAttribute('data-kind', 'file');
+      await page.mouse.move(0, 0);
+      await expect(download).toHaveCSS('opacity', '0');
       await row.hover();
-      await expect(download).toBeVisible();
+      await expect(download).toHaveCSS('opacity', '1');
     });
   });
 });

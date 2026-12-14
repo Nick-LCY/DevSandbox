@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { isTouchDevice } from './device-branch';
 import type { VisualViewportMetrics } from './mobile-viewport';
@@ -43,31 +43,109 @@ function readKeyboardMetrics(): KeyboardViewportMetrics {
   };
 }
 
-/** 监听 visualViewport，给浮层提供实时的键盘开合状态。 */
-export function useKeyboardOpen(enabled = true): boolean {
+function belowCloseThreshold(metrics: KeyboardViewportMetrics): boolean {
+  return metrics.viewportHeight !== null &&
+    metrics.innerHeight - metrics.viewportHeight < KEYBOARD_CLOSE_THRESHOLD_PX;
+}
+
+const OPEN_TIMEOUT_MS = 600;
+const CLOSE_STABLE_MS = 250;
+
+/** 不传 getInput 时仅观察全局遮挡，传入时只跟踪本实例的焦点和开关意图。 */
+export function useKeyboardOpen(enabled: boolean, getInput?: () => HTMLTextAreaElement | undefined) {
+  // 语音浮层在挂载首帧就要避开已弹起的键盘，终端则等 textarea 就绪再判断。
   const [open, setOpen] = useState(() =>
-    enabled ? isKeyboardOpen(readKeyboardMetrics(), isTouchDevice()) : false,
+    enabled && !getInput && isKeyboardOpen(readKeyboardMetrics(), isTouchDevice()),
   );
+  const [requested, setRequested] = useState(false);
+  const visible = useRef(open);
+  // 用户允许输入法与按钮的乐观状态分开，视口变化和超时都不撤销输入权限。
+  const inputAllowed = useRef(false);
+  const syncInputMode = useCallback((input: HTMLTextAreaElement) => {
+    if (inputAllowed.current) input.removeAttribute('inputmode');
+    else input.inputMode = 'none';
+  }, []);
+  const intent = useRef<'pending' | 'shown' | null>(null);
+  // pending 等待弹出，shown 等待稳定收起，两段计时互斥。
+  const timer = useRef<number | null>(null);
+  const cancelTimer = useCallback(() => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+  }, []);
+  const clearIntent = useCallback(() => {
+    cancelTimer();
+    intent.current = null;
+    setRequested(false);
+  }, [cancelTimer]);
+  const reset = useCallback(() => {
+    clearIntent();
+    inputAllowed.current = false;
+    visible.current = false;
+    setOpen(false);
+  }, [clearIntent]);
+  const requestOpen = useCallback(() => {
+    cancelTimer();
+    inputAllowed.current = true;
+    intent.current = 'pending';
+    setRequested(true);
+    timer.current = window.setTimeout(clearIntent, OPEN_TIMEOUT_MS);
+  }, [cancelTimer, clearIntent]);
+
+  const sync = useCallback((): boolean => {
+    const focused = enabled && (!getInput || getInput() === document.activeElement);
+    const metrics = readKeyboardMetrics();
+    const next = focused && isKeyboardOpen(metrics, isTouchDevice(), visible.current);
+    visible.current = next;
+    setOpen(next);
+    if (next && inputAllowed.current) {
+      cancelTimer();
+      intent.current = 'shown';
+      setRequested(true);
+    } else if (intent.current === 'shown') {
+      // 旧键盘的恢复事件可能早于新键盘弹出。连续低于关闭阈值才撤销按钮按下态。
+      if (!belowCloseThreshold(metrics)) {
+        cancelTimer();
+      } else if (timer.current === null) {
+        timer.current = window.setTimeout(() => {
+          timer.current = null;
+          if (belowCloseThreshold(readKeyboardMetrics())) clearIntent();
+        }, CLOSE_STABLE_MS);
+      }
+    }
+    return next;
+  }, [enabled, getInput, cancelTimer, clearIntent]);
 
   useEffect(() => {
     if (!enabled) {
-      setOpen(false);
+      reset();
       return undefined;
     }
     const viewport = window.visualViewport;
-    const update = (): void => {
-      setOpen((wasOpen) => isKeyboardOpen(readKeyboardMetrics(), isTouchDevice(), wasOpen));
+    const onFocusOut = (event: FocusEvent): void => {
+      const input = getInput?.();
+      if (!input || event.target !== input) return;
+      reset();
+      syncInputMode(input);
     };
-    window.addEventListener('resize', update);
-    viewport?.addEventListener('resize', update);
-    viewport?.addEventListener('scroll', update);
-    update();
+    if (getInput) {
+      document.addEventListener('focusin', sync);
+      document.addEventListener('focusout', onFocusOut);
+    }
+    window.addEventListener('resize', sync);
+    viewport?.addEventListener('resize', sync);
+    viewport?.addEventListener('scroll', sync);
+    sync();
     return () => {
-      window.removeEventListener('resize', update);
-      viewport?.removeEventListener('resize', update);
-      viewport?.removeEventListener('scroll', update);
+      cancelTimer();
+      document.removeEventListener('focusin', sync);
+      document.removeEventListener('focusout', onFocusOut);
+      window.removeEventListener('resize', sync);
+      viewport?.removeEventListener('resize', sync);
+      viewport?.removeEventListener('scroll', sync);
     };
-  }, [enabled]);
+  }, [enabled, getInput, sync, reset, cancelTimer, syncInputMode]);
 
-  return open;
+  return { open, pressed: open || requested, requestOpen, reset, sync, syncInputMode };
 }

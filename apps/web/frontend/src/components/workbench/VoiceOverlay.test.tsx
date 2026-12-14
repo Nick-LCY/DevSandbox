@@ -165,6 +165,14 @@ describe('VoiceOverlay', () => {
     const viewport = installKeyboardViewport(480);
     renderOverlay({}, true);
     expect(screen.queryByTestId('page-terminal-voice-overlay')).toBeNull();
+    render(<><input aria-label="搜索" /><textarea aria-label="终端" className="xterm-helper-textarea" /></>);
+    act(() => screen.getByRole('textbox', { name: '搜索' }).focus());
+    expect(screen.queryByTestId('page-terminal-voice-overlay')).toBeNull();
+    const input = screen.getByRole('textbox', { name: '终端' });
+    act(() => input.focus());
+    expect(screen.queryByTestId('page-terminal-voice-overlay')).toBeNull();
+    act(() => input.blur());
+    expect(screen.queryByTestId('page-terminal-voice-overlay')).toBeNull();
     expect(voiceMock.options).not.toBeNull();
 
     act(() => {

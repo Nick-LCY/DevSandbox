@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TerminalKeyBar } from './TerminalKeyBar';
@@ -73,55 +73,44 @@ describe('TerminalKeyBar', () => {
     return { onToggleModifier, onVirtualKey, onVirtualKeySequenceEnd, onToggleKeyboard };
   }
 
-  it('移动触屏键盘弹起时渲染十键，固定五列两行且顺序稳定', () => {
+  it('终端功能键工具栏先提供软键盘开关，随后按固定顺序提供十个功能键', () => {
     renderBar();
+    const bar = screen.getByRole('toolbar', { name: '终端功能键' });
+    const buttons = within(bar).getAllByRole<HTMLButtonElement>('button');
+    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
+      '软键盘', 'Esc', 'Ctrl', 'Shift', 'Tab', '退格',
+      '左方向键', '下方向键', '上方向键', '右方向键', 'Enter',
+    ]);
+    expect(buttons.every((button) => !button.disabled)).toBe(true);
+  });
 
-    const bar = screen.getByTestId('terminal-key-bar');
-    expect(bar.className).toContain('grid-cols-5');
-    expect(bar.className).not.toContain('min-[480px]:grid-cols-8');
-    expect(
-      screen.getAllByRole('button').map((button) => button.getAttribute('aria-label')),
-    ).toEqual(['显示键盘', 'Esc', 'Ctrl', 'Shift', 'Tab', '退格', '←', '↓', '↑', '→', 'Enter']);
-    const keyButtons = screen.getAllByRole('button').filter((button) =>
-      button.getAttribute('data-testid')?.startsWith('terminal-key-'),
+  it('整个功能键条禁止选择文字和弹出长按菜单', () => {
+    renderBar();
+    const bar = screen.getByRole('toolbar', { name: '终端功能键' });
+    expect(Array.from(bar.classList)).toEqual(
+      expect.arrayContaining(['select-none', '[-webkit-user-select:none]', '[-webkit-touch-callout:none]']),
     );
-    expect(keyButtons).toHaveLength(10);
-    expect(keyButtons.every((button) =>
-      button.className.includes('min-h-8') && button.className.includes('min-w-8'),
-    )).toBe(true);
-    expect(bar.className).toContain('grid');
-    expect(bar.className).not.toContain('fixed');
-    expect(bar.className).toContain('shrink-0');
-    const backspace = screen.getByTestId('terminal-key-Backspace');
-    expect(backspace.className).toContain('inline-flex');
-    expect(backspace.className).toContain('items-center');
-    expect(backspace.className).toContain('justify-center');
-    expect(backspace.querySelector('svg')).toBeTruthy();
-    const keyboardToggle = screen.getByTestId('page-terminal-keyboard-toggle');
-    expect(keyboardToggle.className).toContain('grid');
-    expect(keyboardToggle.className).toContain('place-items-center');
   });
 
-  it('文字功能键保留原有结构与尺寸类，不因图标居中修复改变文字基线', () => {
+  it('文字键的可见文字与可访问名称一致，退格图标不重复发声', () => {
     renderBar();
-    for (const key of ['Escape', 'ctrl', 'shift', 'Tab', 'Enter']) {
-      const button = screen.getByTestId(`terminal-key-${key}`);
-      expect(button.className).not.toContain('inline-flex');
-      expect(button.className).toContain('min-h-8');
-      expect(button.className).toContain('min-w-8');
-      expect(button.className).toContain('px-1');
-      expect(button.className).toContain('text-[13px]');
-      expect(button.className).toContain('font-medium');
-      expect(button.querySelector('svg')).toBeNull();
+    for (const name of ['Esc', 'Ctrl', 'Shift', 'Tab', 'Enter']) {
+      expect(screen.getByRole('button', { name }).textContent).toBe(name);
     }
+    const backspace = screen.getByRole('button', { name: '退格' });
+    expect(backspace.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
   });
 
-  it('键盘开关表达状态、点击回调且触控目标至少 32px', () => {
-    const { onToggleKeyboard } = renderBar({ keyboardOpen: true });
-    const toggle = screen.getByTestId('page-terminal-keyboard-toggle');
-    expect(toggle.getAttribute('aria-label')).toBe('隐藏键盘');
-    expect(toggle.className).toContain('min-h-8');
-    expect(toggle.className).toContain('min-w-8');
+  it.each([false, true])('软键盘状态 %s 同步按下态和箭头，点击保留焦点且只触发一次', (keyboardOpen) => {
+    const { onToggleKeyboard } = renderBar({ keyboardOpen });
+    const toggle = screen.getByRole('button', { name: '软键盘', pressed: keyboardOpen });
+    expect(toggle.hasAttribute('aria-expanded')).toBe(false);
+    const icons = toggle.querySelectorAll('svg');
+    expect(icons).toHaveLength(2);
+    expect(Array.from(icons).every((icon) => icon.getAttribute('aria-hidden') === 'true')).toBe(true);
+    expect(icons[1].classList.contains('rotate-180')).toBe(keyboardOpen);
+    expect(icons[1].classList.contains('duration-200')).toBe(true);
+    expect(fireEvent.mouseDown(toggle)).toBe(false);
     fireEvent.click(toggle);
     expect(onToggleKeyboard).toHaveBeenCalledTimes(1);
   });
@@ -196,7 +185,7 @@ describe('TerminalKeyBar', () => {
     render(<Harness />);
     const ctrl = screen.getByTestId('terminal-key-ctrl');
     const shift = screen.getByTestId('terminal-key-shift');
-    const up = screen.getByTestId('terminal-key-ArrowUp');
+    const up = screen.getByRole('button', { name: '上方向键' });
 
     fireEvent.pointerDown(ctrl, { pointerId: 20 });
     fireEvent.pointerUp(ctrl, { pointerId: 20 });
@@ -232,7 +221,7 @@ describe('TerminalKeyBar', () => {
       const onVirtualKey = vi.fn();
       const onVirtualKeySequenceEnd = vi.fn();
       renderBar({ onVirtualKey, onVirtualKeySequenceEnd });
-      const up = screen.getByTestId('terminal-key-ArrowUp');
+      const up = screen.getByRole('button', { name: '上方向键' });
 
       fireEvent.pointerDown(up, { pointerId: 30 });
       vi.advanceTimersByTime(200);
@@ -259,8 +248,8 @@ describe('TerminalKeyBar', () => {
     const onVirtualKey = vi.fn();
     const onVirtualKeySequenceEnd = vi.fn();
     renderBar({ onVirtualKey, onVirtualKeySequenceEnd });
-    const up = screen.getByTestId('terminal-key-ArrowUp');
-    const down = screen.getByTestId('terminal-key-ArrowDown');
+    const up = screen.getByRole('button', { name: '上方向键' });
+    const down = screen.getByRole('button', { name: '下方向键' });
 
     fireEvent.pointerDown(up, { pointerId: 40 });
     vi.advanceTimersByTime(200);
@@ -284,19 +273,38 @@ describe('TerminalKeyBar', () => {
     expect(onVirtualKeySequenceEnd).toHaveBeenCalledTimes(2);
   });
 
-  it('方向键 pointerdown 立即发送，约 100ms 后连发，pointerup 停止', () => {
-    const { onVirtualKey } = renderBar();
-    const up = screen.getByTestId('terminal-key-ArrowUp');
+  const arrowKeys = [
+    ['左方向键', 'ArrowLeft'],
+    ['下方向键', 'ArrowDown'],
+    ['上方向键', 'ArrowUp'],
+    ['右方向键', 'ArrowRight'],
+  ] as const;
 
-    expect(fireEvent.pointerDown(up, { pointerId: 1 })).toBe(false);
+  it.each(arrowKeys)('%s 只显示图标，点击发送一次 %s', (name, key) => {
+    const { onVirtualKey } = renderBar();
+    const button = screen.getByRole('button', { name });
+    expect(button.textContent).toBe('');
+    expect(button.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+
+    fireEvent.click(button);
+    expect(onVirtualKey).toHaveBeenCalledTimes(1);
+    expect(onVirtualKey).toHaveBeenCalledWith(key, { ctrl: false, shift: false });
+  });
+
+  it.each(arrowKeys)('%s 按下立即发送 %s，每 100ms 连发，松开停止', (name, key) => {
+    const { onVirtualKey } = renderBar();
+    const button = screen.getByRole('button', { name });
+
+    expect(fireEvent.pointerDown(button, { pointerId: 1 })).toBe(false);
     vi.advanceTimersByTime(99);
     expect(onVirtualKey).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1);
     expect(onVirtualKey).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(200);
     expect(onVirtualKey).toHaveBeenCalledTimes(4);
+    expect(onVirtualKey).toHaveBeenLastCalledWith(key, { ctrl: false, shift: false });
 
-    fireEvent.pointerUp(up, { pointerId: 1 });
+    fireEvent.pointerUp(button, { pointerId: 1 });
     vi.advanceTimersByTime(500);
     expect(onVirtualKey).toHaveBeenCalledTimes(4);
   });
@@ -336,7 +344,7 @@ describe('TerminalKeyBar', () => {
       onVirtualKey,
       onVirtualKeySequenceEnd,
     });
-    const up = screen.getByTestId('terminal-key-ArrowUp');
+    const up = screen.getByRole('button', { name: '上方向键' });
 
     fireEvent.pointerDown(up, { pointerId: 9 });
     vi.advanceTimersByTime(400);
@@ -350,7 +358,7 @@ describe('TerminalKeyBar', () => {
 
   it('pointerdown 后的 click 不重复发送；别的按键的 click 不被误吞', () => {
     const { onVirtualKey, onToggleModifier } = renderBar();
-    const up = screen.getByTestId('terminal-key-ArrowUp');
+    const up = screen.getByRole('button', { name: '上方向键' });
 
     fireEvent.pointerDown(up, { pointerId: 1 });
     fireEvent.click(up);
@@ -363,7 +371,7 @@ describe('TerminalKeyBar', () => {
 
   it('pointercancel / lostpointercapture 与卸载都会清理连发定时器', () => {
     const { onVirtualKey } = renderBar();
-    const down = screen.getByTestId('terminal-key-ArrowDown');
+    const down = screen.getByRole('button', { name: '下方向键' });
     fireEvent.pointerDown(down, { pointerId: 2 });
     fireEvent.pointerCancel(down, { pointerId: 2 });
     vi.advanceTimersByTime(500);

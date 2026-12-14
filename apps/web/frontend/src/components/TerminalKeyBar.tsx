@@ -1,4 +1,4 @@
-import { Delete, Keyboard } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronUp, Delete, Keyboard } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';
 
 import { isTouchDevice } from '../lib/device-branch';
@@ -26,10 +26,10 @@ const KEY_DEFINITIONS: Array<{
   { key: 'shift', label: 'Shift', kind: 'modifier' },
   { key: 'Tab', label: 'Tab', kind: 'virtual' },
   { key: 'Backspace', label: '退格', kind: 'virtual', icon: Delete },
-  { key: 'ArrowLeft', label: '←', kind: 'virtual' },
-  { key: 'ArrowDown', label: '↓', kind: 'virtual' },
-  { key: 'ArrowUp', label: '↑', kind: 'virtual' },
-  { key: 'ArrowRight', label: '→', kind: 'virtual' },
+  { key: 'ArrowLeft', label: '左方向键', kind: 'virtual', icon: ArrowLeft },
+  { key: 'ArrowDown', label: '下方向键', kind: 'virtual', icon: ArrowDown },
+  { key: 'ArrowUp', label: '上方向键', kind: 'virtual', icon: ArrowUp },
+  { key: 'ArrowRight', label: '右方向键', kind: 'virtual', icon: ArrowRight },
   { key: 'Enter', label: 'Enter', kind: 'virtual' },
 ];
 
@@ -181,20 +181,29 @@ export function TerminalKeyBar({
 
   return (
     <div
-      className="relative mt-4 grid w-full shrink-0 grid-cols-5 gap-1 border-t border-border bg-card/95 p-1 pt-5 shadow-lg backdrop-blur"
+      className="grid w-full shrink-0 grid-cols-5 gap-1 border-t border-border bg-card/95 p-1 shadow-lg backdrop-blur select-none [-webkit-user-select:none] [-webkit-touch-callout:none]"
       data-testid={TERMINAL_KEY_BAR_TEST_ID}
       role="toolbar"
       aria-label="终端功能键"
     >
       <button
         type="button"
-        className="absolute left-1/2 top-0 z-10 grid min-h-8 min-w-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-primary bg-card px-3 text-xs font-medium text-foreground shadow-md active:bg-muted"
+        className="col-span-full inline-flex min-h-10 w-full touch-manipulation items-center justify-center gap-2 rounded-md border border-primary bg-card text-foreground active:bg-muted"
         data-testid="page-terminal-keyboard-toggle"
-        aria-label={keyboardOpen ? '隐藏键盘' : '显示键盘'}
+        aria-label="软键盘"
         aria-pressed={keyboardOpen}
+        // 保留终端焦点，避免 click 读取到按钮按下时触发的失焦状态。
+        onMouseDown={(event) => event.preventDefault()}
         onClick={onToggleKeyboard}
       >
         <Keyboard className="size-4" aria-hidden="true" />
+        <ChevronUp
+          aria-hidden="true"
+          className={cn(
+            'size-4 transition-transform duration-200 motion-reduce:transition-none',
+            keyboardOpen && 'rotate-180',
+          )}
+        />
       </button>
       {KEY_DEFINITIONS.map((definition) => {
         const { key, label, kind, icon: Icon } = definition;
@@ -206,7 +215,7 @@ export function TerminalKeyBar({
             key={key}
             type="button"
             className={cn(
-              'min-h-8 min-w-8 touch-manipulation rounded-md border px-1 text-[13px] font-medium',
+              'min-h-10 min-w-8 touch-manipulation rounded-md border px-1 text-[13px] font-medium',
               Icon && 'inline-flex items-center justify-center',
               modifier
                 ? 'border-primary bg-primary text-primary-foreground shadow-sm active:bg-primary/90'
@@ -222,7 +231,7 @@ export function TerminalKeyBar({
             onLostPointerCapture={repeatable ? stopRepeat : undefined}
             onClick={() => handleClick(key, kind)}
           >
-            {Icon ? <Icon className="size-4" aria-hidden="true" /> : label}
+            {Icon ? <Icon className="pointer-events-none size-4" aria-hidden="true" /> : label}
           </button>
         );
       })}
