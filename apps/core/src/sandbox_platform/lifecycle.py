@@ -978,16 +978,9 @@ class SandboxService:
         )
 
     def _ensure_proxy_ready(self, step: str, user: SystemUser) -> None:
-        """确保统一镜像代理就绪，并把合并 CA 束装到沙箱用户家目录。
-
-        代理不可达时直接失败：**不降级直连**（用户已拍板）。合并 CA 束必须在守护进程
-        启动前就位——单元里的 ``SSL_CERT_FILE`` 指向它。
-        """
+        """代理就绪后同步 CA 束，涵盖代理重建时的证书变化。"""
         self._ensure_proxy_running(step)
-        try:
-            self.proxy.install_ca_bundle(user)
-        except ProxyError as exc:
-            raise LifecycleError(step, f"安装合并 CA 束失败：{exc}") from exc
+        self._install_ca_bundle(step, user)
 
     def _install_ca_bundle(self, step: str, user: SystemUser) -> None:
         """把「系统 CA 束 + 代理 CA」合并文件装到沙箱用户家目录。"""
@@ -1188,10 +1181,9 @@ class SandboxService:
             raise LifecycleError("启动沙箱", f"沙箱系统用户在宿主上不存在：{metadata.system_user}")
         daemon = self._daemon_for_user(user)
 
-        # 代理不可达时不做降级直连（与创建路径一致）
-        self._ensure_proxy_ready("启动沙箱", user)
-
         if not daemon.is_active():
+            # 用户单元的 SSL_CERT_FILE 依赖本地 CA 束。此处不能先重建共享代理。
+            self._install_ca_bundle("启动沙箱", user)
             if not daemon.wait_for_runtime_dir(timeout=60):
                 daemon.ensure_user_manager()
                 if not daemon.wait_for_runtime_dir(timeout=60):
@@ -1215,33 +1207,45 @@ class SandboxService:
             self._save_container_state(metadata, state)
             return metadata
 
+        expected_id = None
         try:
             self._ensure_staged_files_exist(metadata.files)
+            self._ensure_proxy_ready("启动沙箱", user)
             if state is None:
                 self._create_missing_container(daemon, metadata, image_cache_url, image_cache_token)
             else:
-                result = daemon.start_container(container)
+                expected_id = state[0]
+                result = daemon.start_container(expected_id)
                 if not result.ok:
                     raise LifecycleError("启动沙箱", f"启动沙箱容器失败：{result.output.strip()}")
             after = daemon.inspect_container_state(container)
         except SandboxError:
-            self._sync_after_failure(daemon, metadata)
+            actual = self._sync_after_failure(daemon, metadata)
+            if expected_id is not None:
+                self._require_same_container(actual, expected_id, container, "启动沙箱")
             raise
 
         # 即使入口立即退出，也要保留刚确认的状态和实际 ID。
         self._save_container_state(metadata, after)
-        self._require_running(after, container, "启动沙箱", expected_id=state[0] if state else None)
+        self._require_running(after, container, "启动沙箱", expected_id)
         return metadata
 
     @staticmethod
+    def _require_same_container(
+        state: tuple[str, bool] | None, expected_id: str, container: str, step: str
+    ) -> None:
+        if state is not None and state[0] != expected_id:
+            raise LifecycleError(step, f"同名容器冲突，沙箱容器 ID 已变化：{container}")
+
+    @classmethod
     def _require_running(
-        state: tuple[str, bool] | None, container: str, step: str, expected_id: str | None = None
+        cls, state: tuple[str, bool] | None, container: str, step: str, expected_id: str | None = None
     ) -> str:
         """检查启动后的实测状态，复用时还需确认容器身份未变。"""
+        if expected_id is not None:
+            cls._require_same_container(state, expected_id, container, step)
         if state is None or not state[1]:
             raise LifecycleError(step, f"启动后沙箱容器未运行：{container}")
-        if expected_id is not None and state[0] != expected_id:
-            raise LifecycleError(step, f"启动期间沙箱容器 ID 已变化：{container}")
         return state[0]
 
     def _save_container_state(
@@ -1255,13 +1259,17 @@ class SandboxService:
             metadata.state = STATE_RUNNING if running else STATE_STOPPED
         self.store.save(metadata)
 
-    def _sync_after_failure(self, daemon: UserDaemon, metadata: SandboxMetadata) -> None:
+    def _sync_after_failure(
+        self, daemon: UserDaemon, metadata: SandboxMetadata
+    ) -> tuple[str, bool] | None:
         """命令失败或超时后可能已经生效。只保存确切状态，保留最初的异常。"""
         try:
             state = daemon.inspect_container_state(metadata.container_name)
             self._save_container_state(metadata, state)
+            return state
         except (SandboxError, OSError) as exc:
             logger.error("同步沙箱 %s 状态失败：%s", metadata.name, exc)
+            return None
 
     def _create_missing_container(
         self,
@@ -1335,16 +1343,19 @@ class SandboxService:
         container = metadata.container_name
         state = daemon.inspect_container_state(container)
         if state is not None and state[1]:
+            expected_id = state[0]
             try:
-                result = daemon.stop_container(container)
+                result = daemon.stop_container(expected_id)
                 if not result.ok:
                     raise LifecycleError("停止沙箱", f"停止沙箱容器失败：{result.output.strip()}")
                 state = daemon.inspect_container_state(container)
             except SandboxError:
-                self._sync_after_failure(daemon, metadata)
+                actual = self._sync_after_failure(daemon, metadata)
+                self._require_same_container(actual, expected_id, container, "停止沙箱")
                 raise
+            self._save_container_state(metadata, state)
+            self._require_same_container(state, expected_id, container, "停止沙箱")
             if state is not None and state[1]:
-                self._save_container_state(metadata, state)
                 raise LifecycleError("停止沙箱", f"停止后沙箱容器仍在运行：{container}")
 
         try:
