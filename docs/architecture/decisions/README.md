@@ -54,5 +54,6 @@
 | 0025 | [[architecture/decisions/0025-桌面打包版禁止Tauri修改style-src.md\|0025 桌面打包版禁止 Tauri 修改 `style-src`]] | 2026-12-08 | 已接受 | 桌面打包版禁止 Tauri 修改 `style-src`，保持 `'unsafe-inline'` 以支持 xterm 与现有动态样式；以精确配置与发布门禁防回归 |
 | 0026 | [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md\|0026 基础镜像公开发布与命名、tag 契约]] | 2026-12-10（修订 2026-12-11） | 已接受 | 本地与 Docker Hub 统一命名；基础镜像仅手动发布，输入版本必须与 `BASE_VERSION` 三段完全相等；与软件版本独立；`latest` 只由 `promote_latest` 决定；CI-only 推送 amd64 + arm64 基础镜像 |
 | 0027 | [[architecture/decisions/0027-手机工作区导航模型与终端常驻.md\|0027 手机工作区导航模型与终端常驻]] | 2026-12-11 | 已接受 | 手机 tabs 四区 + 会话浮层；仅非默认视图入哈希地址；push 进入、replace 回默认；桌面归一化；终端与语音跨视图常驻 |
+| 0028 | [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md\|0028 图片与 PDF 预览复用鉴权读取与按需渲染]] | 2026-12-13 | 已接受 | 图片与 PDF 复用 Bearer 读取，限内免确认，pdf.js 按需加载并保持现有 CSP，视频另轮处理 |
 
 索引页见 [[architecture/README.md|架构目录]]，术语见 [[glossary.md|词汇表]]。
