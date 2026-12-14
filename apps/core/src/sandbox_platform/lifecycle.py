@@ -700,10 +700,14 @@ class SandboxService:
         实时探测失败时退回元数据里已知的依赖容器列表。
         """
         known = list(metadata.dependency_containers or [])
-        scanned = daemon.containers_on_network(metadata.network_name)
+        try:
+            scanned = daemon.containers_on_network(metadata.network_name)
+        except (CommandError, OSError) as exc:
+            logger.error("探测沙箱 %s 依赖容器失败，沿用已知列表：%s", metadata.name, exc)
+            scanned = []
         if scanned is None:
-            logger.warning("探测网络 %s 上的容器失败，改用元数据已知列表", metadata.network_name)
-            return known
+            logger.error("探测网络 %s 上的容器失败，改用元数据已知列表", metadata.network_name)
+            scanned = []
         result: list[str] = []
         for container in known + scanned:
             if container == metadata.container_name or container in result:
@@ -849,7 +853,8 @@ class SandboxService:
                     raise LifecycleError(
                         current_step, f"删除已有容器 {container_name} 失败：{removed.output.strip()}"
                     )
-            completed.append((current_step, self._rollback_container(daemon, container_name, network_name, network_owned)))
+            if network_owned:
+                completed.append((current_step, self._rollback_network(daemon, network_name)))
             run_result = self._run_sandbox_container(
                 daemon,
                 container_name=container_name,
@@ -863,12 +868,11 @@ class SandboxService:
                 image_cache_url=request.image_cache_url,
                 image_cache_token=request.image_cache_token,
             )
-            if not run_result.ok:
-                raise LifecycleError(
-                    current_step, f"启动沙箱容器失败：{run_result.output.strip()}"
-                )
-            container_id = self._require_running(
-                daemon.inspect_container_state(container_name), container_name, current_step
+            # 只有成功的 docker run 返回的完整 ID 能证明归属。不能按名称回滚。
+            container_id = self._created_container_id(run_result, current_step)
+            completed.append((current_step, self._rollback_container(daemon, container_id)))
+            self._require_running(
+                daemon.inspect_container_state(container_name), container_name, current_step, container_id
             )
 
             # ⑥ 写入沙箱元数据
@@ -913,6 +917,15 @@ class SandboxService:
         except Exception as exc:  # pragma: no cover - 兜底：非预期异常也要回滚
             self._rollback(completed)
             raise LifecycleError(current_step, str(exc), cause=exc) from exc
+
+    @staticmethod
+    def _created_container_id(result: CommandResult, step: str) -> str:
+        if not result.ok:
+            raise LifecycleError(step, f"启动沙箱容器失败：{result.output.strip()}")
+        container_id = result.stdout.strip()
+        if not re.fullmatch(r"[0-9a-f]{64}", container_id):
+            raise LifecycleError(step, "docker run 未返回有效的完整容器 ID")
+        return container_id
 
     def _run_sandbox_container(
         self,
@@ -1202,9 +1215,8 @@ class SandboxService:
             raise LifecycleError("启动沙箱", f"守护进程套接字未出现：{daemon.context.socket_path}")
 
         container = metadata.container_name
-        state = daemon.inspect_container_state(container)
+        state = self._inspect_and_sync(daemon, metadata)
         if state is not None and state[1]:
-            self._save_container_state(metadata, state)
             return metadata
 
         expected_id = None
@@ -1212,21 +1224,21 @@ class SandboxService:
             self._ensure_staged_files_exist(metadata.files)
             self._ensure_proxy_ready("启动沙箱", user)
             if state is None:
-                self._create_missing_container(daemon, metadata, image_cache_url, image_cache_token)
+                expected_id = self._create_missing_container(
+                    daemon, metadata, image_cache_url, image_cache_token
+                )
             else:
                 expected_id = state[0]
                 result = daemon.start_container(expected_id)
                 if not result.ok:
                     raise LifecycleError("启动沙箱", f"启动沙箱容器失败：{result.output.strip()}")
-            after = daemon.inspect_container_state(container)
+            after = self._inspect_and_sync(daemon, metadata)
         except SandboxError:
             actual = self._sync_after_failure(daemon, metadata)
             if expected_id is not None:
                 self._require_same_container(actual, expected_id, container, "启动沙箱")
             raise
 
-        # 即使入口立即退出，也要保留刚确认的状态和实际 ID。
-        self._save_container_state(metadata, after)
         self._require_running(after, container, "启动沙箱", expected_id)
         return metadata
 
@@ -1239,34 +1251,31 @@ class SandboxService:
 
     @classmethod
     def _require_running(
-        cls, state: tuple[str, bool] | None, container: str, step: str, expected_id: str | None = None
-    ) -> str:
-        """检查启动后的实测状态，复用时还需确认容器身份未变。"""
-        if expected_id is not None:
-            cls._require_same_container(state, expected_id, container, step)
+        cls, state: tuple[str, bool] | None, container: str, step: str, expected_id: str
+    ) -> None:
+        """原地启动与新建都必须核对本次操作的容器 ID。"""
+        cls._require_same_container(state, expected_id, container, step)
         if state is None or not state[1]:
             raise LifecycleError(step, f"启动后沙箱容器未运行：{container}")
-        return state[0]
 
-    def _save_container_state(
-        self, metadata: SandboxMetadata, state: tuple[str, bool] | None
-    ) -> None:
-        """按探测结果落盘。确认缺失时标记停止，保留最后一次已知的 ID。"""
-        if state is None:
-            metadata.state = STATE_STOPPED
-        else:
-            metadata.container_id, running = state
-            metadata.state = STATE_RUNNING if running else STATE_STOPPED
-        self.store.save(metadata)
+    def _inspect_and_sync(
+        self, daemon: UserDaemon, metadata: SandboxMetadata
+    ) -> tuple[str, bool] | None:
+        """后续操作或复查可能失败，先落盘已确认的变化。缺失时保留最后已知 ID。"""
+        state = daemon.inspect_container_state(metadata.container_name)
+        container_id, running = state if state is not None else (metadata.container_id, False)
+        status = STATE_RUNNING if running else STATE_STOPPED
+        if (metadata.container_id, metadata.state) != (container_id, status):
+            metadata.container_id, metadata.state = container_id, status
+            self.store.save(metadata)
+        return state
 
     def _sync_after_failure(
         self, daemon: UserDaemon, metadata: SandboxMetadata
     ) -> tuple[str, bool] | None:
         """命令失败或超时后可能已经生效。只保存确切状态，保留最初的异常。"""
         try:
-            state = daemon.inspect_container_state(metadata.container_name)
-            self._save_container_state(metadata, state)
-            return state
+            return self._inspect_and_sync(daemon, metadata)
         except (SandboxError, OSError) as exc:
             logger.error("同步沙箱 %s 状态失败：%s", metadata.name, exc)
             return None
@@ -1277,7 +1286,7 @@ class SandboxService:
         metadata: SandboxMetadata,
         image_cache_url: str | None,
         image_cache_token: str | None,
-    ) -> None:
+    ) -> str:
         """仅在确认容器缺失后准备镜像和网络。同名冲突直接失败。"""
         self.images.ensure_image_from_source(
             metadata.image, daemon, metadata.image_source, require_host_image=False
@@ -1303,8 +1312,7 @@ class SandboxService:
             image_cache_url=image_cache_url,
             image_cache_token=image_cache_token,
         )
-        if not run_result.ok:
-            raise LifecycleError("启动沙箱", f"启动沙箱容器失败：{run_result.output.strip()}")
+        return self._created_container_id(run_result, "启动沙箱")
 
     def _ensure_staged_files_exist(self, files: list[MountSpec]) -> None:
         """启动前逐条检查注入副本还在不在。
@@ -1341,34 +1349,32 @@ class SandboxService:
         daemon = self._daemon_for(metadata)
 
         container = metadata.container_name
-        state = daemon.inspect_container_state(container)
+        state = self._inspect_and_sync(daemon, metadata)
         if state is not None and state[1]:
             expected_id = state[0]
             try:
                 result = daemon.stop_container(expected_id)
                 if not result.ok:
                     raise LifecycleError("停止沙箱", f"停止沙箱容器失败：{result.output.strip()}")
-                state = daemon.inspect_container_state(container)
+                state = self._inspect_and_sync(daemon, metadata)
             except SandboxError:
                 actual = self._sync_after_failure(daemon, metadata)
                 self._require_same_container(actual, expected_id, container, "停止沙箱")
                 raise
-            self._save_container_state(metadata, state)
             self._require_same_container(state, expected_id, container, "停止沙箱")
             if state is not None and state[1]:
                 raise LifecycleError("停止沙箱", f"停止后沙箱容器仍在运行：{container}")
 
-        try:
-            metadata.dependency_containers = self._dependency_containers(daemon, metadata)
-        except CommandError as exc:
-            logger.error("探测沙箱 %s 依赖容器失败，沿用已知列表：%s", name, exc)
-        self._save_container_state(metadata, state)
+        dependencies = self._dependency_containers(daemon, metadata)
+        if dependencies != metadata.dependency_containers:
+            metadata.dependency_containers = dependencies
+            self.store.save(metadata)
 
         if stop_dependencies:
             for dependency in metadata.dependency_containers:
                 try:
                     result = daemon.stop_container(dependency)
-                except CommandError as exc:
+                except (CommandError, OSError) as exc:
                     logger.error("停止依赖容器 %s 失败：%s", dependency, exc)
                 else:
                     if not result.ok:
@@ -1379,7 +1385,7 @@ class SandboxService:
         # 转发侧出错不能拖垮沙箱停止：失败只记日志，继续走完停止流程
         try:
             forward_result = self.forwards.stop_for_sandbox(name)
-        except SandboxError as exc:
+        except (SandboxError, OSError) as exc:
             logger.error("停止转发容器失败：%s", exc)
         else:
             for item in forward_result.failed:
@@ -1745,16 +1751,32 @@ class SandboxService:
 
         return action
 
-    def _rollback_container(
-        self, daemon: UserDaemon, container_name: str, network_name: str, network_owned: bool
-    ):
-        """回滚：删除沙箱容器与网络（用户指定的网络不回收）。"""
+    def _rollback_container(self, daemon: UserDaemon, container_id: str):
+        """只删除本次成功创建的容器，即使同名容器已经被替换。"""
 
         def action() -> None:
-            if daemon.container_exists(container_name):
-                daemon.remove_container(container_name)
-            if network_owned and daemon.network_exists(network_name):
-                daemon.remove_network(network_name)
+            try:
+                result = daemon.remove_container(container_id)
+            except (CommandError, OSError) as exc:
+                raise LifecycleError(
+                    CREATE_STEP_NAMES[4], f"删除容器 {container_id} 失败：{exc}", cause=exc
+                ) from exc
+            if not result.ok:
+                reason = result.output.strip() or f"退出码 {result.returncode}"
+                raise LifecycleError(CREATE_STEP_NAMES[4], f"删除容器 {container_id} 失败：{reason}")
+
+        return action
+
+    def _rollback_network(self, daemon: UserDaemon, network_name: str):
+        """独立回收平台网络，不受容器创建或回滚失败影响。"""
+
+        def action() -> None:
+            if daemon.network_exists(network_name):
+                result = daemon.remove_network(network_name)
+                if not result.ok:
+                    raise LifecycleError(
+                        CREATE_STEP_NAMES[4], f"删除网络 {network_name} 失败：{result.output.strip()}"
+                    )
 
         return action
 
