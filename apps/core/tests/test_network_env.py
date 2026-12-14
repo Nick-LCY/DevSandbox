@@ -86,7 +86,7 @@ class FakeDaemon:
         return CommandResult(("docker", "rm", name), 0, "", "")
 
     def start_container(self, name: str) -> CommandResult:
-        assert self.container_exists(name)
+        assert self.container and name in (self.container, "ca" * 32)
         self.start_calls.append(name)
         self.running = True
         return CommandResult(("docker", "start", name), 0, "", "")
@@ -111,7 +111,7 @@ class FakeDaemon:
         self.container = kwargs["name"]
         self.running = True
         self.run_calls.append(kwargs)
-        return CommandResult(("docker", "run"), 0, "", "")
+        return CommandResult(("docker", "run"), 0, "ca" * 32 + "\n", "")
 
 
 class FakeUserSpace:

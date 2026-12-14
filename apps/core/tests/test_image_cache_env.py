@@ -46,6 +46,9 @@ class FakeDaemon:
             home=Path("/home/sandbox-demo"),
         )
         self.run_calls: list[dict] = []
+        self.environments: dict[str, dict[str, str]] = {}
+        self.current_id: str | None = None
+        self.next_id = 1
         self.networks: list[str] = []
         self.container: str | None = None
         self.running = False
@@ -81,21 +84,24 @@ class FakeDaemon:
     def inspect_container_state(self, name: str) -> tuple[str, bool] | None:
         if not self.container_exists(name):
             return None
-        return "ca" * 32, self.running
+        assert self.current_id
+        return self.current_id, self.running
 
     def remove_container(self, name: str) -> CommandResult:
+        self.environments.clear()
+        self.current_id = None
         self.container = None
         self.running = False
         return CommandResult(("docker", "rm", name), 0, "", "")
 
     def start_container(self, name: str) -> CommandResult:
-        assert self.container_exists(name)
+        assert self.container and name in (self.container, self.current_id)
         self.start_calls.append(name)
         self.running = True
         return CommandResult(("docker", "start", name), 0, "", "")
 
     def container_id(self, name: str) -> str | None:
-        return "ca" * 32 if self.container_exists(name) else None
+        return self.current_id if self.container_exists(name) else None
 
     def container_running(self, name: str) -> bool:
         return self.container_exists(name) and self.running
@@ -110,7 +116,10 @@ class FakeDaemon:
         self.container = kwargs["name"]
         self.running = True
         self.run_calls.append(kwargs)
-        return CommandResult(("docker", "run"), 0, "", "")
+        self.current_id = f"{self.next_id:064x}"
+        self.next_id += 1
+        self.environments[self.current_id] = dict(kwargs["env"])
+        return CommandResult(("docker", "run"), 0, self.current_id + "\n", "")
 
 
 class FakeUserSpace:
@@ -432,13 +441,14 @@ def test_start_existing_container_does_not_reinject_env(
             image_cache_token=TEST_TOKEN,
         )
     )
-    original = _last_env(daemon)
+    original_id = service.get("demo").container_id
     daemon.running = False
     service.start("demo", image_cache_url="http://new:123", image_cache_token="new-token")
 
-    assert daemon.start_calls == ["sandbox-demo"]
+    assert daemon.start_calls == [original_id]
     assert len(daemon.run_calls) == 1
-    assert _last_env(daemon) == original
+    assert service.get("demo").container_id == original_id
+    original = daemon.environments[original_id]
     assert original[SANDBOX_IMAGE_CACHE_URL_ENV] == TEST_URL
     assert original[SANDBOX_IMAGE_CACHE_TOKEN_ENV] == TEST_TOKEN
     assert service.get("demo").env == {}
