@@ -22,7 +22,7 @@ status: done
 
 - 审查提出 2 Critical + 6 Warning，已修 C1、C2、W1、W3、W4、W5。修复后独立复跑 **107 文件 / 1,699 用例全绿**，两套类型检查退出码均为 0，构建通过（2,971 模块）。
 - 主入口原始 557,106 → 561,588 B（+4,482 B，预算 +10,240 B），`gzip -6 -n` 172,211 → 174,216 B（+2,005 B，预算 +3,072 B）。连续两次构建全部 372 个产物逐字节一致。
-- [[prds/file-preview-extension.md#验收标准|验收 01～24]] 已按自动化和静态证据核销。未跑 Playwright，待用户真机验收，未提交、未发布。详见 [[tasks/file-preview-extension/RESULTS.md|全轮留档]]。
+- [[prds/file-preview-extension.md#验收标准|验收 01～24]] 已按自动化和静态证据核销。已随 `v0.6.0` 发布，待用户真机验收，未跑 Playwright。详见 [[tasks/file-preview-extension/RESULTS.md|全轮留档]]。
 
 ## 依赖
 

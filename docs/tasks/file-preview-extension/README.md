@@ -1,6 +1,6 @@
 # 文件预览扩展：图片 + PDF 任务集
 
-**01～08 与后续改造均为 `done`，待用户真机验收。后续改造未提交、未发布、未跑 Playwright。** PDF 已改为连续滚动，图片与 PDF 共用双端工具栏并支持旋转。Obsidian 内嵌图片鉴权缺陷已修，视频另轮立项。
+**已随 v0.6.0 发布，待真机验收**（2026-12-14）。`8dbfbf5` 新增图片与 PDF 预览并修复 Obsidian 内嵌图片鉴权，`fa53b9b` 交付 PDF 连续滚动、双端工具栏与旋转。05、07 因后续改造待验为 `doing`，其余任务为 `done`。未跑 Playwright。视频另轮立项。
 
 [[prds/file-preview-extension.md|PRD 与逐条核销]] · [[tasks/file-preview-extension/RESULTS.md|01～08 留档]] · [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md|ADR 0028]] · [[current-state.md#待办|已知边界与后续验收]]
 
@@ -12,9 +12,9 @@
 | [[tasks/file-preview-extension/02-media-contract.md\|02 媒体契约]] | done | 01 | 预览分流、媒体 API、签名校验、Blob URL 工具及单测 |
 | [[tasks/file-preview-extension/03-pdf-runtime.md\|03 pdf.js 运行时]] | done | 01 | PDF 运行时、Worker、辅助资产、Vite 构建配置及单测 |
 | [[tasks/file-preview-extension/04-image-viewer.md\|04 图片查看器]] | done | 02 | 图片组件、手势逻辑及专属样式、测试 |
-| [[tasks/file-preview-extension/05-pdf-viewer.md\|05 PDF 查看器]] | done | 03 | PDF 组件、Canvas 渲染控制及专属样式、测试 |
+| [[tasks/file-preview-extension/05-pdf-viewer.md\|05 PDF 查看器]] | doing | 03 | PDF 组件、Canvas 渲染控制及专属样式、测试 |
 | [[tasks/file-preview-extension/06-obsidian-embedded-image.md\|06 Obsidian 内嵌图片]] | done | 02 | `ObsidianPreview.tsx`、内嵌图片组件、vault 路径校验、加载队列及测试 |
-| [[tasks/file-preview-extension/07-file-pane-integration.md\|07 文件窗格接入]] | done | 04、05、06 | `FileBrowserPanel.tsx` 及其测试、共用下载执行器、手机与桌面接线 |
+| [[tasks/file-preview-extension/07-file-pane-integration.md\|07 文件窗格接入]] | doing | 04、05、06 | `FileBrowserPanel.tsx` 及其测试、共用下载执行器、手机与桌面接线 |
 | [[tasks/file-preview-extension/08-regression-and-delivery.md\|08 回归与交付]] | done | 07 | 门禁、体积对比、变更复核、验收留档与看板 |
 
 ## 依赖顺序与并行约束
@@ -38,7 +38,7 @@
 
 ## 后续改造（2026-12-13）
 
-**PDF 连续滚动、双端工具栏与 PDF / 图片旋转已完成，前端门禁通过。** 选型见 [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md#修订（2026-12-13）|ADR 0028 修订]]，资源与重试边界见 [[architecture/decisions/0029-PDF连续滚动的有界渲染与内存预算.md|ADR 0029]]。
+**PDF 连续滚动、双端工具栏与 PDF / 图片旋转已通过前端门禁，随 `v0.6.0` 发布。** 选型见 [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md#修订（2026-12-13）|ADR 0028 修订]]，资源与重试边界见 [[architecture/decisions/0029-PDF连续滚动的有界渲染与内存预算.md|ADR 0029]]。
 
 - [[tasks/file-preview-extension/05-pdf-viewer.md|05 PDF 查看器]] 重写为连续滚动，移除翻页和可见页码。自建布局与调度，修复可见页留白、页加载重试无效、窗口尺寸变化时锚点漂移及意外取消后卡在加载态。
 - [[tasks/file-preview-extension/07-file-pane-integration.md|07 文件窗格接入]] 统一双端六项工具栏和旋转复位，区分页内重绘与重建文档会话。初轮 W6 已解决，页级错误不再污染父层状态。
@@ -59,4 +59,4 @@
 
 - 单测净减 3 条，随 `normalizePdfPageNumber` 移除其专属测试。两次构建的 372 个产物文件名、字节、SHA-256 全部一致。`dist/index.html` 中 PDF 引用 0 处，`modulepreload` 仅 xterm。
 - 零新增依赖，`package.json` 与 `pnpm-lock.yaml` 均与上一轮提交一致。代码改动共 18 个文件（12 改 + 6 新增），+2,978 / −605 行，全部位于 `apps/web/frontend/src/`。后端、core、桌面壳、CLI、`infra/`、`.github/` 零改动。
-- **未提交、未发布、未跑 Playwright**。沙箱无法启动真实后端。连续滚动、旋转复位、手机图片双指缩放及 222px 窗格紧凑工具栏待用户 [[current-state.md#待办|真机验收并留证]]。
+- 沙箱无法启动真实后端，**未跑 Playwright**。连续滚动、旋转复位、手机图片双指缩放及 222px 窗格紧凑工具栏待用户 [[current-state.md#待办|真机验收并留证]]。

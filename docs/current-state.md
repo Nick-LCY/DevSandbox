@@ -1,24 +1,25 @@
 # 当前状态
 
-**当前软件版本：`v0.5.0`（已发布，2026-12-11）**；`v0.5.0` annotated tag 已推送，Release Actions run `48746441816` 已成功完成，GitHub Release 已创建并标记为 Latest。网页控制台为主入口，桌面壳为可选连接器。
+**当前软件版本：`v0.6.0`（已发布，2026-12-14）**。annotated tag 已推送，Release Actions run `49231694676` 成功，GitHub Release 已标记为 Latest。详见 [[conventions/release-process.md#版本发布记录|版本发布记录]]。网页控制台为主入口，桌面壳为可选连接器。
 
 基础镜像公开发布已于 **2026-12-10** 完成：Docker Hub 当前只有 `nicklin9907/sandbox-platform-base:0.4.2`，`latest` 不存在；真实发布实证见 [[tasks/base-image-publish/RESULTS.md|基础镜像发布 RESULTS]]。
 
 ## 在途
 
-- **[[tasks/mobile-enhancement/05-terminal-tap-keyboard.md|手机端终端单击与软键盘修复]]**（2026-12-14）代码与前端门禁完成，**待用户真机验收**。软键盘开关独占首行，行高从 40px 缩至 28px，十键仍为 40px。Chromium 375×812 实测终端增高 12px，多显示 1 行。四个方向键改用图标并提供中文可访问名称，键条已设置禁止文本选择和长按菜单的样式。未提交，未跑 Playwright。
-- **[[prds/file-preview-extension.md|PDF 连续滚动、双端工具栏与 PDF / 图片旋转]]** 本轮代码与前端门禁完成，**待用户真机验收**。未提交、未发布、未跑 Playwright。
+- **[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|文件预览双端真机验收]]** 待用户在桌面壳 WebView2、移动 WebKit 验证图片与 PDF 预览、连续滚动、工具栏和旋转复位。
+- **[[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#待真机验收清单|手机端终端真机验收]]** 待用户在 iOS Safari、Android Chrome 验证单击、软键盘状态、方向键长按及真实 PTY 鼠标上报。
+- **Windows x64 真机安装验证** 待用户安装 `v0.6.0` NSIS 包并验证启动与连接。安装包未签名，SmartScreen 告警属已知限制。
 
 ## 活跃需求
 
 - **终端语音输入**：桌面打包版的语音功能可用且已发布（`v0.4.1` 测试密钥 + 语音链路已由用户在 Windows 打包版真机实测通过，`v0.4.2` 已修复打包版终端样式问题并发布）；原剩余的两项验收（麦克风四态逐条留证、bracketed paste 显式确认）随 2026-12-10 用户决定撤销的桌面验证任务不再要求，本项已闭合。
-- **手机端支持**已修复终端单击被拦截、软键盘收起后按钮状态滞后两项前端问题，真机效果待验。iOS Safari 仍需验证 `inputmode="none"`、重新聚焦唤起键盘、页面滚动与视口抖动、中文输入法组合态及合成滚轮。双指滚动仍不支持，移动剪贴板交互待完善。触屏长按留给文本选择，不加菜单或补偿按钮，连接状态文字按用户决定暂不显示。移动 e2e 仍缺真实执行证据。
+- **手机端支持** `v0.6.0` 已修复终端单击被拦截、软键盘收起后按钮状态滞后、长按方向键误弹文字选择框，真机效果待验。iOS Safari 仍需确认 `inputmode="none"` 能否抑制弹键盘、重新聚焦能否唤起键盘，以及页面滚动、视口抖动、中文输入法组合态和合成滚轮的表现。终端双指滚动仍不支持，移动剪贴板交互待完善。键条禁选，终端正文长按保留文本选择，不加菜单或补偿按钮。连接状态文字按用户决定暂不显示。移动 e2e 仍缺执行证据。
 
 ## 已完成（近期）
 
-- **[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|PDF 连续滚动、双端六项工具栏与旋转]]** 前端 110 文件 / 1,857 用例全绿。主入口 gzip 零增长（−13 B，原始 +9 B），PDF 主库与 Worker 体积、辅助资产文件数零变化，零新增依赖。初轮 W6 已解决，已验证页级错误不再影响父层文档状态。
-- **[[tasks/file-preview-extension/RESULTS.md|文件预览扩展：图片 + PDF]]** 图片 ≤ 20 MiB、PDF ≤ 100 MiB 直接预览，Obsidian 内嵌图片鉴权缺陷已修。前端 107 文件 / 1,699 用例全绿，`typecheck` 与 `typecheck:tests` 退出码均为 0，构建通过（2,971 模块）。主入口原始 +4,482 B、gzip +2,005 B，均在预算内。
-- **基础镜像版本解耦**：提交 `de268891` 已将基础镜像发布改为仅支持手动 `workflow_dispatch`，输入 `version` 与 `promote_latest`（默认 `false`）；`base-image/Dockerfile` 的 `BASE_VERSION` 保持 `0.4.2`，Docker Hub 仍只有 `nicklin9907/sandbox-platform-base:0.4.2`，没有 `latest`。本轮 `v0.5.0` 不发布基础镜像。决策见 [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md|ADR 0026]]。
+- **[[tasks/mobile-enhancement/05-terminal-tap-keyboard.md|手机端终端单击与软键盘修复]]** 已随 `v0.6.0` 发布。单击透传鼠标事件，键盘状态实时同步。开关独占 28px 首行，十键仍为 40px，方向键改用图标，键条禁选并禁用长按菜单。前端门禁通过，未跑 Playwright。
+- **[[tasks/file-preview-extension/RESULTS.md|图片与 PDF 预览]]** 及 **[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|PDF 连续滚动、双端六项工具栏与旋转]]** 已随 `v0.6.0` 发布。图片 ≤ 20 MiB、PDF ≤ 100 MiB 直接预览，Obsidian 内嵌图片鉴权已修复。初轮及后续改造前端门禁均通过，未跑 Playwright。
+- **基础镜像版本解耦**：提交 `de268891` 已将基础镜像发布改为仅支持手动 `workflow_dispatch`，输入 `version` 与 `promote_latest`（默认 `false`）；`base-image/Dockerfile` 的 `BASE_VERSION` 保持 `0.4.2`，Docker Hub 仍只有 `nicklin9907/sandbox-platform-base:0.4.2`，没有 `latest`。`v0.5.0` 与 `v0.6.0` 均未发布基础镜像。决策见 [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md|ADR 0026]]。
 - **手机端输入增强**已将功能键条扩为固定十键两行，新增退格、回车和小键盘开关。仅四个方向键支持长按连发，修饰键粘滞与连发回归已修复。交付记录见 [[tasks/mobile-enhancement/02-mobile-terminal.md|手机端终端输入增强]]。
 - **语音输入交互简化**：按下立即录音，拖动不停止或丢弃录音，`pointercancel` 等价于松手；保留整段静音门控，未实现片段级静音裁剪，也未新增取消入口。交付记录见 [[tasks/mobile-enhancement/01-voice-interaction.md|语音输入交互简化]]。
 - **手机端功能增强整轮与按真机反馈修补**：已完成手机端语音立即录音、固定十键两行功能键条、工作区视图与笔记，以及 Obsidian 阅读器、文件上传 / 下载 / 文本预览和按真机反馈的文件、笔记、顶栏、功能键居中、文件窗格 / Obsidian 铺满、返回上一级首行、Obsidian logo 与换根取消路径修补。当前手机文件列表行不显示下载按钮，文本预览工具栏提供下载，不支持预览的文件只在空态显示「下载文件」，桌面列表 hover 下载保留。触屏无右键的替代交互不扩展为通用长按菜单或补偿按钮。交付记录见 [[tasks/mobile-enhancement/03-workspace-navigation.md|手机端工作区视图与 Obsidian 导航]] 与 [[tasks/mobile-enhancement/04-user-feedback-fixes.md|用户实测反馈修补]]。

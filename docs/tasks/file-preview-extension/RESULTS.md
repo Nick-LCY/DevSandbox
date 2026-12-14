@@ -2,13 +2,13 @@
 
 以下记录保留初轮 01～08 交付时的实现、门禁与审查结论。连续滚动、双端工具栏、旋转及最新门禁见 [[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|后续改造]]。
 
-> **图片 + PDF 代码完成，Obsidian 内嵌图片鉴权缺陷已修。01～08 全部 `done`，修复后独立复跑前端门禁全绿。待用户真机验收，未跑 Playwright，未提交、未发布。**
+> **已随 v0.6.0 发布，待真机验收**（2026-12-14）。图片与 PDF 预览、Obsidian 内嵌图片鉴权修复（`8dbfbf5`）及后续改造（`fa53b9b`）均已发布。初轮修复后独立复跑前端门禁全绿，未跑 Playwright。05、07 后续改造当前为 `doing`。
 >
 > [[tasks/file-preview-extension/README.md|任务集]] · [[prds/file-preview-extension.md#验收标准|PRD 逐条核销]] · [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md|ADR 0028]] · [[current-state.md#待办|后续验收]]
 
 ## 轮次总表
 
-| 任务 | 状态 | 交付与证据 |
+| 任务 | 初轮交付时状态 | 交付与证据 |
 |---|---|---|
 | [[tasks/file-preview-extension/01-baseline-and-dependency.md\|01 基线与依赖]] | done | 固定入口体积基线，锁定唯一新增生产依赖 `pdfjs-dist@5.4.624` |
 | [[tasks/file-preview-extension/02-media-contract.md\|02 媒体契约]] | done | `file-preview.test.ts`、`client.test.ts`、`media-preview.test.ts`、`blob-url.test.ts` 覆盖分档、Bearer、完整性、签名和回收 |
@@ -66,4 +66,4 @@
 
 - 未跑 Playwright。沙箱无法启动真实后端，本轮门禁限定为前端单测、两套类型检查、构建与体积预算。可选线上 API 冒烟没有执行记录，不计入验收。
 - 未真机验证图片 / PDF 预览、手机手势、桌面壳 WebView2 或移动 WebKit。待用户真机验收并留证。
-- 未提交、未发布。视频预览单列后续轮次。
+- 视频预览单列后续轮次。

@@ -1,6 +1,6 @@
 # 文件预览扩展：图片 + PDF
 
-**图片与 PDF 预览及后续改造代码完成，验收 01～30 已按单测、构建实测和静态核查逐条核销。待用户真机验收，未跑 Playwright，未提交、未发布。** 见 [[tasks/file-preview-extension/RESULTS.md|初轮留档]]、[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|后续改造]]、[[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md|ADR 0028]]、[[architecture/decisions/0029-PDF连续滚动的有界渲染与内存预算.md|ADR 0029]]。
+**图片与 PDF 预览及后续改造已随 `v0.6.0` 发布，待用户真机验收。验收 01～30 已按单测、构建实测和静态核查逐条核销，未跑 Playwright。** 见 [[tasks/file-preview-extension/RESULTS.md|初轮留档]]、[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|后续改造]]、[[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md|ADR 0028]]、[[architecture/decisions/0029-PDF连续滚动的有界渲染与内存预算.md|ADR 0029]]。
 
 ## 背景
 
