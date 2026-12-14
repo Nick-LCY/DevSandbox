@@ -6,7 +6,7 @@
 
 ## 在途
 
-- **[[prds/file-preview-extension.md|文件预览扩展：图片 + PDF]]** 代码完成，[[tasks/file-preview-extension/README.md|任务 01～08]] 全部 `done`，**待用户真机验收**。未提交、未发布、未跑 Playwright。
+- **[[prds/file-preview-extension.md|PDF 连续滚动、双端工具栏与 PDF / 图片旋转]]** 本轮代码与前端门禁完成，**待用户真机验收**。未提交、未发布、未跑 Playwright。
 
 ## 活跃需求
 
@@ -15,6 +15,7 @@
 
 ## 已完成（近期）
 
+- **[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|PDF 连续滚动、双端六项工具栏与旋转]]** 前端 110 文件 / 1,857 用例全绿。主入口 gzip 零增长（−13 B，原始 +9 B），PDF 主库与 Worker 体积、辅助资产文件数零变化，零新增依赖。初轮 W6 已解决，已验证页级错误不再影响父层文档状态。
 - **[[tasks/file-preview-extension/RESULTS.md|文件预览扩展：图片 + PDF]]** 图片 ≤ 20 MiB、PDF ≤ 100 MiB 直接预览，Obsidian 内嵌图片鉴权缺陷已修。前端 107 文件 / 1,699 用例全绿，`typecheck` 与 `typecheck:tests` 退出码均为 0，构建通过（2,971 模块）。主入口原始 +4,482 B、gzip +2,005 B，均在预算内。
 - **基础镜像版本解耦**：提交 `de268891` 已将基础镜像发布改为仅支持手动 `workflow_dispatch`，输入 `version` 与 `promote_latest`（默认 `false`）；`base-image/Dockerfile` 的 `BASE_VERSION` 保持 `0.4.2`，Docker Hub 仍只有 `nicklin9907/sandbox-platform-base:0.4.2`，没有 `latest`。本轮 `v0.5.0` 不发布基础镜像。决策见 [[architecture/decisions/0026-基础镜像公开发布与命名-tag契约.md|ADR 0026]]。
 - **手机端输入增强**：功能键条已扩为固定十键两行，新增退格长按连发、回车和小键盘开关；手机点击终端不自动弹键盘，修饰键粘滞与连发回归已修复。交付记录见 [[tasks/mobile-enhancement/02-mobile-terminal.md|手机端终端输入增强]]。
@@ -71,8 +72,8 @@
 - [ ] **手机端功能增强 e2e 执行证据**：本轮新增的浮层切换、文件视图往返、Obsidian 树到预览和返回键断言只有源码，因缺少真实控制面 / 宿主 Docker / 真实沙箱未执行；补齐可运行环境后执行相关移动与语音 spec，验收结果有真实执行记录，不能以源码通过代替。
 - [ ] **手机工作区视图语义 helper**：`MobileWorkspaceTabs` 与 `MobileWorkspaceTabPicker` 各自维护视图到按钮语义的映射；抽取共享 helper，验收两处映射只有一个实现且行为不变。
 - [ ] **消除 PDF 静默缺图或空白页**（W2）。pdf.js 可能在 JBIG2 / JPEG2000 图像解码失败后仍报告渲染成功。保持现有 CSP 和 `useWasm: false`，用受影响的扫描版 PDF 验证图像能正常显示，或在无法显示时给出明确提示。
-- [ ] **补齐图片与 PDF 真机验收**。本轮 UI 仅有单测与构建证据。补测图片 / PDF 预览、手机手势、桌面壳 WebView2 和移动 WebKit，逐项留存设备、样例、操作与结果。
-- [ ] **统一 PDF 状态来源**（W6）。单页渲染失败后，查看器原地重试成功，父会话仍停在 `error`。让外层会话与查看器共用一个状态来源，验证重试或翻页成功后状态恢复，无需双向同步。
+- [ ] **长 PDF 按需挂载页槽**。数千页文档仍为每页创建 DOM 占位，布局维护成本随页数线性增长。改为按需挂载，验收千页文档滚动流畅且 DOM 节点数有界。
+- [ ] **补齐图片与 PDF 真机验收**。双端 UI 仅有单测与构建证据。在桌面壳 WebView2 和移动 WebKit 验证图片与 PDF 预览、PDF 连续滚动、两种预览旋转与退出复位、手机图片双指缩放、222px 窗格紧凑工具栏，逐项留存设备、样例、操作与结果。
 - [ ] **降低媒体读取内存峰值**。缺少 `X-File-Size` 时先累积分块再合并，100 MiB PDF 可能占用接近两份正文。改为提前拒绝或预分配，用不含该响应头的大文件验证内存峰值不随分块合并翻倍。
 - [ ] **明确 Obsidian vault 路径边界**。前端只做词法校验，宿主探测与读取跟随容器内符号链接，目标可能位于 vault 外。由后端约束真实路径或公开说明限制，用跨根符号链接样例核对实际行为与公开口径一致。
 - [ ] **语音错误分类缺少诊断维度**：当前无法区分请求未到达 Worker、CSP 拦截、本地 404、非 JSON 与真实网络故障；补充可诊断的错误码或其他诊断维度。

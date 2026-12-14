@@ -1,5 +1,7 @@
 # 文件预览扩展轮交付留档
 
+以下记录保留初轮 01～08 交付时的实现、门禁与审查结论。连续滚动、双端工具栏、旋转及最新门禁见 [[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|后续改造]]。
+
 > **图片 + PDF 代码完成，Obsidian 内嵌图片鉴权缺陷已修。01～08 全部 `done`，修复后独立复跑前端门禁全绿。待用户真机验收，未跑 Playwright，未提交、未发布。**
 >
 > [[tasks/file-preview-extension/README.md|任务集]] · [[prds/file-preview-extension.md#验收标准|PRD 逐条核销]] · [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md|ADR 0028]] · [[current-state.md#待办|后续验收]]
@@ -52,7 +54,7 @@
 | W3 | 已修复 | 错误详情清除请求令牌和 Bearer 片段，覆盖预览错误与下载提示 | `client.test.ts`、`FileBrowserPanel.test.tsx` |
 | W4 | 已修复 | 拒绝 `206` 或带 `Content-Range` 的响应，取消正文，签名合法的片段也不渲染 | `client.test.ts`、`FileBrowserPanel.test.tsx` |
 | W5 | 已修复 | 补 Node 环境真实 pdf.js legacy 解析，核对页数、页面尺寸与浏览器 Worker 文件可解析性 | `pdf-preview.node.test.ts` |
-| W6 | **未修复，转入待办** | **PDF 父子状态双重维护**。`FileBrowserPanel` 根据文档解析 Promise 维护 `loading / ready / error`，`PdfPreview` 独立维护模块加载、解析、渲染与失败状态。单页渲染失败后，父组件进入 `error`，查看器原地重试成功时不会回写父状态。当前界面根据会话是否存在决定是否显示查看器，暂时没有可见故障。后续若根据父状态禁用按钮或统计状态，可能出现回归。本轮不改代码。 | [[current-state.md#待办\|统一 PDF 状态来源]] |
+| W6 | 初轮转待办，**后续已解决** | **PDF 父子状态双重维护**。初轮单页渲染失败后，查看器原地重试成功，父会话仍停在 `error`。连续滚动改造后，页级错误留在查看器内，已验证不再影响父层文档状态。 | [[tasks/file-preview-extension/07-file-pane-integration.md#后续改造（2026-12-13）\|07 会话与页错误边界]] |
 
 ## 已知边界与留白
 

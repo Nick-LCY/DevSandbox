@@ -1,8 +1,8 @@
 # 文件预览扩展：图片 + PDF 任务集
 
-**01～08 全部 `done`，代码与前端门禁完成，待用户真机验收。未提交、未发布，未跑 Playwright。** Obsidian 内嵌图片鉴权缺陷已修，视频另轮立项。
+**01～08 与后续改造均为 `done`，待用户真机验收。后续改造未提交、未发布、未跑 Playwright。** PDF 已改为连续滚动，图片与 PDF 共用双端工具栏并支持旋转。Obsidian 内嵌图片鉴权缺陷已修，视频另轮立项。
 
-[[prds/file-preview-extension.md|PRD 与逐条核销]] · [[tasks/file-preview-extension/RESULTS.md|全轮留档]] · [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md|ADR 0028]] · [[current-state.md#待办|已知边界与后续验收]]
+[[prds/file-preview-extension.md|PRD 与逐条核销]] · [[tasks/file-preview-extension/RESULTS.md|01～08 留档]] · [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md|ADR 0028]] · [[current-state.md#待办|已知边界与后续验收]]
 
 ## 任务与文件所有权
 
@@ -23,6 +23,8 @@
 
 ## 最终门禁
 
+下表保留 01～08 初轮结果。后续改造单独以上一轮提交为基线，见文末。
+
 | 项目 | 改动前基线 | 修复后独立复跑 | 增量 / 预算 |
 |---|---|---|---|
 | 前端 Vitest | 95 文件 / 1,392 用例全绿 | 107 文件 / 1,699 用例全绿 | — |
@@ -32,4 +34,29 @@
 | 主入口原始体积 | 557,106 B | 561,588 B | +4,482 B / +10,240 B，通过 |
 | 主入口 gzip（`gzip -6 -n`） | 172,211 B | 174,216 B | +2,005 B / +3,072 B，通过 |
 
-图片 ≤ 20 MiB、PDF ≤ 100 MiB 直接预览，显示读取进度并可取消。仅文本 > 2 MiB 二次确认。审查修复、独立产物和未执行项见 [[tasks/file-preview-extension/RESULTS.md|全轮留档]]。
+图片 ≤ 20 MiB、PDF ≤ 100 MiB 直接预览，显示读取进度并可取消。仅文本 > 2 MiB 二次确认。初轮审查修复、独立产物和未执行项见 [[tasks/file-preview-extension/RESULTS.md|01～08 留档]]。
+
+## 后续改造（2026-12-13）
+
+**PDF 连续滚动、双端工具栏与 PDF / 图片旋转已完成，前端门禁通过。** 选型见 [[architecture/decisions/0028-图片与PDF预览复用鉴权读取与按需渲染.md#修订（2026-12-13）|ADR 0028 修订]]，资源与重试边界见 [[architecture/decisions/0029-PDF连续滚动的有界渲染与内存预算.md|ADR 0029]]。
+
+- [[tasks/file-preview-extension/05-pdf-viewer.md|05 PDF 查看器]] 重写为连续滚动，移除翻页和可见页码。自建布局与调度，修复可见页留白、页加载重试无效、窗口尺寸变化时锚点漂移及意外取消后卡在加载态。
+- [[tasks/file-preview-extension/07-file-pane-integration.md|07 文件窗格接入]] 统一双端六项工具栏和旋转复位，区分页内重绘与重建文档会话。初轮 W6 已解决，页级错误不再污染父层状态。
+
+### 后续改造门禁与产物
+
+| 项目 | 上一轮提交 | 本轮实测 | 增量 |
+|---|---:|---:|---:|
+| 前端 Vitest | 110 文件 / 1,860 用例 | **110 文件 / 1,857 用例全绿** | −3 条 |
+| `typecheck` / `typecheck:tests` | 通过 | 均通过（退出码 0） | — |
+| `build` | 通过 | 通过（2,974 模块） | — |
+| 主入口原始体积 | 561,588 B | **561,597 B** | +9 B |
+| 主入口 gzip | 174,216 B | **174,203 B** | −13 B |
+| `FileBrowserPanel-*.js` | 61,657 B | **72,101 B** | +10,444 B |
+| `pdf-*.js` | 404,332 B | 404,332 B | 0 B |
+| PDF Worker | 1,978,100 B | 1,978,100 B | 0 B |
+| `dist/assets/pdfjs/` | 195 文件 | 195 文件 | 0 |
+
+- 单测净减 3 条，随 `normalizePdfPageNumber` 移除其专属测试。两次构建的 372 个产物文件名、字节、SHA-256 全部一致。`dist/index.html` 中 PDF 引用 0 处，`modulepreload` 仅 xterm。
+- 零新增依赖，`package.json` 与 `pnpm-lock.yaml` 均与上一轮提交一致。代码改动共 18 个文件（12 改 + 6 新增），+2,978 / −605 行，全部位于 `apps/web/frontend/src/`。后端、core、桌面壳、CLI、`infra/`、`.github/` 零改动。
+- **未提交、未发布、未跑 Playwright**。沙箱无法启动真实后端。连续滚动、旋转复位、手机图片双指缩放及 222px 窗格紧凑工具栏待用户 [[current-state.md#待办|真机验收并留证]]。
