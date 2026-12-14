@@ -134,4 +134,4 @@ status: todo        # todo | doing | done | blocked
 - [[tasks/file-preview-extension/README.md|文件预览扩展任务集]] — 图片与 PDF 预览、Obsidian 内嵌图片鉴权修复，见 [[tasks/file-preview-extension/RESULTS.md|初轮 01～08 留档]]。[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|PDF 连续滚动、双端工具栏与旋转]] 与初轮功能均已随 `v0.6.0` 发布。**01～08 全部 `done`（2026-12-14）**。Windows 桌面壳与 Android 手机打开图片和 PDF 预览通过，iOS 未验证。前端门禁通过，未跑 Playwright。
 
 ## 看板
-任务状态汇总见 [[current-state.md]]，由人维护。
+当前版本、已知风险、活跃需求、规划与待办见 [[current-state.md|当前状态]]，由人维护。任务状态与历史交付记录见各任务集。

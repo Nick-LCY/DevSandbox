@@ -6,7 +6,7 @@
 
 | 领域 | 何时来查 | 入口 |
 |------|---------|------|
-| 当前状态 | 开始任何工作前，先了解进度 / TODO | [[current-state.md]] |
+| 当前状态 | 开始任何工作前，先了解当前版本、已知风险、活跃需求、规划与待办 | [[current-state.md]] |
 | 架构 | 理解系统设计、查看架构决策 (ADR) | [[architecture/README.md]] |
 | 约定 | 编码、提交、命名等规范 | [[conventions/README.md]] |
 | 词汇表 | 统一文档库术语含义 | [[glossary.md]] |
@@ -25,7 +25,7 @@
 ## 开发流
 
 ```
-PRD → 拆分为任务 → tasks → 执行并更新状态 → current-state 汇总进度
+PRD → 拆分为任务 → 执行并更新任务状态 → 归档交付记录，更新当前状态看板
 ```
 
 详见 [[architecture/overview.md]]。
