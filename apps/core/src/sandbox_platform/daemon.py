@@ -347,6 +347,18 @@ class UserDaemon:
             return []
         return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
+    def list_container_ids(self) -> set[str]:
+        """严格枚举全部容器的完整 ID，回滚时不能把查询失败当作空清单。"""
+        result = self.docker(["ps", "-a", "--no-trunc", "-q"], timeout=30)
+        result.raise_for_status()
+        ids = set(result.stdout.splitlines())
+        if any(not re.fullmatch(r"[0-9a-f]{64}", item) for item in ids):
+            raise CommandError(
+                result.argv, result.returncode, result.stdout, result.stderr,
+                message="无法解析容器 ID 清单",
+            )
+        return ids
+
     def list_containers(self, all_containers: bool = True) -> list[dict[str, str]]:
         """列出守护进程管理的容器。"""
         args = ["ps"]

@@ -24,7 +24,7 @@ from sandbox_platform import (
     ValidationError,
 )
 from sandbox_platform.command import CommandResult
-from sandbox_platform.daemon import UserContext
+from sandbox_platform.daemon import LABEL_MANAGED, LABEL_NAME, UserContext
 from sandbox_platform.errors import CommandError, LifecycleError
 from sandbox_platform.lifecycle import CREATE_STEP_NAMES
 from sandbox_platform.userspace import SubIdRange, SystemUser
@@ -427,6 +427,7 @@ class StatefulDaemon:
         self.targets: list[tuple[str, str]] = []
         self.failures: dict[str, str | CommandError | OSError] = {}
         self.probe_errors: dict[int, CommandError] = {}
+        self.labels: dict[str, str] = {}
         self.dependencies: list[str] = []
         self.exit_immediately = False
         self.next_id = 1
@@ -441,6 +442,15 @@ class StatefulDaemon:
 
     def container_exists(self, name: str) -> bool:
         return self.current_id is not None and name in ("sandbox-demo", self.current_id)
+
+    def container_labels(self, name: str) -> dict[str, str]:
+        assert name == self.current_id
+        self._command("labels")
+        return self.labels
+
+    def list_container_ids(self) -> set[str]:
+        self._command("ps").raise_for_status()
+        return set(self.layers)
 
     def container_id(self, name: str) -> str | None:
         return self.current_id
@@ -897,6 +907,80 @@ def test_create_conflict_never_removes_competitor(service, create_daemon, monkey
     assert service.find("demo") is None
 
 
+@pytest.fixture
+def new_user_daemon(service, create_daemon, monkeypatch):
+    daemon = create_daemon
+    service.userspace.ensure_user.return_value = SystemUser(
+        "sandbox-demo", 1001, 1001, daemon.context.home, created=True
+    )
+    monkeypatch.setattr(service, "_remove_home", Mock())
+    monkeypatch.setattr(service, "_rollback_unit", lambda *args: lambda: daemon._command("stop_unit"))
+    monkeypatch.setattr(daemon, "network_exists", Mock(side_effect=[False, True]))
+    monkeypatch.setattr(
+        daemon, "remove_network", Mock(return_value=CommandResult((), 0, "", "")), raising=False
+    )
+    return daemon
+
+
+@pytest.mark.parametrize("before_probe", [True, False])
+@pytest.mark.parametrize("user_exists", [True, False])
+def test_create_conflict_keeps_new_user_home(
+    service, new_user_daemon, monkeypatch, caplog, before_probe, user_exists
+):
+    daemon = new_user_daemon
+    service.userspace.user_exists.return_value = user_exists
+    if before_probe:
+        daemon.replace(False)
+        error = "同名容器已被非本平台管理的容器占用"
+    else:
+        _race_run(daemon, monkeypatch, before=True, running=False)
+        error = "启动沙箱容器失败.*Conflict"
+    with caplog.at_level("ERROR"), pytest.raises(LifecycleError, match=error):
+        service.create(CreateRequest(name="demo", image="busybox"))
+    service.userspace.remove_user.assert_not_called()
+    service._remove_home.assert_not_called()
+    daemon.remove_network.assert_called_once_with("demo-net")
+    assert daemon.targets == [] and daemon.current_id
+    assert "家目录保留，存在非本次创建的容器" in caplog.text
+    service.userspace.remove_subid_range.assert_not_called()
+    assert "stop_unit" not in daemon.calls
+
+
+@pytest.mark.parametrize("failure", ["daemon unavailable", PermissionError("access denied")])
+def test_create_keeps_new_user_when_enumeration_fails(service, new_user_daemon, caplog, failure):
+    daemon = new_user_daemon
+    daemon.failures.update(run="original error", ps=failure)
+    with caplog.at_level("ERROR"), pytest.raises(LifecycleError, match="original error"):
+        service.create(CreateRequest(name="demo", image="busybox"))
+    service.userspace.remove_user.assert_not_called()
+    service._remove_home.assert_not_called()
+    daemon.remove_network.assert_called_once_with("demo-net")
+    assert "家目录保留" in caplog.text and str(failure) in caplog.text
+
+
+@pytest.mark.parametrize("remove_failed", [False, True])
+def test_create_checks_all_containers_before_stopping_daemon(service, new_user_daemon, remove_failed):
+    daemon = new_user_daemon
+    if remove_failed:
+        daemon.failures["remove"] = "removal denied"
+    daemon.exit_immediately = True
+    with pytest.raises(LifecycleError, match="启动后沙箱容器未运行"):
+        service.create(CreateRequest(name="demo", image="busybox"))
+    assert daemon.calls.index("remove") < daemon.calls.index("ps") < daemon.calls.index("stop_unit")
+    service.userspace.remove_user.assert_called_once_with(service.userspace.ensure_user.return_value)
+
+
+def test_create_rollback_keeps_home_for_unrelated_container(service, new_user_daemon, caplog):
+    daemon = new_user_daemon
+    daemon.layers["f" * 64] = {"/workspace/file": "keep"}
+    daemon.failures["remove"] = "removal denied"
+    daemon.exit_immediately = True
+    with caplog.at_level("ERROR"), pytest.raises(LifecycleError, match="启动后沙箱容器未运行"):
+        service.create(CreateRequest(name="demo", image="busybox"))
+    service.userspace.remove_user.assert_not_called()
+    assert "家目录保留，存在非本次创建的容器" in caplog.text
+
+
 def test_create_rejects_replacement_and_rolls_back_by_id(service, create_daemon, monkeypatch):
     daemon = create_daemon
     created = f"{daemon.next_id:064x}"
@@ -946,10 +1030,68 @@ def test_create_rollback_logs_removal_failure_without_masking_error(
     service.userspace.remove_subid_range.assert_called_once_with("sandbox-demo")
 
 
+@pytest.mark.parametrize("labels", [
+    {},
+    {LABEL_NAME: "other", LABEL_MANAGED: "true"},
+    {LABEL_NAME: "demo"},
+    {LABEL_NAME: "demo", LABEL_MANAGED: "false"},
+    {LABEL_MANAGED: "true"},
+])
+def test_create_rejects_unowned_container(service, create_daemon, labels):
+    daemon = create_daemon
+    original = daemon.replace(False)
+    daemon.labels = labels
+    with pytest.raises(LifecycleError, match="同名容器已被非本平台管理的容器占用"):
+        service.create(CreateRequest(name="demo", image="busybox"))
+    assert daemon.current_id == original and daemon.targets == []
+    assert "labels" in daemon.calls and "run" not in daemon.calls
+
+
+@pytest.mark.parametrize("probe", ["inspect", "labels"])
+def test_create_rejects_failed_ownership_probe(service, create_daemon, probe):
+    daemon = create_daemon
+    original = daemon.replace(True)
+    if probe == "inspect":
+        daemon.probe_errors[1] = CommandError(["docker"], 124)
+    else:
+        daemon.failures[probe] = PermissionError("access denied")
+    with pytest.raises(LifecycleError, match="同名容器已被非本平台管理的容器占用"):
+        service.create(CreateRequest(name="demo", image="busybox"))
+    assert daemon.current_id == original and daemon.targets == []
+    assert "run" not in daemon.calls
+
+
+def test_create_removes_owned_container_by_id(service, create_daemon):
+    daemon = create_daemon
+    original = daemon.replace(False)
+    daemon.labels = {LABEL_NAME: "demo", LABEL_MANAGED: "true"}
+    result = service.create(CreateRequest(name="demo", image="busybox"))
+    assert daemon.targets == [("remove", original)]
+    assert daemon.calls.index("labels") < daemon.calls.index("remove") < daemon.calls.index("run")
+    assert result.metadata.container_id == daemon.current_id != original
+
+
+def test_create_preserves_replacement_after_label_check(service, create_daemon, monkeypatch):
+    daemon = create_daemon
+    original = daemon.replace(True)
+
+    def labels(target):
+        assert target == original
+        daemon.replace(False)
+        return {LABEL_NAME: "demo", LABEL_MANAGED: "true"}
+
+    monkeypatch.setattr(daemon, "container_labels", labels)
+    with pytest.raises(LifecycleError, match="删除已有容器"):
+        service.create(CreateRequest(name="demo", image="busybox"))
+    assert daemon.targets == [("remove", original)]
+    assert daemon.current_id and daemon.current_id != original and "run" not in daemon.calls
+
+
 @pytest.mark.parametrize("error", ["removal failed", CommandError(["docker"], 124)])
 def test_create_aborts_when_existing_container_removal_fails(service, create_daemon, error):
     daemon = create_daemon
-    daemon.replace(True)
+    original = daemon.replace(True)
+    daemon.labels = {LABEL_NAME: "demo", LABEL_MANAGED: "true"}
     daemon.failures["remove"] = error
     with pytest.raises(LifecycleError) as exc:
         service.create(CreateRequest(name="demo", image="busybox"))
@@ -958,7 +1100,8 @@ def test_create_aborts_when_existing_container_removal_fails(service, create_dae
         assert exc.value.cause is error
     else:
         assert error in str(exc.value)
-    assert daemon.calls.count("remove") == 1 and "run" not in daemon.calls
+    assert daemon.targets == [("remove", original)] and "run" not in daemon.calls
+    assert daemon.calls.index("labels") < daemon.calls.index("remove")
     assert service.find("demo") is None
     service.userspace.remove_subid_range.assert_called_once_with("sandbox-demo")
 

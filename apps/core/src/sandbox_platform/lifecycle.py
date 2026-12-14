@@ -741,35 +741,32 @@ class SandboxService:
 
         self._ensure_data_directories()
 
+        # 先回滚容器、网络等资源，再趁 daemon 仍可查询时判断是否能回收新用户。
         completed: list[tuple[str, object]] = []
+        user_steps: list[tuple[str, object]] = []
+        new_user: SystemUser | None = None
+        container_id: str | None = None
         current_step = CREATE_STEP_NAMES[0]
         try:
             # ① 创建专属用户（只有本次新建的用户才进回滚清单）
             system_user = self.userspace.ensure_user(system_user_name)
+            daemon = self._daemon_for_user(system_user)
             if system_user.created:
-                completed.append((current_step, self._rollback_user(system_user)))
+                new_user = system_user
+                user_steps.append((current_step, self._rollback_user(system_user)))
 
             # ② 登记子 UID/GID 段
             current_step = CREATE_STEP_NAMES[1]
             subid = self.userspace.allocate_subid_range(system_user.name)
-            completed.append((current_step, self._rollback_subid(system_user.name)))
+            user_steps.append((current_step, self._rollback_subid(system_user.name)))
 
             # ③ 写入并启动 systemd 用户单元（含 enable-linger）
             current_step = CREATE_STEP_NAMES[2]
             # 合并 CA 束必须先于守护进程就位（单元里的 SSL_CERT_FILE 指向它）
             self._install_ca_bundle(current_step, system_user)
-            daemon = UserDaemon(
-                UserContext(
-                    user=system_user.name,
-                    uid=system_user.uid,
-                    gid=system_user.gid,
-                    home=system_user.home,
-                ),
-                self.privilege,
-            )
             unit_path = self.userspace.write_docker_unit(system_user)
             # 单元文件与 linger 一旦落地就要有回滚动作：回滚动作在启动守护进程之前登记
-            completed.append((current_step, self._rollback_unit(daemon, system_user, unit_path)))
+            user_steps.append((current_step, self._rollback_unit(daemon, system_user, unit_path)))
             self.userspace.enable_linger(system_user.name)
             if not daemon.wait_for_runtime_dir(timeout=60):
                 daemon.ensure_user_manager()
@@ -842,18 +839,17 @@ class SandboxService:
             self.images.ensure_image_from_source(image, daemon, request.image_source)
             network_name = request.network_name or self._network_name(name)
             network_owned = request.network_name is None
-            if not daemon.network_exists(network_name):
+            network_existed = daemon.network_exists(network_name)
+            if not network_existed:
                 created = daemon.create_network(network_name)
                 if not created.ok:
                     raise LifecycleError(current_step, f"创建网络 {network_name} 失败：{created.output.strip()}")
+                if network_owned:
+                    completed.append((current_step, self._rollback_network(daemon, network_name)))
             container_name = self._container_name(name)
-            if daemon.container_exists(container_name):
-                removed = daemon.remove_container(container_name)
-                if not removed.ok:
-                    raise LifecycleError(
-                        current_step, f"删除已有容器 {container_name} 失败：{removed.output.strip()}"
-                    )
-            if network_owned:
+            self._remove_owned_predecessor(daemon, name, container_name, current_step)
+            # 归属检查失败时不碰既有网络，检查通过后沿用原有的平台网络回滚规则。
+            if network_owned and network_existed:
                 completed.append((current_step, self._rollback_network(daemon, network_name)))
             run_result = self._run_sandbox_container(
                 daemon,
@@ -909,14 +905,35 @@ class SandboxService:
             current_step = CREATE_STEP_NAMES[6]
             connection = self._connection_info(metadata, daemon)
             return CreateResult(metadata=metadata, connection=connection, steps=CREATE_STEP_NAMES)
-        except SandboxError as exc:
+        except Exception as exc:
             self._rollback(completed)
+            if new_user is None or self._can_rollback_user(daemon, new_user, container_id):
+                self._rollback(user_steps)
             if isinstance(exc, CommandError):
                 raise LifecycleError(current_step, f"命令执行失败（{exc.returncode}）", cause=exc) from exc
-            raise
-        except Exception as exc:  # pragma: no cover - 兜底：非预期异常也要回滚
-            self._rollback(completed)
+            if isinstance(exc, SandboxError):
+                raise
             raise LifecycleError(current_step, str(exc), cause=exc) from exc
+
+    @staticmethod
+    def _remove_owned_predecessor(
+        daemon: UserDaemon, name: str, container_name: str, step: str
+    ) -> None:
+        """仅按已核验归属的完整 ID 删除遗留容器，避免同名替换误删。"""
+        conflict = f"同名容器已被非本平台管理的容器占用：{container_name}"
+        try:
+            state = daemon.inspect_container_state(container_name)
+            if state is None:
+                return
+            container_id = state[0]
+            labels = daemon.container_labels(container_id)
+        except Exception as exc:
+            raise LifecycleError(step, f"{conflict}（无法确认归属：{exc}）", cause=exc) from exc
+        if not labels or labels.get(LABEL_NAME) != name or labels.get(LABEL_MANAGED) != "true":
+            raise LifecycleError(step, conflict)
+        removed = daemon.remove_container(container_id)
+        if not removed.ok:
+            raise LifecycleError(step, f"删除已有容器 {container_name} 失败：{removed.output.strip()}")
 
     @staticmethod
     def _created_container_id(result: CommandResult, step: str) -> str:
@@ -1720,6 +1737,24 @@ class SandboxService:
                 logger.info("已回滚步骤：%s", step)
             except Exception as exc:  # noqa: BLE001 - 回滚尽力而为，不因单步失败中断
                 logger.error("回滚步骤「%s」失败：%s", step, exc)
+
+    @staticmethod
+    def _can_rollback_user(
+        daemon: UserDaemon, user: SystemUser, created_id: str | None
+    ) -> bool:
+        """用户家目录含 rootless Docker 可写层，保留时也要保留其单元和子 ID 映射。"""
+        try:
+            remaining = [cid for cid in daemon.list_container_ids() if cid != created_id]
+        except Exception as exc:
+            logger.error("用户 %s 家目录保留，无法枚举容器：%s（%s）", user.name, user.home, exc)
+            return False
+        if remaining:
+            logger.error(
+                "用户 %s 家目录保留，存在非本次创建的容器：%s（%s）",
+                user.name, user.home, ", ".join(sorted(remaining)),
+            )
+            return False
+        return True
 
     def _rollback_user(self, system_user: SystemUser):
         """回滚：删除用户与家目录（只针对本次新建的用户）。"""

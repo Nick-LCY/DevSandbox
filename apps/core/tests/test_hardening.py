@@ -413,6 +413,7 @@ def test_rollback_keeps_preexisting_user(service: SandboxService, monkeypatch) -
             calls.append(f"remove_user:{user.name}")
             return True
 
+    monkeypatch.setattr(service, "_ensure_proxy_running", lambda step: None)
     service.userspace = Userspace()  # type: ignore[assignment]
     monkeypatch.setattr(service, "_ensure_data_directories", lambda: None)
     with pytest.raises(LifecycleError):
@@ -422,7 +423,8 @@ def test_rollback_keeps_preexisting_user(service: SandboxService, monkeypatch) -
 
 
 def test_rollback_removes_newly_created_user(service: SandboxService, monkeypatch) -> None:
-    """本次新建的用户失败后要回滚删除。"""
+    """确认专属 daemon 没有容器后，回滚删除新用户。"""
+    monkeypatch.setattr(UserDaemon, "docker", lambda *a, **kw: CommandResult((), 0, "", ""))
     calls: list[str] = []
 
     class Userspace:
@@ -440,6 +442,7 @@ def test_rollback_removes_newly_created_user(service: SandboxService, monkeypatc
             calls.append(f"remove_user:{user.name}")
             return True
 
+    monkeypatch.setattr(service, "_ensure_proxy_running", lambda step: None)
     service.userspace = Userspace()  # type: ignore[assignment]
     monkeypatch.setattr(service, "_ensure_data_directories", lambda: None)
     with pytest.raises(LifecycleError):
@@ -684,3 +687,24 @@ def test_inspect_container_state_rejects_unknown_results(monkeypatch, code, stdo
     monkeypatch.setattr(daemon, "docker", lambda *args, **kwargs: result)
     with pytest.raises(CommandError):
         daemon.inspect_container_state("demo")
+
+
+@pytest.mark.parametrize("stdout", ["", "a" * 64 + "\n" + "b" * 64 + "\n"])
+def test_list_container_ids_includes_stopped_and_full_ids(monkeypatch, stdout):
+    daemon = UserDaemon(UserContext("u", 1, 1, Path("/home/u")))
+
+    def docker(args, **kwargs):
+        assert args == ["ps", "-a", "--no-trunc", "-q"]
+        return CommandResult(tuple(args), 0, stdout, "")
+
+    monkeypatch.setattr(daemon, "docker", docker)
+    assert daemon.list_container_ids() == set(stdout.splitlines())
+
+
+@pytest.mark.parametrize("code, stdout", [(1, ""), (0, "truncated"), (0, "a" * 64 + "\nbad")])
+def test_list_container_ids_rejects_incomplete_results(monkeypatch, code, stdout):
+    daemon = UserDaemon(UserContext("u", 1, 1, Path("/home/u")))
+    result = CommandResult(("docker",), code, stdout, "")
+    monkeypatch.setattr(daemon, "docker", lambda *a, **kw: result)
+    with pytest.raises(CommandError):
+        daemon.list_container_ids()
