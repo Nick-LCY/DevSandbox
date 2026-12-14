@@ -2,7 +2,8 @@
 /**
  * 停止沙箱确认弹窗：复选框默认值、取消与确认、忙碌时锁关闭。
  *
- * 覆盖四件事：
+ * 覆盖以下行为：
+ * - 停止时保留原容器与删除时的文件风险；
  * - 复选框默认勾选（与命令行默认一致）；
  * - 取消勾选后确认：回调收到「不停依赖容器」；
  * - 点「确认停止」才真的发停止请求（取消不发）；
@@ -32,6 +33,15 @@ function renderDialog(overrides: Partial<Parameters<typeof StopSandboxDialog>[0]
 }
 
 describe('StopSandboxDialog', () => {
+  it('说明停止后保留原容器和删除时的文件风险', () => {
+    renderDialog();
+
+    const text = screen.getByTestId('page-sandbox-detail-stop-dialog').textContent;
+    expect(text).toContain('停止后将保留沙箱容器、文件和配置。');
+    expect(text).toContain('再次启动时会继续使用原容器。');
+    expect(text).toContain('删除沙箱会一并删除容器内未挂载的文件。');
+  });
+
   it('复选框默认勾选「同时停止依赖容器」', () => {
     renderDialog();
 
