@@ -80,7 +80,7 @@ export function StopSandboxDialog({
       </h2>
 
       <p className="mb-3 text-[12.5px] leading-relaxed text-muted-foreground">
-        停止后将保留沙箱容器、文件和配置。再次启动时会继续使用原容器。删除沙箱会一并删除容器内未挂载的文件。
+        停止沙箱会保留原容器。只要原容器仍在，再次启动就会继续使用它。删除沙箱，或在平台之外删除容器，容器内未挂载的文件将无法恢复。
       </p>
 
       <label className="flex items-center gap-2 text-[12.5px] text-foreground">

@@ -37,9 +37,9 @@ describe('StopSandboxDialog', () => {
     renderDialog();
 
     const text = screen.getByTestId('page-sandbox-detail-stop-dialog').textContent;
-    expect(text).toContain('停止后将保留沙箱容器、文件和配置。');
-    expect(text).toContain('再次启动时会继续使用原容器。');
-    expect(text).toContain('删除沙箱会一并删除容器内未挂载的文件。');
+    expect(text).toContain('只要原容器仍在');
+    expect(text).toContain('在平台之外删除容器');
+    expect(text).toContain('未挂载的文件将无法恢复');
   });
 
   it('复选框默认勾选「同时停止依赖容器」', () => {
