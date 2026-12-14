@@ -148,9 +148,19 @@ def test_full_lifecycle_create_stop_start_delete(
         destinations = sorted(item["Destination"] for item in mounts)
         assert destinations == ["/data", "/var/run/docker.sock"]
 
+        # /workspace 不在上述挂载点里，文件只存在于原容器的可写层。
+        original_id = daemon.container_id(metadata.container_name)
+        assert original_id and original_id == metadata.container_id
+        written = daemon.exec_in_container(
+            metadata.container_name,
+            ["sh", "-c", "mkdir -p /workspace && printf '%s' keep-me > /workspace/restart-check.txt"],
+        )
+        assert written.ok, written.output
+
         # ⑤ 关闭：容器停，用户/守护进程/家目录/子 ID 段/外部目录全保留
         service.stop(name)
         assert not daemon.container_running(metadata.container_name)
+        assert daemon.container_id(metadata.container_name) == original_id
         assert daemon.is_active()
         assert service.userspace.user_exists(metadata.system_user)
         assert _path_exists(metadata.home)
@@ -159,6 +169,13 @@ def test_full_lifecycle_create_stop_start_delete(
 
         # ⑥ 启动：同一子 ID 段、同一守护进程、挂载目录内容原样
         restarted = service.start(name)
+        assert daemon.container_id(metadata.container_name) == original_id
+        assert restarted.container_id == service.get(name).container_id == original_id
+        restored = daemon.exec_in_container(
+            metadata.container_name, ["cat", "/workspace/restart-check.txt"]
+        )
+        assert restored.ok, restored.output
+        assert restored.stdout == "keep-me"
         assert restarted.subid_start == metadata.subid_start
         assert restarted.subid_length == metadata.subid_length
         assert restarted.system_user == metadata.system_user

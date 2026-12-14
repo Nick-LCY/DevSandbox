@@ -1,18 +1,17 @@
 """镜像缓存清单注入（``SANDBOX_IMAGE_CACHE_URL`` / ``SANDBOX_IMAGE_CACHE_TOKEN``）
 的单元测试。
 
-平台在创建 / 重启沙箱容器时由服务端递参、``_run_sandbox_container`` 平台强制
+平台在创建沙箱容器时由服务端递参、``_run_sandbox_container`` 平台强制
 注入这两个 env（镜像缓存清单轮任务 03，与 ``SANDBOX_NETWORK`` / locale 同款口径）：
 
 - 值由服务端递进来（URL 由服务端配置 / 探测得出、令牌从服务端凭据文件读出），
   核心包不做解析与兜底：递进来（非空）就注入，没递 / 空值就跳过（不注入空值）；
 - **平台值优先**：用户声明的同名变量被平台值覆盖；
 - **不进 metadata**：``metadata.env`` 只装用户声明值；
-- **创建与重启两条路径覆盖**：同一注入点（``_run_sandbox_container``）；
+- **初次创建和主容器缺失时的创建路径覆盖**：同一注入点（``_run_sandbox_container``）；
 - 实现**不就地改写调用方传入的 env dict**。
 
-已知边角（行为钉住）：命令行路径不递参 → 沙箱缺这对 env（现状行为）；
-console 对该沙箱执行一次「停止 → 启动」即自愈（启动路径递参重装配注入）。
+命令行创建沙箱时不传入缓存地址和令牌。再次启动已有容器时沿用原环境。
 """
 
 from __future__ import annotations
@@ -48,7 +47,9 @@ class FakeDaemon:
         )
         self.run_calls: list[dict] = []
         self.networks: list[str] = []
-        self.running_containers: list[str] = []
+        self.container: str | None = None
+        self.running = False
+        self.start_calls: list[str] = []
         self.network_containers: list[str] = []
 
     # --- 创建/启动路径用到的宿主交互 ---
@@ -75,16 +76,29 @@ class FakeDaemon:
         return CommandResult(("docker", "network", "create", name), 0, "", "")
 
     def container_exists(self, name: str) -> bool:
-        return False
+        return self.container == name
+
+    def inspect_container_state(self, name: str) -> tuple[str, bool] | None:
+        if not self.container_exists(name):
+            return None
+        return "ca" * 32, self.running
 
     def remove_container(self, name: str) -> CommandResult:
+        self.container = None
+        self.running = False
         return CommandResult(("docker", "rm", name), 0, "", "")
 
+    def start_container(self, name: str) -> CommandResult:
+        assert self.container_exists(name)
+        self.start_calls.append(name)
+        self.running = True
+        return CommandResult(("docker", "start", name), 0, "", "")
+
     def container_id(self, name: str) -> str | None:
-        return "cafefeed"
+        return "ca" * 32 if self.container_exists(name) else None
 
     def container_running(self, name: str) -> bool:
-        return name in self.running_containers
+        return self.container_exists(name) and self.running
 
     def containers_on_network(self, network: str) -> list[str] | None:
         return list(self.network_containers)
@@ -93,6 +107,8 @@ class FakeDaemon:
         return True
 
     def run_container(self, **kwargs) -> CommandResult:
+        self.container = kwargs["name"]
+        self.running = True
         self.run_calls.append(kwargs)
         return CommandResult(("docker", "run"), 0, "", "")
 
@@ -354,15 +370,16 @@ def test_create_path_partial_params(service: SandboxService, monkeypatch: pytest
     assert result.metadata.env == {}
 
 
-# ---------------------------------------------------------------- 重启路径（自愈口径）
-def test_start_path_injects_image_cache_envs(
+# ---------------------------------------------------------------- 主容器缺失时创建
+def test_start_when_container_missing_injects_image_cache_envs(
     service: SandboxService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """重启路径递参：缺 env 的既有沙箱「停止 → 启动」一次后 env 在场（自愈）。"""
+    """主容器缺失时，新容器使用本次传入的缓存环境变量。"""
     daemon = FakeDaemon()
     _patch_host(service, daemon, monkeypatch)
     # 创建时不递参（命令行创建的现状：沙箱缺这对 env）
     service.create(CreateRequest(name="demo", image="busybox", env={"TOKEN": "abc"}))
+    daemon.remove_container(service.get("demo").container_name)
     daemon.run_calls.clear()
     assert SANDBOX_IMAGE_CACHE_URL_ENV not in service.get("demo").env
 
@@ -374,14 +391,14 @@ def test_start_path_injects_image_cache_envs(
     assert env[SANDBOX_IMAGE_CACHE_URL_ENV] == TEST_URL
     assert env[SANDBOX_IMAGE_CACHE_TOKEN_ENV] == TEST_TOKEN
     assert env["TOKEN"] == "abc"
-    # 重启路径同样不把平台注入值写进 metadata
+    # 新容器的平台注入值也不写入 metadata
     assert service.get("demo").env == {"TOKEN": "abc"}
 
 
-def test_start_path_without_params_leaves_envs_absent(
+def test_start_when_container_missing_without_params_leaves_envs_absent(
     service: SandboxService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """重启路径不递参（命令行直接 start 的现状）：两个键都不在场——边角另一半。"""
+    """主容器缺失且启动时未传参，新容器的环境中没有缓存地址和令牌。"""
     daemon = FakeDaemon()
     _patch_host(service, daemon, monkeypatch)
     service.create(
@@ -392,6 +409,7 @@ def test_start_path_without_params_leaves_envs_absent(
             image_cache_token=TEST_TOKEN,
         )
     )
+    daemon.remove_container(service.get("demo").container_name)
     daemon.run_calls.clear()
 
     service.start("demo")
@@ -399,3 +417,31 @@ def test_start_path_without_params_leaves_envs_absent(
     env = _last_env(daemon)
     assert SANDBOX_IMAGE_CACHE_URL_ENV not in env
     assert SANDBOX_IMAGE_CACHE_TOKEN_ENV not in env
+
+
+def test_start_existing_container_does_not_reinject_env(
+    service: SandboxService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon = FakeDaemon()
+    _patch_host(service, daemon, monkeypatch)
+    service.create(
+        CreateRequest(
+            name="demo",
+            image="busybox",
+            image_cache_url=TEST_URL,
+            image_cache_token=TEST_TOKEN,
+        )
+    )
+    original = _last_env(daemon)
+    daemon.running = False
+    service.start("demo", image_cache_url="http://new:123", image_cache_token="new-token")
+
+    assert daemon.start_calls == ["sandbox-demo"]
+    assert len(daemon.run_calls) == 1
+    assert _last_env(daemon) == original
+    assert original[SANDBOX_IMAGE_CACHE_URL_ENV] == TEST_URL
+    assert original[SANDBOX_IMAGE_CACHE_TOKEN_ENV] == TEST_TOKEN
+    assert service.get("demo").env == {}
+    persisted = service.store.path_for("demo").read_text(encoding="utf-8")
+    for value in (TEST_URL, TEST_TOKEN, "http://new:123", "new-token"):
+        assert value not in persisted

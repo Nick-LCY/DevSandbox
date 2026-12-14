@@ -1,6 +1,6 @@
 """沙箱容器环境变量注入的单元测试。
 
-平台在创建/重启沙箱容器时注入两类变量：
+平台在创建沙箱容器时注入两类变量：
 - ``SANDBOX_NETWORK``（**实际生效的网络名**）：默认 ``<沙箱名>-net``；
   用户创建时指定了自定义网络则取那个自定义值；
 - locale（``LANG`` / ``LC_ALL`` = ``C.UTF-8``）：**平台强制层**，用户声明的
@@ -8,7 +8,7 @@
 
 覆盖口径：
 - 默认网络与用户自定义网络两 Case；
-- 创建与重启两条路径；
+- 初次创建和主容器缺失时的创建路径；
 - 平台注入值优先于用户声明的同名变量；
 - 平台注入值**不落 metadata**（``metadata.env`` 只装用户声明值）；
 - 实现**不就地改写调用方传入的 env dict**。
@@ -44,7 +44,9 @@ class FakeDaemon:
         )
         self.run_calls: list[dict] = []
         self.networks: list[str] = []
-        self.running_containers: list[str] = []
+        self.container: str | None = None
+        self.running = False
+        self.start_calls: list[str] = []
         self.network_containers: list[str] = []
 
     # --- 创建/启动路径用到的宿主交互 ---
@@ -71,18 +73,31 @@ class FakeDaemon:
         return CommandResult(("docker", "network", "create", name), 0, "", "")
 
     def container_exists(self, name: str) -> bool:
-        return False
+        return self.container == name
+
+    def inspect_container_state(self, name: str) -> tuple[str, bool] | None:
+        if not self.container_exists(name):
+            return None
+        return "ca" * 32, self.running
 
     def remove_container(self, name: str) -> CommandResult:
+        self.container = None
+        self.running = False
         return CommandResult(("docker", "rm", name), 0, "", "")
 
+    def start_container(self, name: str) -> CommandResult:
+        assert self.container_exists(name)
+        self.start_calls.append(name)
+        self.running = True
+        return CommandResult(("docker", "start", name), 0, "", "")
+
     def container_id(self, name: str) -> str | None:
-        return "cafefeed"
+        return "ca" * 32 if self.container_exists(name) else None
 
     # --- 探测类（签名对齐真守护进程，见 daemon.py）---
     def container_running(self, name: str) -> bool:
         """容器是否在运行（假实现：未登记的容器一律「不在运行」）。"""
-        return name in self.running_containers
+        return self.container_exists(name) and self.running
 
     def containers_on_network(self, network: str) -> list[str] | None:
         """网络上的容器名（假实现：返回登记的容器名列表；探测失败才返回 ``None``）。"""
@@ -93,6 +108,8 @@ class FakeDaemon:
         return True
 
     def run_container(self, **kwargs) -> CommandResult:
+        self.container = kwargs["name"]
+        self.running = True
         self.run_calls.append(kwargs)
         return CommandResult(("docker", "run"), 0, "", "")
 
@@ -385,14 +402,15 @@ def test_create_path_network_env_not_stored_in_metadata(
     assert SANDBOX_NETWORK_ENV not in service.get("demo").env
 
 
-# ---------------------------------------------------------------- 重启路径
-def test_start_path_injects_network_env(
+# ---------------------------------------------------------------- 主容器缺失时创建
+def test_start_when_container_missing_injects_network_env(
     service: SandboxService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """重启路径：容器 env 里有 ``SANDBOX_NETWORK``，值取元数据里的实际生效网络名。"""
+    """主容器缺失时创建：容器 env 里有 ``SANDBOX_NETWORK``，值取元数据里的实际生效网络名。"""
     daemon = FakeDaemon()
     _patch_host(service, daemon, monkeypatch)
     service.create(CreateRequest(name="demo", image="busybox"))
+    daemon.remove_container(service.get("demo").container_name)
     daemon.run_calls.clear()
 
     service.start("demo")
@@ -400,15 +418,16 @@ def test_start_path_injects_network_env(
     assert _last_env(daemon)[SANDBOX_NETWORK_ENV] == "demo-net"
 
 
-def test_start_path_injects_custom_network(
+def test_start_when_container_missing_injects_custom_network(
     service: SandboxService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """重启路径（用户自定义网络）：注入值仍是那个自定义网络。"""
+    """主容器缺失时创建（用户自定义网络）：注入值仍是那个自定义网络。"""
     daemon = FakeDaemon()
     _patch_host(service, daemon, monkeypatch)
     service.create(
         CreateRequest(name="demo", image="busybox", network_name="shared-net")
     )
+    daemon.remove_container(service.get("demo").container_name)
     daemon.run_calls.clear()
 
     service.start("demo")
@@ -416,13 +435,14 @@ def test_start_path_injects_custom_network(
     assert _last_env(daemon)[SANDBOX_NETWORK_ENV] == "shared-net"
 
 
-def test_start_path_network_env_not_stored_in_metadata(
+def test_start_when_container_missing_network_env_not_stored_in_metadata(
     service: SandboxService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """重启路径也不把平台注入值写进 metadata。"""
+    """主容器缺失时创建也不把平台注入值写进 metadata。"""
     daemon = FakeDaemon()
     _patch_host(service, daemon, monkeypatch)
     service.create(CreateRequest(name="demo", image="busybox"))
+    daemon.remove_container(service.get("demo").container_name)
     daemon.run_calls.clear()
 
     service.start("demo")
@@ -430,10 +450,10 @@ def test_start_path_network_env_not_stored_in_metadata(
     assert SANDBOX_NETWORK_ENV not in service.get("demo").env
 
 
-def test_start_path_forces_locale_env(
+def test_start_when_container_missing_forces_locale_env(
     service: SandboxService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """重启路径：locale 强制层照样生效（用户声明的 LANG 被平台值覆盖）。"""
+    """主容器缺失时创建：locale 强制层照样生效（用户声明的 LANG 被平台值覆盖）。"""
     daemon = FakeDaemon()
     _patch_host(service, daemon, monkeypatch)
     service.create(
@@ -443,6 +463,7 @@ def test_start_path_forces_locale_env(
             env={SANDBOX_LANG_ENV: "zh_CN.UTF-8", SANDBOX_LC_ALL_ENV: "zh_CN.UTF-8"},
         )
     )
+    daemon.remove_container(service.get("demo").container_name)
     daemon.run_calls.clear()
 
     service.start("demo")

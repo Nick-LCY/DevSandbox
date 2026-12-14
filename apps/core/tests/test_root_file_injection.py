@@ -422,13 +422,26 @@ def test_start_fails_when_staged_copy_is_gone(
     try:
         metadata = service.get(name)
         staging = _staging_of(metadata)
-        assert _exists_as_user(_daemon_for(service, metadata), staging)
+        daemon = _daemon_for(service, metadata)
+        original_id = daemon.container_id(metadata.container_name)
+        assert original_id and original_id == metadata.container_id
+        service.stop(name)
+        assert daemon.container_exists(metadata.container_name)
+        assert not daemon.container_running(metadata.container_name)
+        assert daemon.container_id(metadata.container_name) == original_id
+        assert _exists_as_user(daemon, staging)
         # 手工删掉暂存目录（模拟家目录被清理）
         run(service.privilege.wrap(["rm", "-rf", str(staging)]), check=True)
 
         with pytest.raises(LifecycleError) as excinfo:
             service.start(name)
         assert "注入文件副本已不存在" in str(excinfo.value)
+        assert daemon.container_exists(metadata.container_name)
+        assert not daemon.container_running(metadata.container_name)
+        assert daemon.container_id(metadata.container_name) == original_id
+        persisted = service.get(name)
+        assert persisted.state == "stopped"
+        assert persisted.container_id == original_id
     finally:
         _cleanup(service, name)
 
