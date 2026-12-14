@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -22,7 +23,11 @@ from sandbox_platform import (
     UserDaemon,
     ValidationError,
 )
+from sandbox_platform.command import CommandResult
+from sandbox_platform.daemon import UserContext
+from sandbox_platform.errors import CommandError, LifecycleError
 from sandbox_platform.lifecycle import CREATE_STEP_NAMES
+from sandbox_platform.userspace import SubIdRange, SystemUser
 
 
 def _install_fake_passwd(
@@ -34,7 +39,6 @@ def _install_fake_passwd(
     只接管 ``getent passwd`` 与 ``test -d`` 两条命令，其余命令照常执行。
     """
     from sandbox_platform import files as files_module
-    from sandbox_platform.command import CommandResult
 
     real_run = files_module.run
 
@@ -297,7 +301,6 @@ def test_failed_create_releases_the_name_claim(
     service: SandboxService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """创建失败时占位文件被回收：名字重新可用，不留残留。"""
-    from sandbox_platform import LifecycleError
 
     def boom(request: CreateRequest, name: str, system_user_name: str) -> CreateResult:
         raise LifecycleError("创建专属用户", "故意失败")
@@ -409,3 +412,374 @@ def test_create_rejects_file_source_inside_own_sandbox_home(
     assert "沙箱用户家目录" in str(excinfo.value)
     assert service.find("demo") is None
     assert not service._name_claim_path("demo").exists()
+
+
+class StatefulDaemon:
+    """用容器 ID 隔离可写层，删除容器时一并丢弃文件。"""
+
+    def __init__(self, home: Path):
+        self.context = UserContext("sandbox-demo", 1001, 1001, home)
+        self.current_id: str | None = "a" * 64
+        self.running = True
+        self.layers: dict[str, dict[str, str]] = {self.current_id: {}}
+        self.calls: list[str] = []
+        self.failures: dict[str, str | CommandError] = {}
+        self.probe_errors: dict[int, CommandError] = {}
+        self.dependencies: list[str] = []
+        self.exit_immediately = False
+        self.next_id = 1
+
+    def inspect_container_state(self, name: str) -> tuple[str, bool] | None:
+        assert name == "sandbox-demo"
+        self.calls.append("inspect")
+        error = self.probe_errors.get(self.calls.count("inspect"))
+        if error:
+            raise error
+        return (self.current_id, self.running) if self.current_id else None
+
+    def container_exists(self, name: str) -> bool:
+        return self.current_id is not None
+
+    def container_id(self, name: str) -> str | None:
+        return self.current_id
+
+    def _command(self, action: str) -> CommandResult:
+        self.calls.append(action)
+        error = self.failures.get(action)
+        if isinstance(error, CommandError):
+            raise error
+        return CommandResult(("docker", action), 1 if error else 0, "", error or "")
+
+    def stop_container(self, name: str) -> CommandResult:
+        if name in self.dependencies:
+            return self._command(f"stop {name}")
+        assert name == "sandbox-demo" and self.current_id
+        result = self._command("stop")
+        if result.ok:
+            self.running = False
+        return result
+
+    def start_container(self, name: str) -> CommandResult:
+        assert name == "sandbox-demo" and self.current_id
+        result = self._command("start")
+        if result.ok:
+            self.running = not self.exit_immediately
+        return result
+
+    def remove_container(self, name: str) -> CommandResult:
+        result = self._command("remove")
+        if result.ok and self.current_id:
+            del self.layers[self.current_id]
+            self.current_id = None
+            self.running = False
+        return result
+
+    def run_container(self, **kwargs) -> CommandResult:
+        assert kwargs["name"] == "sandbox-demo"
+        result = self._command("run")
+        if result.ok:
+            assert self.current_id is None
+            self.current_id = f"{self.next_id:064x}"
+            self.next_id += 1
+            self.layers[self.current_id] = {}
+            self.running = not self.exit_immediately
+        return result
+
+    def network_exists(self, name: str) -> bool:
+        self.calls.append("network")
+        return False
+
+    def create_network(self, name: str) -> CommandResult:
+        return self._command("create_network")
+
+    def containers_on_network(self, network: str) -> list[str]:
+        return ["sandbox-demo", *self.dependencies]
+
+    def is_active(self) -> bool:
+        return True
+
+    def wait_for_socket(self, timeout: int) -> bool:
+        self.calls.append("socket")
+        return True
+
+
+@pytest.fixture
+def lifecycle_daemon(service, monkeypatch, tmp_path) -> StatefulDaemon:
+    daemon = StatefulDaemon(tmp_path)
+    user = SystemUser("sandbox-demo", 1001, 1001, tmp_path)
+    userspace = Mock()
+    userspace.lookup_user.return_value = userspace.ensure_user.return_value = user
+    userspace.allocate_subid_range.return_value = SubIdRange(165536, 65536)
+    userspace.write_docker_unit.return_value = tmp_path / "docker.service"
+    monkeypatch.setattr(service, "userspace", userspace)
+    monkeypatch.setattr("sandbox_platform.lifecycle.UserDaemon", lambda *args: daemon)
+    monkeypatch.setattr(service, "_ensure_proxy_running", lambda step: daemon.calls.append("proxy"))
+    monkeypatch.setattr(service.proxy, "install_ca_bundle", lambda user: daemon.calls.append("ca"))
+    monkeypatch.setattr(service, "_ensure_data_directories", lambda: None)
+    monkeypatch.setattr(service.privilege, "enabled", False)
+    monkeypatch.setattr(
+        service.images, "ensure_image_from_source", lambda *a, **kw: daemon.calls.append("image")
+    )
+    monkeypatch.setattr(service.forwards, "stop_for_sandbox", Mock(return_value=Mock(failed=[])))
+    check = service._ensure_staged_files_exist
+
+    def check_staged(files):
+        daemon.calls.append("staged")
+        check(files)
+
+    monkeypatch.setattr(service, "_ensure_staged_files_exist", check_staged)
+    return daemon
+
+
+def _seed(service, daemon, *, running=True, missing=False, missing_file=False):
+    metadata = _metadata()
+    metadata.state = "running" if running else "stopped"
+    metadata.container_id = daemon.current_id
+    if missing_file:
+        metadata.files = [MountSpec(str(daemon.context.home / "missing"), "/run/key", True)]
+    service.store.save(metadata)
+    daemon.running = running
+    if missing:
+        daemon.remove_container(metadata.container_name)
+        daemon.calls.clear()
+    return metadata.container_id
+
+
+def test_stop_start_reuses_existing_container(service, lifecycle_daemon):
+    daemon = lifecycle_daemon
+    original = _seed(service, daemon)
+    service.stop("demo")
+    stopped = service.get("demo")
+    assert stopped.state == "stopped" and not daemon.running
+    assert stopped.container_id == daemon.current_id == original
+    service.start("demo")
+    persisted = service.get("demo")
+    assert persisted.state == "running" and daemon.running
+    assert persisted.container_id == daemon.current_id == original
+    assert daemon.calls.count("stop") == 1
+    assert daemon.calls.count("start") == 1
+    assert "run" not in daemon.calls and "remove" not in daemon.calls
+    assert daemon.calls == [
+        "inspect", "stop", "inspect",
+        "proxy", "ca", "socket", "inspect", "staged", "start", "inspect",
+    ]
+
+
+def test_stop_start_preserves_workspace_file(service, lifecycle_daemon):
+    daemon = lifecycle_daemon
+    original = _seed(service, daemon)
+    path = "/workspace/restart-check.txt"
+    daemon.layers[original][path] = "keep-me"
+    service.stop("demo")
+    assert daemon.layers[original][path] == "keep-me"
+    service.start("demo")
+    assert daemon.layers[service.get("demo").container_id][path] == "keep-me"
+    assert daemon.current_id == original
+
+
+def test_start_running_container_is_idempotent(service, lifecycle_daemon):
+    daemon = lifecycle_daemon
+    original = _seed(service, daemon, missing_file=True)
+    stale = service.get("demo")
+    stale.state, stale.container_id = "stopped", "stale"
+    service.store.save(stale)
+    service.start("demo")
+    persisted = service.get("demo")
+    assert persisted.state == "running" and persisted.container_id == original
+    assert daemon.calls == ["proxy", "ca", "socket", "inspect"]
+
+
+def test_start_creates_container_only_when_missing(service, lifecycle_daemon):
+    daemon = lifecycle_daemon
+    original = _seed(service, daemon, missing=True)
+    service.start("demo")
+    persisted = service.get("demo")
+    assert persisted.state == "running" and persisted.container_id == daemon.current_id
+    assert persisted.container_id and persisted.container_id != original
+    assert daemon.layers == {persisted.container_id: {}}
+    assert daemon.calls == [
+        "proxy", "ca", "socket", "inspect", "staged", "image", "network", "create_network",
+        "run", "inspect",
+    ]
+
+
+def test_start_missing_staged_files_preserves_existing_container(service, lifecycle_daemon):
+    daemon = lifecycle_daemon
+    original = _seed(service, daemon, running=False, missing_file=True)
+    with pytest.raises(LifecycleError, match="注入文件副本已不存在"):
+        service.start("demo")
+    persisted = service.get("demo")
+    assert persisted.state == "stopped" and not daemon.running
+    assert persisted.container_id == daemon.current_id == original
+    assert not {"image", "network", "remove", "run", "start"}.intersection(daemon.calls)
+
+
+def test_start_missing_staged_files_skips_creation(service, lifecycle_daemon):
+    daemon = lifecycle_daemon
+    _seed(service, daemon, running=False, missing=True, missing_file=True)
+    with pytest.raises(LifecycleError, match="注入文件副本已不存在"):
+        service.start("demo")
+    assert service.get("demo").state == "stopped"
+    assert not {"image", "network", "remove", "run", "start"}.intersection(daemon.calls)
+
+
+def test_start_failure_preserves_stopped_state(service, lifecycle_daemon):
+    daemon = lifecycle_daemon
+    original = _seed(service, daemon, running=False)
+    daemon.failures["start"] = "start failed"
+    with pytest.raises(LifecycleError, match="start failed"):
+        service.start("demo")
+    persisted = service.get("demo")
+    assert persisted.state == "stopped" and persisted.container_id == original
+    assert daemon.calls.count("start") == 1
+    assert "run" not in daemon.calls and "remove" not in daemon.calls
+
+
+def test_run_failure_does_not_mark_running(service, lifecycle_daemon):
+    daemon = lifecycle_daemon
+    _seed(service, daemon, running=False, missing=True)
+    daemon.failures["run"] = "Conflict: name already in use"
+    with pytest.raises(LifecycleError, match="Conflict"):
+        service.start("demo")
+    assert service.get("demo").state == "stopped"
+    assert daemon.calls.count("run") == 1 and "remove" not in daemon.calls
+
+
+def test_stop_failure_preserves_running_state(service, lifecycle_daemon):
+    daemon = lifecycle_daemon
+    original = _seed(service, daemon)
+    daemon.failures["stop"] = "stop failed"
+    with pytest.raises(LifecycleError, match="stop failed"):
+        service.stop("demo")
+    persisted = service.get("demo")
+    assert persisted.state == "running" and persisted.container_id == original
+    assert daemon.calls.count("stop") == 1
+    service.forwards.stop_for_sandbox.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["start", "stop"])
+def test_container_probe_failure_never_creates_or_removes(service, lifecycle_daemon, action):
+    daemon = lifecycle_daemon
+    original = _seed(service, daemon)
+    error = CommandError(["docker", "container", "inspect"], 1, stderr="unreachable")
+    daemon.probe_errors[1] = error
+    with pytest.raises(LifecycleError) as exc:
+        getattr(service, action)("demo")
+    assert exc.value.cause is error
+    assert not {"image", "network", "start", "stop", "run", "remove"}.intersection(daemon.calls)
+    persisted = service.get("demo")
+    assert persisted.state == "running" and persisted.container_id == original
+
+
+@pytest.mark.parametrize("action", ["start", "stop", "run"])
+def test_command_timeout_preserves_cause_and_last_state(service, lifecycle_daemon, action):
+    daemon = lifecycle_daemon
+    original = _seed(service, daemon, running=action == "stop", missing=action == "run")
+    timeout = CommandError(["docker", action], 124, stderr="timeout")
+    daemon.failures[action] = timeout
+    daemon.probe_errors[2] = CommandError(["docker"], 1, stderr="unreachable")
+    with pytest.raises(LifecycleError) as exc:
+        (service.stop if action == "stop" else service.start)("demo")
+    assert exc.value.cause is timeout
+    assert daemon.calls.count("inspect") == 2
+    persisted = service.get("demo")
+    assert persisted.state == ("running" if action == "stop" else "stopped")
+    assert persisted.container_id == original
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_start_detects_immediate_exit(service, lifecycle_daemon, missing):
+    daemon = lifecycle_daemon
+    _seed(service, daemon, running=False, missing=missing)
+    daemon.exit_immediately = True
+    # 第二次探测已确认退出，不能用更多探测覆盖这个可靠结果。
+    daemon.probe_errors[3] = CommandError(["docker"], 124)
+    with pytest.raises(LifecycleError):
+        service.start("demo")
+    persisted = service.get("demo")
+    assert persisted.state == "stopped" and persisted.container_id == daemon.current_id
+    assert daemon.calls.count("inspect") == 2
+    assert "remove" not in daemon.calls
+
+
+def test_start_reconciles_after_failed_confirmation(service, lifecycle_daemon):
+    daemon = lifecycle_daemon
+    _seed(service, daemon, running=False, missing=True)
+    error = CommandError(["docker", "inspect"], 124)
+    daemon.probe_errors[2] = error
+    with pytest.raises(LifecycleError) as exc:
+        service.start("demo")
+    assert exc.value.cause is error
+    persisted = service.get("demo")
+    assert persisted.state == "running" and persisted.container_id == daemon.current_id
+    assert daemon.calls.count("run") == 1 and "remove" not in daemon.calls
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_stop_is_idempotent(service, lifecycle_daemon, missing):
+    daemon = lifecycle_daemon
+    _seed(service, daemon, running=False, missing=missing)
+    service.stop("demo")
+    assert "stop" not in daemon.calls
+    assert service.get("demo").state == "stopped"
+    service.forwards.stop_for_sandbox.assert_called_once_with("demo")
+
+
+def test_dependency_failures_are_logged_after_main_stop(service, lifecycle_daemon, caplog):
+    daemon = lifecycle_daemon
+    _seed(service, daemon)
+    daemon.dependencies = ["db", "cache", "other"]
+    daemon.failures["stop db"] = "permission denied"
+    daemon.failures["stop cache"] = CommandError(["docker", "stop"], 124, stderr="timeout")
+    with caplog.at_level("ERROR"):
+        service.stop("demo")
+    persisted = service.get("demo")
+    assert persisted.state == "stopped" and persisted.dependency_containers == daemon.dependencies
+    assert any("db" in msg and "permission denied" in msg for msg in caplog.messages)
+    assert any("cache" in msg and "timeout" in msg for msg in caplog.messages)
+    assert "stop other" in daemon.calls
+    service.forwards.stop_for_sandbox.assert_called_once_with("demo")
+
+
+@pytest.mark.parametrize("error", ["removal failed", CommandError(["docker"], 124)])
+def test_create_aborts_when_existing_container_removal_fails(
+    service, lifecycle_daemon, monkeypatch, error
+):
+    daemon = lifecycle_daemon
+    daemon.failures["remove"] = error
+    for method in ("wait_for_runtime_dir", "ensure_user_manager", "systemctl_retry"):
+        monkeypatch.setattr(
+            daemon, method, Mock(return_value=CommandResult((), 0, "", "")), raising=False
+        )
+    monkeypatch.setattr(service, "_rollback_unit", lambda *args: Mock())
+    with pytest.raises(LifecycleError) as exc:
+        service.create(CreateRequest(name="demo", image="busybox"))
+    assert exc.value.step == CREATE_STEP_NAMES[4]
+    if isinstance(error, CommandError):
+        assert exc.value.cause is error
+    else:
+        assert error in str(exc.value)
+    assert daemon.calls.count("remove") == 1 and "run" not in daemon.calls
+    assert service.find("demo") is None
+    service.userspace.remove_subid_range.assert_called_once_with("sandbox-demo")
+
+
+@pytest.mark.parametrize("raises", [True, False])
+def test_forward_failure_keeps_stopped_state_and_record(service, lifecycle_daemon, caplog, raises):
+    daemon = lifecycle_daemon
+    _seed(service, daemon)
+    daemon.dependencies = ["db"]
+    record = ForwardRecord(id="abc123def456", sandbox="demo", container_port=8080)
+    service.forwards.store.save(record)
+    stop = service.forwards.stop_for_sandbox
+    if raises:
+        stop.side_effect = CommandError(["docker"], 124, stderr="forward timeout")
+    else:
+        stop.return_value = Mock(failed=["forward timeout"])
+    with caplog.at_level("ERROR"):
+        service.stop("demo", stop_dependencies=False)
+    assert service.get("demo").state == "stopped"
+    assert "stop db" not in daemon.calls
+    stop.assert_called_once_with("demo")
+    assert "forward timeout" in caplog.text
+    assert service.forwards.store.load(record.id) is not None

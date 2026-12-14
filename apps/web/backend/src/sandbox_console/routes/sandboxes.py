@@ -88,10 +88,9 @@ def start_sandbox(
     service: SandboxService = Depends(get_service),
     injection: ImageCacheInjection | None = Depends(get_image_cache_injection),
 ) -> SandboxDetail:
-    """启动沙箱（复用同一用户、同一子 ID 段、同一守护进程）。
+    """启动沙箱，复用已有主容器。
 
-    启动（重启）路径同样递参：两值都可随时重推导，不进 metadata——缺 env
-    的既有沙箱重启一次即补上注入（自愈口径），令牌轮换后重启一次即换新值。
+    仅在主容器缺失、需要创建时注入本次推导的缓存地址和令牌。已有容器沿用原环境。
     """
     metadata = service.start(
         name,

@@ -298,11 +298,7 @@ class InjectionRefresher:
         return user
 
     def _check_running(self, metadata: SandboxMetadata) -> None:
-        """只处理**运行中**的沙箱。
-
-        停机沙箱没有「运行中的托管副本」可言（副本在，但容器不在）；刷新
-        不做自动启动（那会重建容器、违背「不停机」）。
-        """
+        """只刷新运行中沙箱的托管副本。容器已停止或缺失时拒绝刷新。"""
         if self.runtime is None:
             raise RefreshError(MSG_INTERNAL, reason=REASON_INTERNAL)
         daemon = self.runtime.daemon_for(metadata.name)

@@ -39,6 +39,7 @@ from .daemon import (
 )
 from .errors import (
     AlreadyExistsError,
+    CommandError,
     ConfigError,
     LifecycleError,
     NotFoundError,
@@ -117,9 +118,7 @@ SANDBOX_LOCALE_VALUE = "C.UTF-8"
 # 平台强制注入到沙箱容器的镜像缓存清单入口：后端可达地址 + 受限令牌。
 # 服务端（console）在创建 / 启动沙箱时以可选参数递进来（URL 由配置 / 探测
 # 得出、令牌从服务端自己的凭据文件读出），核心包不做任何解析与兜底——
-# 递进来了就注入，没递就不注入。与 ``SANDBOX_NETWORK`` / locale 同款口径：
-# 平台值优先（覆盖用户声明的同名变量）、不进 metadata（``metadata.env``
-# 只装用户声明值）、创建与重启两条路径共用本注入点。
+# 仅在新建容器时注入。平台值优先，metadata.env 只保存用户声明值。
 SANDBOX_IMAGE_CACHE_URL_ENV = "SANDBOX_IMAGE_CACHE_URL"
 SANDBOX_IMAGE_CACHE_TOKEN_ENV = "SANDBOX_IMAGE_CACHE_TOKEN"
 
@@ -160,8 +159,7 @@ class CreateRequest:
       **不进 metadata**（与 ``SANDBOX_NETWORK`` / locale 注入同口径）；
     - 核心包不做任何解析与兜底：递进来（非空）就在
       :meth:`SandboxService._run_sandbox_container` 里平台强制注入
-      （平台值优先），没递 / 空值就跳过注入——命令行路径不递，沙箱缺这对
-      env 是已知边角（console 对该沙箱执行一次「停止 → 启动」即自愈）。
+      （平台值优先），没递 / 空值就跳过注入。已有容器再次启动时沿用原环境。
     """
 
     name: str
@@ -846,7 +844,11 @@ class SandboxService:
                     raise LifecycleError(current_step, f"创建网络 {network_name} 失败：{created.output.strip()}")
             container_name = self._container_name(name)
             if daemon.container_exists(container_name):
-                daemon.remove_container(container_name)
+                removed = daemon.remove_container(container_name)
+                if not removed.ok:
+                    raise LifecycleError(
+                        current_step, f"删除已有容器 {container_name} 失败：{removed.output.strip()}"
+                    )
             completed.append((current_step, self._rollback_container(daemon, container_name, network_name, network_owned)))
             run_result = self._run_sandbox_container(
                 daemon,
@@ -865,7 +867,9 @@ class SandboxService:
                 raise LifecycleError(
                     current_step, f"启动沙箱容器失败：{run_result.output.strip()}"
                 )
-            container_id = daemon.container_id(container_name) or ""
+            container_id = self._require_running(
+                daemon.inspect_container_state(container_name), container_name, current_step
+            )
 
             # ⑥ 写入沙箱元数据
             current_step = CREATE_STEP_NAMES[5]
@@ -901,8 +905,10 @@ class SandboxService:
             current_step = CREATE_STEP_NAMES[6]
             connection = self._connection_info(metadata, daemon)
             return CreateResult(metadata=metadata, connection=connection, steps=CREATE_STEP_NAMES)
-        except SandboxError:
+        except SandboxError as exc:
             self._rollback(completed)
+            if isinstance(exc, CommandError):
+                raise LifecycleError(current_step, f"命令执行失败（{exc.returncode}）", cause=exc) from exc
             raise
         except Exception as exc:  # pragma: no cover - 兜底：非预期异常也要回滚
             self._rollback(completed)
@@ -923,13 +929,9 @@ class SandboxService:
         image_cache_url: str | None = None,
         image_cache_token: str | None = None,
     ) -> CommandResult:
-        """启动沙箱容器。
+        """使用已准备好的镜像新建并启动主容器，仅用于首次创建或主容器缺失时。
 
-        镜像在调用本方法前已准备好（``auto``：代理拉取或宿主副本注入；
-        ``host``：宿主副本注入），这里只负责起容器。
-
-        平台在这里合并注入 ``SANDBOX_NETWORK``：**创建与重启两条路径都走本方法**，
-        一处覆盖两条路径。值 = **实际生效的网络名**（``network`` 实参）——用户创建时
+        ``SANDBOX_NETWORK`` 取实际生效的网络名（``network`` 实参）。用户创建时
         指定了自定义网络就取那个自定义值，**绝不字符串拼 ``<沙箱名>-net``**。
 
         平台在这里同时**强制**注入 locale（``LANG`` / ``LC_ALL`` = ``C.UTF-8``）：
@@ -938,8 +940,7 @@ class SandboxService:
 
         平台在这里同时**强制**注入镜像缓存清单入口（``SANDBOX_IMAGE_CACHE_URL`` /
         ``SANDBOX_IMAGE_CACHE_TOKEN``）：值由服务端在创建 / 启动沙箱时递进来，
-        核心包不做解析与兜底——递进来（非空）就注入，没递就跳过（命令行路径
-        不递，沙箱缺这对 env 是已知边角，console 重启一次即自愈）。
+        核心包只注入非空值。
 
         四条口径：
         - **平台注入值优先**：用户声明的同名变量被覆盖（平台说的网络才是真在用的那个；
@@ -960,8 +961,7 @@ class SandboxService:
         # locale 强制层：平台值覆盖用户声明的同名变量（镜像 ENV 只是基础层）
         container_env[SANDBOX_LANG_ENV] = SANDBOX_LOCALE_VALUE
         container_env[SANDBOX_LC_ALL_ENV] = SANDBOX_LOCALE_VALUE
-        # 镜像缓存清单入口：值由服务端递进来，没递 / 空值就跳过（不注入空值）——
-        # 与「命令行路径缺这对 env」的已知边角同归一个状态，自愈路径也一致
+        # 镜像缓存清单入口只注入非空值。
         if image_cache_url:
             container_env[SANDBOX_IMAGE_CACHE_URL_ENV] = image_cache_url
         if image_cache_token:
@@ -1159,20 +1159,20 @@ class SandboxService:
         image_cache_url: str | None = None,
         image_cache_token: str | None = None,
     ) -> SandboxMetadata:
-        """启动沙箱（复用同一用户、同一子 ID 段、同一守护进程单元）。
+        """启动沙箱，复用已有主容器及其可写层。
 
-        ``image_cache_url`` / ``image_cache_token`` 是服务端在启动路径现推导的
-        镜像缓存清单注入参数（两值都可随时重推导，不进 metadata）：命令行路径
-        不递 → 沙箱缺这对 env（已知边角）；服务端路径每次都递 → 已有沙箱重启
-        一次即补上注入（自愈口径），令牌轮换后重启一次即换新值。
+        镜像缓存地址与令牌只在主容器缺失、需要新建时注入，不写入元数据。
         """
         name = validate_sandbox_name(name)
         with self._sandbox_lock(name):
-            return self._start_locked(
-                name,
-                image_cache_url=image_cache_url,
-                image_cache_token=image_cache_token,
-            )
+            try:
+                return self._start_locked(
+                    name,
+                    image_cache_url=image_cache_url,
+                    image_cache_token=image_cache_token,
+                )
+            except CommandError as exc:
+                raise LifecycleError("启动沙箱", f"命令执行失败（{exc.returncode}）", cause=exc) from exc
 
     def _start_locked(
         self,
@@ -1209,8 +1209,68 @@ class SandboxService:
         if not daemon.wait_for_socket(timeout=120):
             raise LifecycleError("启动沙箱", f"守护进程套接字未出现：{daemon.context.socket_path}")
 
-        # 启动路径不强制要求宿主镜像：守护进程里已有就直接用（宿主镜像已删也能启动），
-        # 宿主镜像只在守护进程缺失时作为注入源
+        container = metadata.container_name
+        state = daemon.inspect_container_state(container)
+        if state is not None and state[1]:
+            self._save_container_state(metadata, state)
+            return metadata
+
+        try:
+            self._ensure_staged_files_exist(metadata.files)
+            if state is None:
+                self._create_missing_container(daemon, metadata, image_cache_url, image_cache_token)
+            else:
+                result = daemon.start_container(container)
+                if not result.ok:
+                    raise LifecycleError("启动沙箱", f"启动沙箱容器失败：{result.output.strip()}")
+            after = daemon.inspect_container_state(container)
+        except SandboxError:
+            self._sync_after_failure(daemon, metadata)
+            raise
+
+        # 即使入口立即退出，也要保留刚确认的状态和实际 ID。
+        self._save_container_state(metadata, after)
+        self._require_running(after, container, "启动沙箱", expected_id=state[0] if state else None)
+        return metadata
+
+    @staticmethod
+    def _require_running(
+        state: tuple[str, bool] | None, container: str, step: str, expected_id: str | None = None
+    ) -> str:
+        """检查启动后的实测状态，复用时还需确认容器身份未变。"""
+        if state is None or not state[1]:
+            raise LifecycleError(step, f"启动后沙箱容器未运行：{container}")
+        if expected_id is not None and state[0] != expected_id:
+            raise LifecycleError(step, f"启动期间沙箱容器 ID 已变化：{container}")
+        return state[0]
+
+    def _save_container_state(
+        self, metadata: SandboxMetadata, state: tuple[str, bool] | None
+    ) -> None:
+        """按探测结果落盘。确认缺失时标记停止，保留最后一次已知的 ID。"""
+        if state is None:
+            metadata.state = STATE_STOPPED
+        else:
+            metadata.container_id, running = state
+            metadata.state = STATE_RUNNING if running else STATE_STOPPED
+        self.store.save(metadata)
+
+    def _sync_after_failure(self, daemon: UserDaemon, metadata: SandboxMetadata) -> None:
+        """命令失败或超时后可能已经生效。只保存确切状态，保留最初的异常。"""
+        try:
+            state = daemon.inspect_container_state(metadata.container_name)
+            self._save_container_state(metadata, state)
+        except (SandboxError, OSError) as exc:
+            logger.error("同步沙箱 %s 状态失败：%s", metadata.name, exc)
+
+    def _create_missing_container(
+        self,
+        daemon: UserDaemon,
+        metadata: SandboxMetadata,
+        image_cache_url: str | None,
+        image_cache_token: str | None,
+    ) -> None:
+        """仅在确认容器缺失后准备镜像和网络。同名冲突直接失败。"""
         self.images.ensure_image_from_source(
             metadata.image, daemon, metadata.image_source, require_host_image=False
         )
@@ -1220,11 +1280,7 @@ class SandboxService:
             if not created.ok:
                 raise LifecycleError("启动沙箱", f"创建网络 {metadata.network_name} 失败：{created.output.strip()}")
 
-        if daemon.container_exists(metadata.container_name):
-            daemon.remove_container(metadata.container_name)
-
         socket = socket_mount(metadata.socket_path, metadata.socket_mount_path)
-        self._ensure_staged_files_exist(metadata.files)
         all_mounts = [socket, *metadata.mounts, *metadata.files]
         run_result = self._run_sandbox_container(
             daemon,
@@ -1241,11 +1297,6 @@ class SandboxService:
         )
         if not run_result.ok:
             raise LifecycleError("启动沙箱", f"启动沙箱容器失败：{run_result.output.strip()}")
-
-        metadata.container_id = daemon.container_id(metadata.container_name) or ""
-        metadata.state = STATE_RUNNING
-        self.store.save(metadata)
-        return metadata
 
     def _ensure_staged_files_exist(self, files: list[MountSpec]) -> None:
         """启动前逐条检查注入副本还在不在。
@@ -1271,20 +1322,47 @@ class SandboxService:
         """关闭沙箱：停止沙箱容器（依赖容器是否一并停止由显式参数控制，默认停）。"""
         name = validate_sandbox_name(name)
         with self._sandbox_lock(name):
-            return self._stop_locked(name, stop_dependencies)
+            try:
+                return self._stop_locked(name, stop_dependencies)
+            except CommandError as exc:
+                raise LifecycleError("停止沙箱", f"命令执行失败（{exc.returncode}）", cause=exc) from exc
 
     def _stop_locked(self, name: str, stop_dependencies: bool) -> SandboxMetadata:
         """停止流程本体（调用方必须已持有名字锁）。"""
         metadata = self.get(name)
         daemon = self._daemon_for(metadata)
 
-        if daemon.container_exists(metadata.container_name):
-            daemon.stop_container(metadata.container_name)
+        container = metadata.container_name
+        state = daemon.inspect_container_state(container)
+        if state is not None and state[1]:
+            try:
+                result = daemon.stop_container(container)
+                if not result.ok:
+                    raise LifecycleError("停止沙箱", f"停止沙箱容器失败：{result.output.strip()}")
+                state = daemon.inspect_container_state(container)
+            except SandboxError:
+                self._sync_after_failure(daemon, metadata)
+                raise
+            if state is not None and state[1]:
+                self._save_container_state(metadata, state)
+                raise LifecycleError("停止沙箱", f"停止后沙箱容器仍在运行：{container}")
 
-        dependencies = self._dependency_containers(daemon, metadata)
+        try:
+            metadata.dependency_containers = self._dependency_containers(daemon, metadata)
+        except CommandError as exc:
+            logger.error("探测沙箱 %s 依赖容器失败，沿用已知列表：%s", name, exc)
+        self._save_container_state(metadata, state)
+
         if stop_dependencies:
-            for container in dependencies:
-                daemon.stop_container(container)
+            for dependency in metadata.dependency_containers:
+                try:
+                    result = daemon.stop_container(dependency)
+                except CommandError as exc:
+                    logger.error("停止依赖容器 %s 失败：%s", dependency, exc)
+                else:
+                    if not result.ok:
+                        reason = result.output.strip() or f"退出码 {result.returncode}"
+                        logger.error("停止依赖容器 %s 失败：%s", dependency, reason)
 
         # 端口转发联动：该沙箱的转发容器一并停止（转发记录保留）
         # 转发侧出错不能拖垮沙箱停止：失败只记日志，继续走完停止流程
@@ -1296,9 +1374,6 @@ class SandboxService:
             for item in forward_result.failed:
                 logger.error("停止转发容器失败：%s", item)
 
-        metadata.dependency_containers = dependencies
-        metadata.state = STATE_STOPPED
-        self.store.save(metadata)
         return metadata
 
     # ---------------------------------------------------------------- 刷新
