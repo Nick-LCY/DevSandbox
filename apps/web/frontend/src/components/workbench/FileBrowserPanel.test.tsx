@@ -29,6 +29,7 @@ import {
 import type { FileListEntry } from '../../api/types';
 import * as connection from '../../lib/connection';
 import { IMAGE_PREVIEW_MAX_BYTES, PDF_PREVIEW_MAX_BYTES, PREVIEW_LARGE_FILE_BYTES } from '../../lib/file-preview';
+import * as pdfRuntime from '../../lib/pdf-preview';
 import { installSyntaxWorkerStub } from '../../lib/syntax-highlight.test-helpers';
 import { clearSessionPwd, setSessionPwd } from '../../lib/terminal-pwd';
 import { ToastProvider } from '../Toast';
@@ -2441,14 +2442,49 @@ describe('媒体预览与文本分流', () => {
     blob: new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: 'image/png' }),
   });
   const pdf = () => ({ kind: 'pdf', bytes: 4, buffer: new Uint8Array([37, 80, 68, 70]).buffer });
-  const destroy = vi.fn(async () => {});
-  const paint = vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() }));
-  const documentProxy = {
-    destroy, numPages: 2,
-    getPage: vi.fn(async () => ({
-      getViewport: () => ({ width: 400, height: 600 }), render: paint, cleanup: vi.fn(),
-    })),
-  };
+  function fakePdfDocument(numPages = 2) {
+    const pages = Array.from({ length: numPages }, (_, index) => ({
+      rotate: 0,
+      getViewport: ({ scale }: { scale: number }) => ({ width: 400 * scale, height: 600 * scale }),
+      render: vi.fn(({ canvas }: { canvas: HTMLCanvasElement }) => ({
+        promise: Promise.resolve().then(() => { canvas.dataset.painted = String(index + 1); }),
+        cancel: vi.fn(),
+      })),
+      cleanup: vi.fn(),
+    }));
+    return {
+      numPages, pages, destroy: vi.fn(async () => {}),
+      getPage: vi.fn(async (number: number) => pages[number - 1]),
+    };
+  }
+  let documentProxy: ReturnType<typeof fakePdfDocument>;
+  let viewportHeight: number;
+  const frames = new Map<number, FrameRequestCallback>();
+  const viewport = () => screen.getByTestId('page-file-preview-pdf-viewport');
+  const slot = (number: number) => viewport().querySelector<HTMLElement>(`div[data-page-index="${number - 1}"]`)!;
+  async function waitForPaint(number: number) {
+    return waitFor(() => {
+      const canvas = slot(number).querySelector('canvas')!;
+      expect(canvas.dataset.painted).toBe(String(number));
+      expect(canvas.classList.contains('invisible')).toBe(false);
+      expect(canvas.width).toBeGreaterThan(0);
+      expect(canvas.height).toBeGreaterThan(0);
+      return canvas;
+    });
+  }
+  async function scrollToPage(number: number) {
+    const scrollTop = parseFloat(slot(number).style.top);
+    fireEvent.scroll(viewport(), { target: { scrollTop } });
+    await act(async () => {
+      const callbacks = [...frames.values()];
+      frames.clear();
+      callbacks.forEach(callback => callback(0));
+    });
+  }
+  function expectPdfReady() {
+    expect(screen.getByTestId('page-file-preview').dataset.status).toBe('ready');
+    expect(screen.queryByTestId('page-file-preview-pdf-error')).toBeNull();
+  }
   const back = () => fireEvent.click(screen.getByTestId('page-file-preview-back-button'));
   const download = () => fireEvent.click(screen.getByTestId('page-file-preview-toolbar-download-button'));
   const exit = (action: string) => {
@@ -2467,7 +2503,20 @@ describe('媒体预览与文本分流', () => {
   beforeEach(() => {
     mocks.readMediaFile.mockImplementation(async (_, __, options: ReadMediaFileOptions) =>
       options.kind === 'image' ? png() : pdf());
+    documentProxy = fakePdfDocument();
     mocks.getDocument.mockImplementation(() => ({ promise: Promise.resolve(documentProxy), destroy: vi.fn() }));
+    // 400 × 600 的第一页下方留出超过预取范围的距离，滚动前不会渲染第二页。
+    viewportHeight = 400;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => viewportHeight);
+    stubResizeObserver();
+    let id = 0;
+    frames.clear();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.set(++id, callback);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (handle: number) => frames.delete(handle));
   });
 
   it('手机小图片直接读取，显示图片和下载入口，退出撤销 URL', async () => {
@@ -2513,7 +2562,8 @@ describe('媒体预览与文本分流', () => {
   it('小 PDF 按需加载模块，绘制首页，工具栏下载调用桌面保存框', async () => {
     desktopMocks.pickDownloadPath.mockResolvedValue('/downloads/test.pdf');
     await open('test.pdf', 4, { desktop: true });
-    await waitFor(() => expect(paint).toHaveBeenCalledOnce());
+    await waitForPaint(1);
+    expect(documentProxy.pages[0].render).toHaveBeenCalledOnce();
     expect(mocks.loadPdf).toHaveBeenCalledOnce();
     expect(mocks.getDocument).toHaveBeenCalledOnce();
     expect(documentProxy.getPage).toHaveBeenCalledWith(1);
@@ -2522,9 +2572,10 @@ describe('媒体预览与文本分流', () => {
     await waitFor(() => expect(desktopMocks.downloadToDisk).toHaveBeenCalledWith(expect.objectContaining({
       sandbox: 'demo-01', path: '/home/acc-demo/test.pdf', targetPath: '/downloads/test.pdf',
     })));
+    expect(desktopMocks.pickDownloadPath).toHaveBeenCalledExactlyOnceWith('test.pdf');
     expect(mocks.downloadFile).not.toHaveBeenCalled();
     back();
-    expect(destroy).toHaveBeenCalledOnce();
+    expect(documentProxy.destroy).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -2670,10 +2721,13 @@ describe('媒体预览与文本分流', () => {
     mocks.getDocument.mockImplementationOnce(() => { throw Object.assign(new Error(), { name: 'PdfModuleLoadError' }); });
     await open('test.pdf');
     expect((await screen.findByTestId('page-file-preview-pdf-error')).textContent).toContain('组件加载失败');
+    expect(screen.getByTestId('page-file-preview').dataset.status).toBe('error');
     expect(screen.getByTestId('page-file-preview-toolbar-download-button')).toBeTruthy();
     fireEvent.click(screen.getByTestId('page-file-preview-pdf-retry-button'));
-    await waitFor(() => expect(paint).toHaveBeenCalledOnce());
+    await waitForPaint(1);
+    expectPdfReady();
     expect(mocks.readMediaFile).toHaveBeenCalledTimes(2);
+    expect(mocks.getDocument).toHaveBeenCalledTimes(2);
     const [first, second] = mocks.getDocument.mock.calls;
     expect(first[0].data.buffer).not.toBe(second[0].data.buffer);
     back();
@@ -2714,11 +2768,30 @@ describe('媒体预览与文本分流', () => {
   });
 
   it.each([{ sandbox: 'other' }, { sessionId: 'sess-2' }, { workdir: '/other' }])('切换 %o 清空预览并销毁 PDF', async props => {
+    viewportHeight = 800;
+    const dispose = vi.spyOn(pdfRuntime, 'disposePdfSession');
+    const cancel = vi.fn();
+    let finish!: () => void;
+    const promise = new Promise<void>(resolve => { finish = resolve; });
+    documentProxy.pages[1].render.mockReturnValueOnce({ promise, cancel });
+    documentProxy.destroy.mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'));
     const { rerender } = await open('test.pdf');
-    await waitFor(() => expect(paint).toHaveBeenCalledOnce());
+    const first = await waitForPaint(1);
+    expect(documentProxy.pages[1].render).toHaveBeenCalledOnce();
+    const second = slot(2).querySelector('canvas')!;
     rerender(panelElement(props));
-    expect(destroy).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledBefore(dispose);
     expect(screen.queryByTestId('page-file-preview')).toBeNull();
+    // pdf.js 可能在取消后才结束绘制。旧任务不得恢复预览或留下画布。
+    await act(async () => finish());
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(documentProxy.destroy).toHaveBeenCalledOnce();
+    for (const canvas of [first, second]) {
+      expect([canvas.width, canvas.height]).toEqual([0, 0]);
+      expect(canvas.parentNode).toBeNull();
+    }
+    expect(screen.queryByTestId('page-file-preview')).toBeNull();
+    expect(mocks.readMediaFile).toHaveBeenCalledOnce();
   });
 
   it('折叠中断读取，同时展开和换沙箱不重放旧路径', async () => {
@@ -2750,29 +2823,85 @@ describe('媒体预览与文本分流', () => {
   });
 
   it('PDF 单页渲染错误时可下载，查看器原地重绘不重读文档', async () => {
+    const paint = documentProxy.pages[0].render;
     paint.mockImplementationOnce(() => ({ promise: Promise.reject(new Error('render')), cancel: vi.fn() }));
     await open('test.pdf', 4, { mobile: true });
-    expect((await screen.findByTestId('page-file-preview-pdf-error')).textContent).toContain('第 1 页渲染失败');
-    expect(screen.getByTestId('page-file-preview-toolbar-download-button')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('page-file-preview-pdf-retry-button'));
-    await waitFor(() => expect(paint).toHaveBeenCalledTimes(2));
-    expect(screen.queryByTestId('page-file-preview-pdf-error')).toBeNull();
+    await waitFor(() => expect(within(slot(1)).getByRole('alert').textContent).toContain('此页渲染失败'));
+    expectPdfReady();
+    download();
+    await waitFor(() => expect(clickedAnchors).toHaveLength(1));
+    fireEvent.click(within(slot(1)).getByRole('button', { name: '重试' }));
+    await waitForPaint(1);
+    expect(within(slot(1)).queryByRole('alert')).toBeNull();
+    expectPdfReady();
+    expect(paint).toHaveBeenCalledTimes(2);
     expect(mocks.readMediaFile).toHaveBeenCalledOnce();
     expect(mocks.getDocument).toHaveBeenCalledOnce();
   });
 
-  it('折叠销毁 PDF，展开重新读取并新建会话，卸载再次释放', async () => {
-    const { rerender, unmount } = await open('test.pdf');
-    await waitFor(() => expect(paint).toHaveBeenCalledOnce());
-    rerender(panelElement({ collapsed: true }));
-    expect(destroy).toHaveBeenCalledOnce();
-    expect(screen.queryByTestId('page-file-preview-pdf')).toBeNull();
-    rerender(panelElement());
-    await waitFor(() => expect(paint).toHaveBeenCalledTimes(2));
+  it('PDF 第 2 页加载失败不影响相邻页，重新加载文档会重读字节并新建会话', async () => {
+    viewportHeight = 1500;
+    documentProxy = fakePdfDocument(3);
+    documentProxy.getPage.mockImplementation(async number => {
+      if (number === 2) throw new Error('getPage');
+      return documentProxy.pages[number - 1];
+    });
+    await open('test.pdf');
+    const first = await waitForPaint(1);
+    await waitForPaint(3);
+    expect(within(slot(2)).getByRole('alert').textContent).toContain('此页无法加载');
+    expect(slot(1).querySelector('canvas')).toBe(first);
+    expectPdfReady();
+    const original = documentProxy;
+    documentProxy = fakePdfDocument(3);
+    fireEvent.click(within(slot(2)).getByRole('button', { name: '重新加载文档' }));
+    await waitForPaint(2);
+    expect(original.destroy).toHaveBeenCalledOnce();
     expect(mocks.readMediaFile).toHaveBeenCalledTimes(2);
+    expect(mocks.getDocument).toHaveBeenCalledTimes(2);
+    const [oldCall, newCall] = mocks.getDocument.mock.calls;
+    expect(newCall[0].data.buffer).not.toBe(oldCall[0].data.buffer);
+    expectPdfReady();
+  });
+
+  it('PDF 连续滚动到第 2 页后父层仍可下载和返回', async () => {
+    await open('test.pdf');
+    await waitForPaint(1);
+    expect(documentProxy.getPage).not.toHaveBeenCalledWith(2);
+    await scrollToPage(2);
+    await waitForPaint(2);
+    expectPdfReady();
+    download();
+    await waitFor(() => expect(clickedAnchors).toHaveLength(1));
+    expect(mocks.downloadFile.mock.calls[0][1]).toBe('/home/acc-demo/test.pdf');
+    expect(mocks.readMediaFile).toHaveBeenCalledOnce();
+    expectPdfReady();
+    back();
+    expect(rowOf('test.pdf')).toBeTruthy();
+    expect(documentProxy.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('折叠销毁 PDF，展开重新读取并新建会话，卸载再次释放', async () => {
+    const dispose = vi.spyOn(pdfRuntime, 'disposePdfSession');
+    const { rerender, unmount } = await open('test.pdf');
+    const original = documentProxy;
+    const canvas = await waitForPaint(1);
+    rerender(panelElement({ collapsed: true }));
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(original.destroy).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId('page-file-preview-pdf')).toBeNull();
+    documentProxy = fakePdfDocument();
+    rerender(panelElement());
+    expect(await waitForPaint(1)).not.toBe(canvas);
+    expect(mocks.readMediaFile).toHaveBeenCalledTimes(2);
+    expect(mocks.getDocument).toHaveBeenCalledTimes(2);
     const [first, second] = mocks.getDocument.mock.calls;
     expect(first[0].data.buffer).not.toBe(second[0].data.buffer);
+    expect(documentProxy.destroy).not.toHaveBeenCalled();
     unmount();
-    expect(destroy).toHaveBeenCalledTimes(2);
+    expect(dispose).toHaveBeenCalledTimes(2);
+    expect(dispose.mock.calls[0][0]).not.toBe(dispose.mock.calls[1][0]);
+    expect(original.destroy).toHaveBeenCalledOnce();
+    expect(documentProxy.destroy).toHaveBeenCalledOnce();
   });
 });

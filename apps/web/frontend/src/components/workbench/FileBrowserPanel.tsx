@@ -283,6 +283,7 @@ function FilePreviewView({
   return (
     <div
       data-testid="page-file-preview"
+      data-status={view.status}
       className="flex min-h-0 flex-1 flex-col gap-2 px-2 pb-2"
     >
       {/* 共用工具条。空态只保留居中的下载入口。 */}
@@ -412,6 +413,7 @@ function FilePreviewView({
           fileName={target.name}
           mobile={mobile}
           onRetry={onRetry}
+          // 仅文档级错误进入面板状态。单页失败和重试由查看器的页槽处理。
           onError={(_, message) => onMediaError(message)}
         />
       )}
@@ -573,7 +575,7 @@ export function FileBrowserPanel({
   /** 在途的预览读取（换目录 / 换会话 / 卸载 / 换沙箱时 abort）。 */
   const previewControllerRef = useRef<AbortController | null>(null);
   const suspendedPreviewRef = useRef<PreviewTarget | null>(null);
-  const pdfSessionRef = useRef<PdfPreviewSession | null>(null);
+  const pendingPdfSessionRef = useRef<PdfPreviewSession | null>(null);
   /** 复制对勾的复原定时器。 */
   const copyTimerRef = useRef<number | null>(null);
   /** 组件是否还活着（卸载 / 换沙箱后不再提示、不再发请求）。 */
@@ -738,12 +740,23 @@ export function FileBrowserPanel({
     applyPath(sessionPwd);
   }, [sessionPwd, applyPath]);
 
+  const pdfSession = 'session' in previewView ? previewView.session : null;
+  // 提交后由 effect 接管会话。被动清理晚于 PdfPreview 的 layout 清理，
+  // 确保调度器先停止接单、取消绘制，再销毁文档，不必等在途绘制退出。
+  useLayoutEffect(() => {
+    if (pendingPdfSessionRef.current === pdfSession) pendingPdfSessionRef.current = null;
+  }, [pdfSession]);
+  useEffect(() => () => {
+    if (pdfSession) void disposePdfSession(pdfSession).catch(() => {});
+  }, [pdfSession]);
+
   const disposeActivePreview = useCallback(() => {
     suspendedPreviewRef.current = null;
     previewControllerRef.current?.abort();
     previewControllerRef.current = null;
-    const session = pdfSessionRef.current;
-    pdfSessionRef.current = null;
+    // 首次提交前就被取消的会话没有查看器，由这里直接释放。
+    const session = pendingPdfSessionRef.current;
+    pendingPdfSessionRef.current = null;
     if (session) void disposePdfSession(session).catch(() => {});
   }, []);
 
@@ -1368,7 +1381,7 @@ export function FileBrowserPanel({
         validateMediaSignature('pdf', new Uint8Array(result.buffer), target.name);
         const session = openPdfDocument({ data: result.buffer });
         // 立即接住拒绝，即便 React 在查看器首次提交前取消挂载也不会泄漏拒绝。
-        pdfSessionRef.current = session;
+        pendingPdfSessionRef.current = session;
         setPreviewView({ status: 'loading', kind: 'pdf', session });
         void session.promise.then(() => {
           if (alive()) setPreviewView({ status: 'ready', kind: 'pdf', session });

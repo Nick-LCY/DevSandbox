@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { Minus, Plus } from 'lucide-react';
 
 import { createManagedBlobUrl } from '../../lib/blob-url';
 import { cn } from '../../lib/cn';
 import {
   IMAGE_MAX_SCALE,
   IMAGE_MIN_SCALE,
-  calculateImageFitScale,
-  calculatePinchView,
+  calculateRotatedFitScale,
+  calculateRotatedPinchView,
   clampImageOffset,
+  getRotatedImageSize,
   measurePinch,
+  nextImageRotation,
+  scaleImageOffsetForRotation,
   stepImageScale,
   type ImageDimensions,
   type ImageFitMode,
   type ImagePoint,
+  type ImageRotation,
 } from '../../lib/image-preview';
 import { PreviewLoading } from './PreviewLoading';
+import { PreviewZoomToolbar } from './PreviewZoomToolbar';
 
 export interface ImagePreviewProps {
   blob: Blob;
@@ -54,18 +58,20 @@ function ImageLoading({ name }: { name: string }) {
 
 interface View extends ImageDimensions {
   mode: ImageFitMode;
+  rotation: ImageRotation;
   scale: number;
   offsetX: number;
   offsetY: number;
 }
 
+function scaledImageSize(view: View, scale = view.scale) {
+  const { width, height } = getRotatedImageSize(view.naturalWidth, view.naturalHeight, view.rotation);
+  return { scaledWidth: width * scale, scaledHeight: height * scale };
+}
+
 function constrain(view: View): View {
-  const scale = view.mode === 'fit' ? calculateImageFitScale(view) : view.scale;
-  const offset = clampImageOffset({
-    ...view,
-    scaledWidth: view.naturalWidth * scale,
-    scaledHeight: view.naturalHeight * scale,
-  });
+  const scale = view.mode === 'fit' ? calculateRotatedFitScale(view) : view.scale;
+  const offset = clampImageOffset({ ...view, ...scaledImageSize(view, scale) });
   return { ...view, scale, ...offset };
 }
 
@@ -113,11 +119,11 @@ function ImageViewer({ source, mime, mobile, onError }: Omit<ImagePreviewProps, 
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState<View>({
     naturalWidth: 0, naturalHeight: 0, containerWidth: 0, containerHeight: 0,
-    mode: 'fit', scale: 1, offsetX: 0, offsetY: 0,
+    mode: 'fit', rotation: 0, scale: 1, offsetX: 0, offsetY: 0,
   });
   const ready = view.naturalWidth > 0;
-  const canPan = view.naturalWidth * view.scale > view.containerWidth ||
-    view.naturalHeight * view.scale > view.containerHeight;
+  const { scaledWidth, scaledHeight } = scaledImageSize(view);
+  const canPan = scaledWidth > view.containerWidth || scaledHeight > view.containerHeight;
 
   useEffect(() => {
     const element = container.current;
@@ -169,8 +175,13 @@ function ImageViewer({ source, mime, mobile, onError }: Omit<ImagePreviewProps, 
     if (!ready || event.button !== 0 || state.points.size >= 2) return;
     if (!mobile && (event.pointerType !== 'mouse' || !canPan || state.points.size)) return;
     const position = point(event, view);
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      releasePointers(event.currentTarget, state);
+      return;
+    }
     state.points.set(event.pointerId, position);
-    event.currentTarget.setPointerCapture?.(event.pointerId);
     if (state.points.size === 2) {
       const [first, second] = state.points.values();
       state.pinch = { ...view, ...measurePinch(first, second) };
@@ -188,7 +199,9 @@ function ImageViewer({ source, mime, mobile, onError }: Omit<ImagePreviewProps, 
     state.points.set(event.pointerId, position);
     if (state.pinch) {
       const [first, second] = state.points.values();
-      const next = calculatePinchView(state.pinch, measurePinch(first, second));
+      const next = calculateRotatedPinchView({
+        start: state.pinch, current: measurePinch(first, second), rotation: view.rotation,
+      });
       setView((prev) => constrain({ ...prev, ...next, mode: 'custom' }));
       return;
     }
@@ -232,61 +245,42 @@ function ImageViewer({ source, mime, mobile, onError }: Omit<ImagePreviewProps, 
     setView((prev) => constrain({ ...prev, mode: 'custom', scale: stepImageScale(prev.scale, direction) }));
   }
 
+  function rotate() {
+    if (container.current) releasePointers(container.current, gesture.current);
+    setView((prev) => {
+      const rotation = nextImageRotation(prev.rotation);
+      if (prev.mode === 'fit') return resetView({ ...prev, rotation }, 'fit');
+      // 偏移已经在屏幕坐标系中，每次只旋转本次增加的 90°。
+      const { x, y } = scaleImageOffsetForRotation({ x: prev.offsetX, y: prev.offsetY }, 90);
+      return constrain({ ...prev, rotation, offsetX: x, offsetY: y });
+    });
+  }
+
   if (failed) {
     return <div role="alert" className="px-3 py-4 text-[12.5px] text-destructive">{DECODE_ERROR}</div>;
   }
 
-  const toolButton = cn(
-    'inline-flex flex-none items-center justify-center rounded-lg text-[12.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-muted aria-pressed:text-foreground',
-    mobile ? 'h-11 min-w-11 px-2' : 'h-8 min-w-8 px-1.5',
-  );
   return (
     <section
       aria-label={`图片预览 ${source.fileName}`}
       data-testid="page-file-preview-image"
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-2"
     >
-      <div
-        role="group"
-        aria-label="图片缩放"
-        data-testid="page-file-preview-image-toolbar"
-        className="flex w-full flex-none items-center gap-1 overflow-x-auto whitespace-nowrap"
-      >
-        <button
-          type="button" title="缩小" aria-label="缩小" className={toolButton}
-          data-testid="page-file-preview-image-zoom-out-button"
-          disabled={!ready || view.scale <= IMAGE_MIN_SCALE} onClick={() => zoom('out')}
-        >
-          <Minus className="size-4" aria-hidden="true" />
-        </button>
-        <span
-          data-testid="page-file-preview-image-scale"
-          className="min-w-12 flex-none text-center font-mono text-[12px] tabular-nums"
-        >
-          {ready ? (view.scale < 0.01 ? '<1%' : `${Math.round(view.scale * 100)}%`) : '—'}
-        </span>
-        <button
-          type="button" title="放大" aria-label="放大" className={toolButton}
-          data-testid="page-file-preview-image-zoom-in-button"
-          disabled={!ready || view.scale >= IMAGE_MAX_SCALE} onClick={() => zoom('in')}
-        >
-          <Plus className="size-4" aria-hidden="true" />
-        </button>
-        <button
-          type="button" aria-label="适应窗口" aria-pressed={view.mode === 'fit'} className={toolButton}
-          data-testid="page-file-preview-image-fit-button"
-          disabled={!ready} onClick={() => setView((prev) => resetView(prev, 'fit'))}
-        >
-          适应窗口
-        </button>
-        <button
-          type="button" aria-label="原始尺寸" aria-pressed={view.mode === 'actual'} className={toolButton}
-          data-testid="page-file-preview-image-actual-button"
-          disabled={!ready} onClick={() => setView((prev) => resetView(prev, 'actual'))}
-        >
-          原始尺寸
-        </button>
-      </div>
+      <PreviewZoomToolbar
+        kind="image"
+        testIdPrefix="page-file-preview-image"
+        scaleText={ready ? (view.scale < 0.01 ? '<1%' : `${Math.round(view.scale * 100)}%`) : '—'}
+        fitActive={view.mode === 'fit'}
+        actualActive={view.mode === 'actual'}
+        disabled={!ready}
+        canZoomIn={view.scale < IMAGE_MAX_SCALE}
+        canZoomOut={view.scale > IMAGE_MIN_SCALE}
+        onZoomIn={() => zoom('in')}
+        onZoomOut={() => zoom('out')}
+        onFit={() => setView((prev) => resetView(prev, 'fit'))}
+        onActualSize={() => setView((prev) => resetView(prev, 'actual'))}
+        onRotate={rotate}
+      />
       <div
         ref={container}
         role="group"
@@ -313,7 +307,10 @@ function ImageViewer({ source, mime, mobile, onError }: Omit<ImagePreviewProps, 
           onLoad={(event) => void load(event.currentTarget)}
           onError={(event) => fail(event.currentTarget)}
           className={cn('pointer-events-none absolute max-w-none', !ready && 'invisible')}
-          style={{ transform: `translate(${view.offsetX}px, ${view.offsetY}px) scale(${view.scale})` }}
+          style={{
+            transformOrigin: 'center',
+            transform: `translate(${view.offsetX}px, ${view.offsetY}px) scale(${view.scale}) rotate(${view.rotation}deg)`,
+          }}
         />
       </div>
     </section>

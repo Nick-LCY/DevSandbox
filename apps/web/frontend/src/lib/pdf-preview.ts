@@ -1,7 +1,7 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import workerSrc from 'pdfjs-dist/build/pdf.worker.mjs?url';
 
-import { calculatePdfCanvasSize } from './pdf-viewport';
+import { calculatePdfCanvasSize, type PdfRotation, resolvePdfRotation } from './pdf-viewport';
 
 type PdfRenderer = typeof import('pdfjs-dist');
 let renderer: Promise<PdfRenderer> | undefined;
@@ -26,7 +26,7 @@ export function loadPdfRenderer(): Promise<PdfRenderer> {
 
 export type PdfErrorKind = 'module' | 'worker' | 'password' | 'invalid' | 'render' | 'cancelled';
 
-/** cancelled 表示静默退出。按名称匹配跨 Worker 传递的异常，无需先加载 pdf.js。 */
+/** 按名称匹配跨 Worker 传递的异常，取消后由调用方根据任务是否仍有效决定是否重试。 */
 export function classifyPdfError(error: unknown): PdfErrorKind {
   const name = error && typeof error === 'object' && 'name' in error ? error.name : '';
   switch (name) {
@@ -148,10 +148,11 @@ export function cancelPdfRender(canvas: HTMLCanvasElement): Promise<void> {
 }
 
 /** 调用方交出 page 的本次使用权。过期请求以 cancelled 结束，包含尚在排队的页面。 */
-export function renderPdfPage({ page, canvas, scale, devicePixelRatio, maxCanvasPixels }: {
+export function renderPdfPage({ page, canvas, scale, rotation = 0, devicePixelRatio, maxCanvasPixels }: {
   page: PDFPageProxy;
   canvas: HTMLCanvasElement;
   scale: number;
+  rotation?: PdfRotation;
   devicePixelRatio?: number;
   maxCanvasPixels?: number;
 }): Promise<void> {
@@ -162,7 +163,8 @@ export function renderPdfPage({ page, canvas, scale, devicePixelRatio, maxCanvas
   const render = previous.then(async () => {
     try {
       if (sequence !== state.sequence) throw cancelled();
-      const viewport = page.getViewport({ scale });
+      const effectiveRotation = resolvePdfRotation(page.rotate, rotation);
+      const viewport = page.getViewport({ scale, rotation: effectiveRotation });
       const { width, height } = viewport;
       const size = calculatePdfCanvasSize({ width, height, devicePixelRatio, maxCanvasPixels });
       canvas.width = size.width;

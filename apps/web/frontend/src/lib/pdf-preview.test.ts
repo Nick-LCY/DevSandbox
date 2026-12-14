@@ -159,11 +159,14 @@ describe('PDF document lifetime', () => {
   });
 });
 
-function mockPage() {
+function mockPage(rotate = 0) {
   const job = deferred<void>();
   const task = { cancel: vi.fn(), promise: job.promise };
   const page = {
-    getViewport: vi.fn(() => ({ width: 600, height: 800 })),
+    rotate,
+    getViewport: vi.fn(({ rotation = rotate }: { rotation?: number }) => (
+      rotation === 90 || rotation === 270 ? { width: 800, height: 600 } : { width: 600, height: 800 }
+    )),
     render: vi.fn(() => task),
     cleanup: vi.fn(),
   };
@@ -171,6 +174,49 @@ function mockPage() {
 }
 
 describe('PDF canvas lifetime', () => {
+  it('swaps physical and CSS dimensions when the user rotates clockwise', async () => {
+    const canvas = { style: {} } as HTMLCanvasElement;
+    const { page, job } = mockPage();
+    job.resolve();
+    await renderPdfPage({ page, canvas, scale: 1, rotation: 90, devicePixelRatio: 2 });
+    expect(page.getViewport).toHaveBeenCalledWith({ scale: 1, rotation: 90 });
+    expect(page.render).toHaveBeenCalledWith(expect.objectContaining({
+      viewport: { width: 800, height: 600 }, transform: [2, 0, 0, 2, 0, 0],
+    }));
+    expect(canvas).toMatchObject({ width: 1600, height: 1200, style: { width: '800px', height: '600px' } });
+  });
+
+  it('applies native rotation exactly once when the user leaves the page unrotated', async () => {
+    const canvas = { style: {} } as HTMLCanvasElement;
+    const { page, job } = mockPage(90);
+    job.resolve();
+    await renderPdfPage({ page, canvas, scale: 1, rotation: 0, devicePixelRatio: 2, maxCanvasPixels: 480_000 });
+    expect(page.getViewport).toHaveBeenCalledWith({ scale: 1, rotation: 90 });
+    expect(canvas).toMatchObject({ width: 800, height: 600, style: { width: '800px', height: '600px' } });
+  });
+
+  it('keeps the other rotated canvas rendering when one is cancelled', async () => {
+    const canvasA = { style: {} } as HTMLCanvasElement;
+    const canvasB = { style: {} } as HTMLCanvasElement;
+    const a = mockPage();
+    const b = mockPage(90);
+    const first = renderPdfPage({ canvas: canvasA, page: a.page, scale: 1, rotation: 90 }).catch(classifyPdfError);
+    const second = renderPdfPage({ canvas: canvasB, page: b.page, scale: 1, rotation: 270 });
+    await Promise.resolve();
+    const done = cancelPdfRender(canvasA);
+    expect(a.task.cancel).toHaveBeenCalledOnce();
+    expect(b.task.cancel).not.toHaveBeenCalled();
+    expect(b.page.getViewport).toHaveBeenCalledWith({ scale: 1, rotation: 0 });
+    a.job.resolve();
+    b.job.resolve();
+    await done;
+    expect(await first).toBe('cancelled');
+    await second;
+    expect(canvasB).toMatchObject({ width: 600, height: 800 });
+    expect(a.page.cleanup).toHaveBeenCalledOnce();
+    expect(b.page.cleanup).toHaveBeenCalledOnce();
+  });
+
   it('waits for cancellation, skips queued pages and keeps the latest render', async () => {
     const canvas = { style: {} } as HTMLCanvasElement;
     const first = mockPage();
@@ -191,7 +237,7 @@ describe('PDF canvas lifetime', () => {
     expect(skipped.page.render).not.toHaveBeenCalled();
     last.job.resolve();
     await current;
-    expect(last.page.getViewport).toHaveBeenCalledWith({ scale: 2 });
+    expect(last.page.getViewport).toHaveBeenCalledWith({ scale: 2, rotation: 0 });
     expect(last.page.render).toHaveBeenCalledWith(expect.objectContaining({
       canvas, transform: [2, 0, 0, 2, 0, 0],
     }));
