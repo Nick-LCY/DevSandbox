@@ -1,0 +1,61 @@
+#!/usr/bin/python3 -I -S
+"""Fixed root RPC executable; install root-owned at the per-deployer path."""
+
+# Bootstrap only with the interpreter's standard library. The platform package
+# is loaded from the immutable, root-owned per-deployer installation below.
+import os
+import stat
+import sys
+
+
+def trusted_path(path, leaf_type):
+    cursor = path
+    while True:
+        info = os.lstat(cursor)
+        is_leaf = cursor == path
+        valid_type = stat.S_ISREG(info.st_mode) if is_leaf and leaf_type == "file" else stat.S_ISDIR(info.st_mode)
+        if stat.S_ISLNK(info.st_mode) or not valid_type or info.st_uid != 0 or info.st_mode & 0o022:
+            raise PermissionError("helper dependencies must be root-owned and immutable")
+        if cursor == "/":
+            break
+        cursor = os.path.dirname(cursor)
+
+
+def trusted_tree(root):
+    for parent, directories, files in os.walk(root, followlinks=False):
+        for name in (*directories, *files):
+            path = os.path.join(parent, name)
+            info = os.lstat(path)
+            if (
+                stat.S_ISLNK(info.st_mode)
+                or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+                or info.st_uid != 0
+                or info.st_mode & 0o022
+            ):
+                raise PermissionError("helper core contains an untrusted dependency")
+
+
+raw_uid = os.environ.get("SUDO_UID", "")
+if not raw_uid.isascii() or not raw_uid.isdecimal() or int(raw_uid) <= 0:
+    raise PermissionError("missing or invalid SUDO_UID")
+uid = int(raw_uid)
+root = f"/opt/sandbox-platform/{uid}"
+launcher = f"{root}/bin/sandbox-helper"
+core = f"{root}/core"
+if os.geteuid() != 0 or os.path.abspath(sys.argv[0]) != launcher or len(sys.argv) != 1:
+    raise PermissionError("helper must use the fixed per-deployer root launcher")
+trusted_path(launcher, "file")
+trusted_path(core, "directory")
+trusted_tree(core)
+os.environ.clear()
+os.environ.update({
+    "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "SUDO_UID": str(uid),
+})
+sys.dont_write_bytecode = True
+sys.path.insert(0, core)
+from sandbox_platform._root_helper import main
+
+raise SystemExit(main())

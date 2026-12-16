@@ -1,0 +1,4 @@
+# Example only: replace 1001 with the deployer UID and account names.
+# Install root-owned under /etc/sudoers.d, then validate with visudo -cf.
+# The empty argument string permits exactly zero command-line arguments.
+sandbox-console-1001 ALL=(root) NOPASSWD: /opt/sandbox-platform/1001/bin/sandbox-helper ""

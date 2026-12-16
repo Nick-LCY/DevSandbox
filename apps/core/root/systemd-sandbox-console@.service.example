@@ -1,0 +1,22 @@
+[Unit]
+Description=Sandbox Platform console for deployer UID %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sandbox-console-%i
+Group=sandbox-console-%i
+WorkingDirectory=/var/lib/sandbox-platform/%i/console
+ExecStart=/opt/sandbox-platform/%i/apps/.venv/bin/python -m sandbox_console
+Restart=on-failure
+RestartSec=3
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+# The instance service account does not receive host Docker access.
+ReadWritePaths=/var/lib/sandbox-platform/%i /var/lib/sandbox-platform-host
+
+[Install]
+WantedBy=multi-user.target
