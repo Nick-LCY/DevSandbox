@@ -80,6 +80,27 @@ def _metadata(name: str = "demo") -> SandboxMetadata:
     )
 
 
+def test_bound_instance_system_user_name_fits_linux_limit_and_is_instance_scoped(tmp_path: Path) -> None:
+    from sandbox_platform.config import PlatformConfig
+    from sandbox_platform.lifecycle import system_user_name_for_config
+
+    first = PlatformConfig(
+        home=tmp_path / "first", instance_id="1" * 30, deployer_uid=1001
+    )
+    second = PlatformConfig(
+        home=tmp_path / "second", instance_id="2" * 30, deployer_uid=1002
+    )
+
+    first_name = system_user_name_for_config(first, "shared")
+    second_name = system_user_name_for_config(second, "shared")
+
+    assert len(first_name) <= 31
+    assert len(second_name) <= 31
+    assert first_name != second_name
+    assert first_name.startswith(f"i{first.instance_id[:20]}-")
+    assert second_name.startswith(f"i{second.instance_id[:20]}-")
+
+
 def test_create_flow_has_seven_fixed_steps() -> None:
     """创建流程固定 7 步。"""
     assert len(CREATE_STEP_NAMES) == 7

@@ -314,6 +314,19 @@ def validate_system_user_name(name: str) -> str:
     return name
 
 
+def system_user_name_for_config(config: PlatformConfig, sandbox_name: str) -> str:
+    """生成 Linux 支持长度内的实例沙箱账号名。"""
+    name = config.system_user_name(sandbox_name)
+    if len(name) <= MAX_SYSTEM_USER_LENGTH:
+        return name
+    if not config.instance_id or not name.startswith("i") or "-" not in name:
+        return name
+    # Keep the full instance discriminator and shorten the sandbox digest by one
+    # character. The complete instance prefix is required for host-wide uniqueness.
+    digest = name.rsplit("-", 1)[1]
+    return f"{name[:22]}{digest[:9]}"
+
+
 # ---------------------------------------------------------------- 服务实现
 class SandboxService:
     """沙箱生命周期服务（可复用模块，不依赖命令行）。"""
@@ -339,7 +352,9 @@ class SandboxService:
             lock_path = getattr(self.config, "host_lock_path", None)
             if not state_path or not lock_path:
                 raise ConfigError("绑定实例缺少宿主归属记录或全局锁路径")
-            self.host_state = HostState(Path(state_path), Path(lock_path))
+            self.host_state = HostState(
+                Path(state_path) / "resources.json", Path(lock_path)
+            )
         # 端口转发编排（能力本体在 forwarding 模块）：删除沙箱时要一并回收
         # 转发容器与转发记录，所以生命周期服务持有转发编排入口。
         self.forwards = PortForwardManager(self.config, self.privilege, self)
@@ -888,7 +903,7 @@ class SandboxService:
     def create(self, request: CreateRequest) -> CreateResult:
         """创建沙箱（固定 7 步，任一步失败回滚已完成步骤）。"""
         name = validate_sandbox_name(request.name)
-        system_user_name = self.config.system_user_name(name)
+        system_user_name = system_user_name_for_config(self.config, name)
         existing_user = self.userspace.lookup_user(system_user_name)
         if self.host_state is not None and existing_user is not None:
             self._preflight_account_owner(name, system_user_name, existing_user)
