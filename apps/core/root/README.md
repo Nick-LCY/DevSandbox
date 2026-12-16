@@ -2,11 +2,9 @@
 
 The launcher requires a separate, root-controlled core for each deployer UID. It
 never imports `sandbox_platform` from the service virtual environment, the current
-working directory, `PYTHONPATH`, or system site packages. The `-I -S` interpreter
-flags disable environment-based imports and `site` initialization. The launcher
-loads only `/opt/sandbox-platform/<deployer-uid>/core/sandbox_platform` after
-checking the launcher, its parent chain, and every core file for root ownership,
-non-writable permissions, and symlinks.
+working directory, `PYTHONPATH`, or system site packages. The kernel-compatible
+`#!/usr/bin/python3 -I` shebang is followed by an immediate re-exec with `-I -S`
+before the core is loaded.
 
 ## Installation layout
 
@@ -20,17 +18,30 @@ For deployer UID `1001`, install:
   as root; the helper and core must be upgraded together.
 
 The `/opt/sandbox-platform/1001` parent chain must be root-owned and not writable
-by group or other users. The helper is invoked with no arguments. Its RPC accepts
-one bounded JSON request and dispatches only fixed platform methods. The core uses
-Python's standard library only.
+by group or other users. The helper is invoked with no arguments. It reads the
+sudo caller's service UID from `SUDO_UID`, uses the root-owned public instance
+descriptor for that UID to find the registered deployer UID, and verifies the
+matching per-deployer launcher and core. The private root registry is then checked
+by loading the instance through its service UID binding.
+
+The service account UID may differ from the deployer UID. For example, service
+account `sandbox-console-2201` may use the helper installed under deployer UID
+`1001`; the root-owned instance registration binds those identities.
 
 ## Sudoers example
 
 Edit `sudoers-sandbox-helper.example` for the dedicated service account and UID,
 install it as a root-owned file under `/etc/sudoers.d/`, then run `visudo -cf` on
-that file. The command entry pins both the executable path and the empty argument
-list. Do not grant the service account general `sudo` access, Docker-group access,
-or host Docker socket access.
+that file. The command entry pins the helper path and the empty argument list.
+For example:
+
+```sudoers
+sandbox-console-2201 ALL=(root) NOPASSWD: /opt/sandbox-platform/1001/bin/sandbox-helper ""
+```
+
+Do not grant the service account general `sudo` access, Docker-group access, or
+host Docker socket access. The RPC accepts one bounded JSON request and dispatches
+only fixed platform methods. The helper core uses Python's standard library only.
 
 ## systemd service
 

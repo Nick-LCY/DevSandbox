@@ -50,7 +50,8 @@ def test_fixed_sudo_command_and_json_native_call(monkeypatch: pytest.MonkeyPatch
 def test_launcher_uses_isolated_stdlib_bootstrap_and_trusted_core() -> None:
     launcher = Path(__file__).parents[1] / "root" / "sandbox-helper"
     source = launcher.read_text(encoding="utf-8")
-    assert source.startswith("#!/usr/bin/python3 -I -S\n")
+    assert source.startswith("#!/usr/bin/python3 -I\n")
+    assert "registered_deployer(service_uid)" in source
     assert "trusted_tree(core)" in source
     assert source.index("trusted_tree(core)") < source.index("from sandbox_platform._root_helper import main")
 

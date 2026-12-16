@@ -1,11 +1,16 @@
-#!/usr/bin/python3 -I -S
+#!/usr/bin/python3 -I
 """Fixed root RPC executable; install root-owned at the per-deployer path."""
 
-# Bootstrap only with the interpreter's standard library. The platform package
-# is loaded from the immutable, root-owned per-deployer installation below.
+# The kernel permits only one optional shebang argument. Re-exec immediately
+# with both isolation flags before importing anything outside the stdlib.
+import json
 import os
 import stat
 import sys
+
+if not sys.flags.no_site:
+    script = os.path.abspath(sys.argv[0])
+    os.execv(sys.executable, [sys.executable, "-I", "-S", script, *sys.argv[1:]])
 
 
 def trusted_path(path, leaf_type):
@@ -35,14 +40,33 @@ def trusted_tree(root):
                 raise PermissionError("helper core contains an untrusted dependency")
 
 
+def registered_deployer(service_uid):
+    public_dir = "/var/lib/sandbox-platform-host/public"
+    descriptor = os.path.join(public_dir, f"{service_uid}.json")
+    trusted_path(public_dir, "directory")
+    trusted_path(descriptor, "file")
+    with open(descriptor, "r", encoding="utf-8") as stream:
+        value = json.load(stream)
+    config = value.get("config") if isinstance(value, dict) else None
+    if not isinstance(config, dict) or config.get("service_uid") != service_uid:
+        raise PermissionError("service UID has no trusted instance registration")
+    deployer_uid = config.get("deployer_uid")
+    if isinstance(deployer_uid, bool) or not isinstance(deployer_uid, int) or deployer_uid <= 0:
+        raise PermissionError("instance registration has an invalid deployer UID")
+    return deployer_uid
+
+
 raw_uid = os.environ.get("SUDO_UID", "")
-if not raw_uid.isascii() or not raw_uid.isdecimal() or int(raw_uid) <= 0:
+if not raw_uid.isascii() or not raw_uid.isdecimal() or len(raw_uid) > 10 or int(raw_uid) <= 0:
     raise PermissionError("missing or invalid SUDO_UID")
-uid = int(raw_uid)
-root = f"/opt/sandbox-platform/{uid}"
+service_uid = int(raw_uid)
+if os.geteuid() != 0 or len(sys.argv) != 1:
+    raise PermissionError("helper requires root and no arguments")
+deployer_uid = registered_deployer(service_uid)
+root = f"/opt/sandbox-platform/{deployer_uid}"
 launcher = f"{root}/bin/sandbox-helper"
 core = f"{root}/core"
-if os.geteuid() != 0 or os.path.abspath(sys.argv[0]) != launcher or len(sys.argv) != 1:
+if os.path.abspath(sys.argv[0]) != launcher:
     raise PermissionError("helper must use the fixed per-deployer root launcher")
 trusted_path(launcher, "file")
 trusted_path(core, "directory")
@@ -52,7 +76,7 @@ os.environ.update({
     "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
     "LANG": "C.UTF-8",
     "LC_ALL": "C.UTF-8",
-    "SUDO_UID": str(uid),
+    "SUDO_UID": str(service_uid),
 })
 sys.dont_write_bytecode = True
 sys.path.insert(0, core)

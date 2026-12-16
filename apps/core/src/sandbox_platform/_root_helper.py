@@ -91,7 +91,9 @@ def main() -> int:
         config = load_instance(caller_uid)
         if config.service_uid != caller_uid:
             raise PermissionError("SUDO_UID is not the bound service account")
-        _verify_launcher(config.deployer_uid or 0)
+        if config.deployer_uid is None:
+            raise PermissionError("instance registration has no deployer UID")
+        _verify_launcher(config.deployer_uid)
         request_line = _read_request_line(MAX_RPC_LINE)
         request = json.loads(request_line.decode("utf-8"), object_pairs_hook=_duplicate_rejecting_object)
         if not isinstance(request, dict) or set(request) != {"op", "payload"}:

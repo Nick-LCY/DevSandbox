@@ -131,25 +131,46 @@ for cfg, pair in zip(registered, pairs):
     launcher.chmod(0o755)
     rule = pathlib.Path("/etc/sudoers.d") / f"sandbox-console-{deployer_uid}"
     rule.write_text(
-        f'{service_name} ALL=(root) NOPASSWD: /usr/bin/python3 -I -S {launcher}\n',
+        f'{service_name} ALL=(root) NOPASSWD: {launcher} ""\n',
         encoding="utf-8",
     )
     rule.chmod(0o440)
     command(["visudo", "-cf", str(rule)])
-    request = b'{"op":"invalid.smoke","payload":{}}\n'
-    direct = command([str(launcher)], check=False, input=request.decode("ascii"))
-    assert direct.returncode != 0 and "Unknown option" in direct.stderr, direct.stderr
-    ipc = command(["runuser", "-u", service_name, "--", "sudo", "-n",
-                   "/usr/bin/python3", "-I", "-S", str(launcher)],
-                  check=False, input=request.decode("ascii"))
-    assert ipc.returncode == 1 and "fixed per-deployer root launcher" in ipc.stderr, (
-        f"rc={ipc.returncode}; stdout={ipc.stdout!r}; stderr={ipc.stderr!r}"
+
+    # Direct execution validates Ubuntu's shebang. The RPC calls exercise the
+    # exact sudo command with service and deployer UIDs intentionally distinct.
+    request = b'{"op":"list","payload":{}}\n'
+    direct = command([str(launcher)], check=False, input=request.decode("ascii"),
+                     env={"SUDO_UID": str(service_uid)})
+    assert direct.returncode == 0 and direct.stdout.strip(), (
+        f"direct launcher did not reach RPC: rc={direct.returncode}; "
+        f"stdout={direct.stdout!r}; stderr={direct.stderr!r}"
     )
-    print("KNOWN ISSUE: helper rejected the distinct service/deployer UID binding before reading RPC stdin")
+    assert json.loads(direct.stdout.splitlines()[0]).get("ok") is True, direct.stdout
+
+    def rpc(op):
+        line = json.dumps({"op": op, "payload": {}}, separators=(",", ":")) + "\n"
+        return command(["runuser", "-u", service_name, "--", "sudo", "-n", str(launcher)],
+                       check=False, input=line)
+
+    listing = rpc("list")
+    assert listing.returncode == 0, f"list RPC failed: {listing.stdout!r} {listing.stderr!r}"
+    list_response = json.loads(listing.stdout.splitlines()[0])
+    assert list_response == {"ok": True, "data": []}, list_response
+    cache = rpc("cache.list_images")
+    assert cache.returncode == 0, f"cache RPC failed: {cache.stdout!r} {cache.stderr!r}"
+    cache_response = json.loads(cache.stdout.splitlines()[0])
+    assert cache_response.get("ok") is True and isinstance(cache_response.get("data"), dict), cache_response
+    assert isinstance(cache_response["data"].get("images"), list), cache_response
+
+    other_service = pairs[1 if service_uid == pairs[0][1] else 0][3]
+    cross = command(["runuser", "-u", other_service, "--", "sudo", "-n", str(launcher)], check=False)
+    assert cross.returncode != 0, "cross-instance helper invocation was accepted"
     with_args = command(["runuser", "-u", service_name, "--", "sudo", "-n",
-                         "/usr/bin/python3", "-I", "-S", str(launcher), "extra"], check=False)
+                         str(launcher), "extra"], check=False)
     assert with_args.returncode != 0, "sudo rule accepted helper arguments"
-    print("PASS: sudoers exact-command authorization and extra-argument rejection")
+    print(f"PASS: instance {deployer_uid} helper list/cache RPC with distinct service UID")
+    print("PASS: cross-instance and argument-bearing helper invocations rejected")
 
 # Exercise the real copy path as a distinct deployer and sandbox UID. The first
 # source is readable and copied read-only with the sandbox user's ownership; the
@@ -219,8 +240,6 @@ for cfg, pair in zip(registered, pairs):
 print("PASS: two isolated instances registered for distinct UIDs")
 print("PASS: console/proxy conflicts allocated distinct persisted ports")
 print("PASS: low-privilege service accounts and explicit root-only registration")
-print("KNOWN ISSUE: direct sandbox-helper shebang invocation fails with Python 'Unknown option: -'")
-print("KNOWN ISSUE: distinct deployer/service UIDs cannot pass the current fixed launcher identity checks, so helper IPC was blocked")
 print("PASS: deployer-scoped injection copies, rejected unreadable input, and kernel-enforced direct-mount permissions")
 print("PASS: per-service public config identity")
 print("STUBBED: inner Docker and systemd lifecycle; no host Docker socket or mounts")
