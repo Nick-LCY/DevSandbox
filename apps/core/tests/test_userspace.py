@@ -41,7 +41,6 @@ def test_pick_free_range_never_overlaps() -> None:
 
 def test_allocate_subid_preserves_useradd_mappings(tmp_path: Path, monkeypatch) -> None:
     from sandbox_platform.config import PlatformConfig
-    from sandbox_platform.userspace import SUBGID_FILE, SUBUID_FILE
 
     uid_file, gid_file = tmp_path / "subuid", tmp_path / "subgid"
     uid_file.write_text("sandbox-demo:700000:65536\n", encoding="utf-8")

@@ -124,7 +124,7 @@ def parse_env_pairs(pairs: list[str]) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- 子命令
-def command_create(service: SandboxService, args: argparse.Namespace) -> int:
+def command_create(service: RemoteSandboxService, args: argparse.Namespace) -> int:
     """创建沙箱。"""
     command = shlex.split(args.command) if args.command else None
     request = CreateRequest(
@@ -158,7 +158,7 @@ def command_create(service: SandboxService, args: argparse.Namespace) -> int:
     return 0
 
 
-def command_start(service: SandboxService, args: argparse.Namespace) -> int:
+def command_start(service: RemoteSandboxService, args: argparse.Namespace) -> int:
     """启动沙箱。"""
     metadata = service.start(args.name)
     echo(f"沙箱 {metadata.name} 已启动")
@@ -168,7 +168,7 @@ def command_start(service: SandboxService, args: argparse.Namespace) -> int:
     return 0
 
 
-def command_stop(service: SandboxService, args: argparse.Namespace) -> int:
+def command_stop(service: RemoteSandboxService, args: argparse.Namespace) -> int:
     """关闭沙箱。"""
     metadata = service.stop(args.name, stop_dependencies=not args.keep_dependencies)
     echo(f"沙箱 {metadata.name} 已关闭")
@@ -180,7 +180,7 @@ def command_stop(service: SandboxService, args: argparse.Namespace) -> int:
     return 0
 
 
-def command_delete(service: SandboxService, args: argparse.Namespace) -> int:
+def command_delete(service: RemoteSandboxService, args: argparse.Namespace) -> int:
     """删除沙箱。"""
     plan = service.reclaim_plan(args.name)
     echo(f"即将删除沙箱 {args.name}")
@@ -222,7 +222,7 @@ def command_delete(service: SandboxService, args: argparse.Namespace) -> int:
     return 1 if result.failed else 0
 
 
-def command_list(service: SandboxService, args: argparse.Namespace) -> int:
+def command_list(service: RemoteSandboxService, args: argparse.Namespace) -> int:
     """列出全部沙箱。"""
     sandboxes = service.list()
     if args.json:

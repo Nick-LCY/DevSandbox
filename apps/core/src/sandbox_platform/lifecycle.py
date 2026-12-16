@@ -90,7 +90,7 @@ from .refresh import (
     remove_spool_root,
     wait_for_helper_writers,
 )
-from .userspace import Privilege, SystemUser, UserSpaceManager
+from .userspace import Privilege, SubIdRange, SystemUser, UserSpaceManager
 
 logger = logging.getLogger(__name__)
 
