@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import pwd
 import shutil
 import sys
 import tempfile
@@ -256,6 +257,21 @@ def parse_file_declaration(
 
     host_raw = parts[0].strip()
     container_raw = parts[1].strip()
+    if host_raw == "~" or host_raw.startswith("~/"):
+        identity = home_scope.deployer_uid if home_scope is not None else None
+        if identity is None:
+            if os.geteuid() == 0:
+                raise ValidationError("缺少部署者 UID，无法解析注入路径中的 ~")
+            identity = os.getuid()
+        try:
+            deployer_home = Path(pwd.getpwuid(identity).pw_dir)
+        except KeyError:
+            raise ValidationError("无法解析部署者家目录，拒绝注入") from None
+        host_raw = (
+            str(deployer_home / host_raw[2:])
+            if host_raw.startswith("~/")
+            else str(deployer_home)
+        )
 
     if not host_raw.startswith("/"):
         raise ValidationError(f"注入文件的宿主路径必须是绝对路径：{host_raw}")

@@ -214,6 +214,23 @@ def test_stage_copy_uses_deployer_identity_and_preserves_source(tmp_path: Path) 
 
 
 # ---------------------------------------------------------------- 注入源的可见范围
+def test_tilde_resolves_to_deployer_home() -> None:
+    """注入声明中的 ``~`` 固定解析为部署者家目录。"""
+    import os
+    import pwd
+
+    from sandbox_platform.files import SandboxHomeScope
+
+    expected = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    spec = parse_file_declaration(
+        "~/credential:/run/credential",
+        home_scope=SandboxHomeScope(
+            user_prefix="sandbox", strict=False, deployer_uid=os.getuid()
+        ),
+    )
+    assert spec.host_path == str(expected / "credential")
+
+
 def test_source_inside_sandbox_home_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
