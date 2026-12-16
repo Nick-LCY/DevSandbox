@@ -32,6 +32,9 @@ TEST_TOKEN = "sbx_test_token_0123456789"
 def console_token(monkeypatch: pytest.MonkeyPatch) -> str:
     """把访问令牌以环境变量注入（测试期间不生成令牌文件）。"""
     monkeypatch.setenv("SANDBOX_CONSOLE_TOKEN", TEST_TOKEN)
+    from sandbox_console import app as app_module
+
+    monkeypatch.setattr(app_module, "_default_platform_config", lambda: PlatformConfig.from_env())
     return TEST_TOKEN
 
 

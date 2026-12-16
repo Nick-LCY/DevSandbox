@@ -22,9 +22,10 @@ import logging
 
 import uvicorn
 from sandbox_platform import ConfigError
+from sandbox_platform.instance import service_config
 
 from .app import create_app
-from .server_config import resolve_host, resolve_port, warn_if_not_loopback
+from .server_config import resolve_host, warn_if_not_loopback
 
 logger = logging.getLogger(__name__)
 
@@ -40,14 +41,14 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s：%(message)s",
     )
     try:
+        config = service_config()
         host = resolve_host()
-        port = resolve_port()
-    except ConfigError as exc:
-        logger.error("启动失败：%s", exc)
+    except (ConfigError, OSError) as exc:
+        logger.error("拒绝启动未绑定实例服务：%s", exc)
         return 2
     warn_if_not_loopback(host)
-    logger.info("控制台服务启动：监听 %s:%s", host, port)
-    uvicorn.run(create_app(), host=host, port=port, log_level="info")
+    logger.info("控制台服务启动：监听 %s:%s", host, config.console_port)
+    uvicorn.run(create_app(config=config), host=host, port=config.console_port, log_level="info")
     return 0
 
 

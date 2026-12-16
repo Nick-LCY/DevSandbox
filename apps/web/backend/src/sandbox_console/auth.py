@@ -178,7 +178,7 @@ def generate_token() -> str:
 
 def token_file_path(config: PlatformConfig) -> Path:
     """令牌文件路径：``<平台数据根>/console-token.json``。"""
-    return config.home / TOKEN_FILENAME
+    return config.service_home / TOKEN_FILENAME
 
 
 def _ensure_token_file_mode(path: Path) -> None:
@@ -269,10 +269,10 @@ def _warn_if_injected_token_too_short(token: str) -> None:
 def read_token(config: PlatformConfig) -> TokenSource | None:
     """**只读**解析当前生效的访问令牌（不生成、不落盘）。
 
-    口径与 ``resolve_token`` 的前两步一致：环境变量注入优先，其次既有令牌文件；
-    两者都没有时返回空值（调用方按「没有令牌」处理）。
+    未绑定配置使用环境变量优先、其次既有令牌文件的口径。实例绑定配置忽略共享
+    环境变量，只读自己的 service_home 凭据文件；两者都没有时返回空值。
     """
-    injected = os.environ.get(TOKEN_ENV_VAR, "").strip()
+    injected = "" if config.instance_id else os.environ.get(TOKEN_ENV_VAR, "").strip()
     if injected:
         return TokenSource(token=injected, path=None, injected=True)
     path = token_file_path(config)
@@ -280,6 +280,19 @@ def read_token(config: PlatformConfig) -> TokenSource | None:
     if existing:
         return TokenSource(token=existing, path=path, injected=False)
     return None
+
+
+def resolve_instance_token(config: PlatformConfig) -> TokenSource:
+    """Ensure a bound instance has its own persisted token, ignoring shared environment secrets."""
+    path = token_file_path(config)
+    existing = read_token_file(path)
+    if existing:
+        return TokenSource(token=existing, path=path, injected=False)
+    if path.exists():
+        logger.warning("实例令牌文件损坏或不可读，已独立重新生成：%s", path)
+    token = generate_token()
+    write_token_file(path, token)
+    return TokenSource(token=token, path=path, injected=False)
 
 
 def resolve_token(config: PlatformConfig) -> TokenSource:
@@ -327,7 +340,7 @@ def cache_token_file_path(config: PlatformConfig) -> Path:
 
     刻意不在 ``registry-proxy/`` 子树下：那是 root 属主排除区，服务用户写不进。
     """
-    return config.home / CACHE_TOKEN_FILENAME
+    return config.service_home / CACHE_TOKEN_FILENAME
 
 
 def ensure_cache_token(config: PlatformConfig) -> str | None:

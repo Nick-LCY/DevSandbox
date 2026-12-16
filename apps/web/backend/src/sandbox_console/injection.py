@@ -65,7 +65,7 @@ def resolve_image_cache_injection(config: PlatformConfig) -> ImageCacheInjection
 
     两值皆不可得时返回 ``None``（调用方按「不递参」处理，创建照常成功）。
     """
-    url = _resolve_sandbox_url()
+    url = _resolve_sandbox_url(config)
     token = _read_cache_token(cache_token_file_path(config))
     if url is None and not token:
         return None
@@ -84,13 +84,13 @@ def _read_cache_token(path: Path) -> str | None:
     return token
 
 
-def _resolve_sandbox_url() -> str | None:
+def _resolve_sandbox_url(config: PlatformConfig | None = None) -> str | None:
     """解析沙箱可达的后端地址：配置项优先，未配置走探测兜底。"""
     configured = os.environ.get(ENV_SANDBOX_URL, "").strip()
     if configured:
         logger.debug("镜像缓存注入使用配置的可达地址（%s）：%s", ENV_SANDBOX_URL, configured)
         return configured
-    probed = probe_sandbox_url()
+    probed = probe_sandbox_url(config)
     if probed is None:
         logger.warning(
             "无法解析后端可达地址（未配置 %s，且未探测到宿主非回环 IPv4），"
@@ -102,7 +102,7 @@ def _resolve_sandbox_url() -> str | None:
     return probed
 
 
-def probe_sandbox_url() -> str | None:
+def probe_sandbox_url(config: PlatformConfig | None = None) -> str | None:
     """自动探测兜底：宿主非回环 IPv4 + 实际监听端口拼 ``http://``。
 
     监听端口取 ``resolve_port()``（``SANDBOX_CONSOLE_PORT`` / 缺省值）——
@@ -114,7 +114,7 @@ def probe_sandbox_url() -> str | None:
     if ip is None:
         return None
     try:
-        port = resolve_port()
+        port = resolve_port(config)
     except ConfigError as exc:
         logger.warning("监听端口配置非法，无法拼可达地址（跳过注入）：%s", exc)
         return None

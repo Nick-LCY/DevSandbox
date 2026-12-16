@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from fastapi import Request, WebSocket
+from sandbox_platform._root_rpc import RemoteSandboxService
 from sandbox_platform import (
     FileTransferManager,
     PlatformConfig,
@@ -36,7 +37,7 @@ def get_service(request: Request) -> SandboxService:
     """取应用级生命周期服务（整个进程共用一个实例）。"""
     service = getattr(request.app.state, "sandbox_service", None)
     if service is None:
-        service = SandboxService(get_config(request))
+        service = _service_for(get_config(request))
         request.app.state.sandbox_service = service
     return service
 
@@ -95,7 +96,7 @@ def get_cache_images_cache(request: Request) -> CacheImagesCache:
     cache = getattr(request.app.state, "cache_images_cache", None)
     if cache is None:
         config = get_config(request)
-        cache = CacheImagesCache(lambda: RegistryCacheScanner(config=config))
+        cache = CacheImagesCache(lambda: _scan_instance_cache(config))
         request.app.state.cache_images_cache = cache
     return cache
 
@@ -145,7 +146,7 @@ def _terminal_manager_of(app) -> TerminalSessionManager:
             app.state.platform_config = config
         service = getattr(app.state, "sandbox_service", None)
         if service is None:
-            service = SandboxService(config)
+            service = _service_for(config)
             app.state.sandbox_service = service
         manager = TerminalSessionManager(config, service)
         app.state.terminal_manager = manager
@@ -175,7 +176,7 @@ def _forward_manager_of(app) -> PortForwardManager:
             if config is None:
                 config = PlatformConfig.from_env()
                 app.state.platform_config = config
-            service = SandboxService(config)
+            service = _service_for(config)
             app.state.sandbox_service = service
         manager = service.forwards
         app.state.forward_manager = manager
@@ -189,3 +190,33 @@ def _tunnel_registry_of(app) -> TunnelRegistry:
         registry = TunnelRegistry()
         app.state.tunnel_registry = registry
     return registry
+
+
+def _service_for(config: PlatformConfig):
+    """Use the restricted root RPC facade for registered production instances."""
+    if config.instance_id:
+        return RemoteSandboxService(config)
+    return SandboxService(config)
+
+
+def _scan_instance_cache(config: PlatformConfig):
+    if config.instance_id:
+        from sandbox_platform._root_rpc import RootClient
+        from sandbox_platform.cache_manifest import CacheScanResult, CachedImage
+
+        class InstanceScanner:
+            def scan(self):
+                payload = RootClient(config).call("cache.list_images", {})
+                return CacheScanResult(
+                    generated_at=payload["generated_at"],
+                    images=tuple(
+                        CachedImage(**{**item, "tags": tuple(item["tags"])})
+                        for item in payload["images"]
+                    ),
+                    total_files=payload["total_files"],
+                    blob_files=payload["blob_files"],
+                    skipped_files=payload["skipped_files"],
+                )
+
+        return InstanceScanner()
+    return RegistryCacheScanner(config=config)

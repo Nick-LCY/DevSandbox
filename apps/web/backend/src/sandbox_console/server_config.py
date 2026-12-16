@@ -38,8 +38,10 @@ def resolve_host() -> str:
     return os.environ.get(ENV_HOST, "").strip() or DEFAULT_HOST
 
 
-def resolve_port() -> int:
-    """监听端口。"""
+def resolve_port(config=None) -> int:
+    """监听端口；绑定实例使用 root 管理的持久化端口。"""
+    if config is not None and config.instance_id:
+        return config.console_port
     raw = os.environ.get(ENV_PORT, "").strip()
     if not raw:
         return DEFAULT_PORT

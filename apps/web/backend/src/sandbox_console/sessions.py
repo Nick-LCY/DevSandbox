@@ -50,7 +50,7 @@ ContainerSessionKiller = Callable[[str, str, str], None]
 
 def sessions_dir(config: PlatformConfig) -> Path:
     """终端会话表目录：``<平台数据根>/terminal-sessions``。"""
-    return config.home / TERMINAL_SESSIONS_DIRNAME
+    return config.service_home / TERMINAL_SESSIONS_DIRNAME
 
 
 def prepare_sessions_dir(config: PlatformConfig) -> Path:

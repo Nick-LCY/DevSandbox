@@ -31,6 +31,7 @@ from .auth import (
     BearerAuthMiddleware,
     TicketStore,
     ensure_cache_token,
+    resolve_instance_token,
     resolve_token,
     token_file_path,
 )
@@ -65,25 +66,36 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """服务生命周期钩子：准备数据目录，清理上次遗留的终端会话与端口转发。"""
     config: PlatformConfig = app.state.platform_config
     try:
-        config.ensure_directories()
+        if config.instance_id:
+            # Bound instances receive root-managed runtime directories at install time;
+            # the service account may write only its own service_home.
+            if not config.service_home.is_dir() or not os.access(config.service_home, os.W_OK):
+                raise OSError(f"service_home 不存在或不可写：{config.service_home}")
+        else:
+            config.ensure_directories()
     except OSError as exc:
+        hint = (
+            "请确保实例 service_home 已由安装流程创建且对服务账号可写"
+            if config.instance_id
+            else "请确保运行用户对数据根目录可写（目录须已存在），或设置 SANDBOX_PLATFORM_HOME 指向可写目录"
+        )
         raise ConfigError(
-            f"平台数据目录不可写：{config.home}（{exc}）。"
-            "请确保运行用户对数据根目录可写（目录须已存在），"
-            "或用 SANDBOX_PLATFORM_HOME 指向可写目录"
+            f"平台服务数据目录不可写：{config.service_home}（{exc}）。{hint}"
         ) from exc
-    logger.info("平台数据目录已就绪：%s", config.home)
+    logger.info("平台服务数据目录已就绪：%s", config.service_home)
 
-    # 访问令牌：环境变量注入优先（不落盘），否则在平台数据根生成并落盘。
+    # 绑定实例忽略环境变量共享令牌，使用独立保存的实例凭据；未绑定测试配置保留环境变量注入路径。
     # 服务不会在没有令牌的状态下对外提供接口：解析失败就让服务起不来。
     try:
-        source = resolve_token(config)
+        source = resolve_instance_token(config) if config.instance_id else resolve_token(config)
     except OSError as exc:
+        hint = (
+            "请检查实例 service_home 权限"
+            if config.instance_id
+            else f"请确保运行用户可写入数据根，或设置 {TOKEN_ENV_VAR} 注入令牌"
+        )
         raise ConfigError(
-            f"访问令牌文件不可写：{token_file_path(config)}（{exc}）。"
-            "请确保运行用户对数据根目录可写（目录须已存在），"
-            "或用 SANDBOX_PLATFORM_HOME 指向可写目录，"
-            f"或用 {TOKEN_ENV_VAR} 注入令牌"
+            f"访问令牌文件不可写：{token_file_path(config)}（{exc}）。{hint}"
         ) from exc
     app.state.console_token = source.token
     app.state.console_token_source = source
@@ -114,7 +126,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 终端会话管理器整个进程共用一个：伪终端与容器内进程都活在它身上
     service = getattr(app.state, "sandbox_service", None)
     if service is None:
-        service = SandboxService(config)
+        from .deps import _service_for
+        service = _service_for(config)
         app.state.sandbox_service = service
 
     # 清理上次遗留的会话：宿主侧的 exec 进程按会话标识终止，容器内残留的
@@ -201,7 +214,7 @@ def create_app(config: PlatformConfig | None = None) -> FastAPI:
         redoc_url="/redoc" if docs_on else None,
         openapi_url="/openapi.json" if docs_on else None,
     )
-    app.state.platform_config = config or PlatformConfig.from_env()
+    app.state.platform_config = config if config is not None else _default_platform_config()
     app.state.ticket_store = TicketStore()
     # 活动转发隧道登记表：服务退出时统一关掉（字节泵进程一并回收）
     app.state.tunnel_registry = TunnelRegistry()
@@ -209,6 +222,13 @@ def create_app(config: PlatformConfig | None = None) -> FastAPI:
     app.include_router(api_router, prefix=API_PREFIX)
     _install_connection_middleware(app)
     return app
+
+
+def _default_platform_config() -> PlatformConfig:
+    """Default ASGI startup requires the root-published binding."""
+    from sandbox_platform.instance import service_config
+
+    return service_config()
 
 
 def _install_connection_middleware(app: FastAPI) -> None:

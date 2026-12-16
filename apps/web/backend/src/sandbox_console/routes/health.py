@@ -20,7 +20,7 @@ def health(service: SandboxService = Depends(get_service)) -> HealthResponse:
     平台数据根的绝对路径不回显（宿主路径属敏感信息），只给「是否就绪」；
     代理是否健康由二期任务 02 的代理状态接口提供，本接口不重复探测宿主。
     """
-    home = service.config.home
+    home = service.config.service_home
     data_root_configured = home.is_dir() and os.access(home, os.W_OK)
     return HealthResponse(
         status="ok",

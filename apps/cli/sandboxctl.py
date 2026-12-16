@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 import shlex
 import sys
 import unicodedata
@@ -25,11 +24,11 @@ from sandbox_platform import (
     AlreadyExistsError,
     CreateRequest,
     NotFoundError,
-    PlatformConfig,
     SandboxError,
-    SandboxService,
     describe_mounts,
 )
+from sandbox_platform._root_rpc import RemoteSandboxService
+from sandbox_platform.instance import service_config
 
 
 # ---------------------------------------------------------------- 输出辅助
@@ -290,8 +289,12 @@ def main(argv: list[str] | None = None) -> int:
     if missing:
         echo_error(f"错误：{missing}")
         return 2
-    config = PlatformConfig.from_env(os.environ)
-    service = SandboxService(config)
+    try:
+        config = service_config()
+    except (SandboxError, OSError) as exc:
+        echo_error(f"错误：当前 CLI 未绑定到实例：{exc}")
+        return 2
+    service = RemoteSandboxService(config)
     handlers = {
         "create": command_create,
         "start": command_start,

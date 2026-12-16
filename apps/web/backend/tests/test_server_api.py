@@ -856,16 +856,16 @@ def test_lifespan_prepares_data_dir_and_purges_leftover_sessions(
 
 
 # ---------------------------------------------------------------- 启动入口
-def test_invalid_port_exits_with_code_2(monkeypatch: pytest.MonkeyPatch) -> None:
-    """端口非法：打一行中文错误，退出码 2。"""
+def test_unbound_instance_refuses_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """缺少 root 发布的实例配置时拒绝启动，监听端口环境变量不能旁路绑定。"""
     from sandbox_console import __main__ as entry
 
     monkeypatch.setenv("SANDBOX_CONSOLE_PORT", "not-a-port")
     assert entry.main() == 2
 
 
-def test_out_of_range_port_exits_with_code_2(monkeypatch: pytest.MonkeyPatch) -> None:
-    """端口超出范围：退出码 2。"""
+def test_unbound_instance_refuses_start_for_any_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    """合法或超范围的环境端口都不能替代 root 管理的实例配置。"""
     from sandbox_console import __main__ as entry
 
     monkeypatch.setenv("SANDBOX_CONSOLE_PORT", "70000")

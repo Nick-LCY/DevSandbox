@@ -75,7 +75,7 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
 
 def templates_dir(config: PlatformConfig) -> Path:
     """模板库目录：``<平台数据根>/templates``。"""
-    return config.home / TEMPLATES_DIRNAME
+    return config.service_home / TEMPLATES_DIRNAME
 
 
 def prepare_templates_dir(config: PlatformConfig) -> Path:
