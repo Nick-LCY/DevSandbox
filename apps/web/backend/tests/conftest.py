@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -60,20 +59,7 @@ def platform_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     try:
         yield home
     finally:
-        _remove_test_proxy(home)
         shutil.rmtree(home, ignore_errors=True)
-
-
-def _remove_test_proxy(home: Path) -> None:
-    """测试自清理：删除测试期间的代理容器（只删端口后缀的那个实例）。"""
-    if not shutil.which("docker"):
-        return
-    name = f"sandbox-platform-registry-proxy-{TEST_PROXY_PORT}"
-    subprocess.run(
-        ["docker", "rm", "-f", name],
-        capture_output=True,
-        check=False,
-    )
 
 
 @pytest.fixture

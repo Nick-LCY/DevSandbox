@@ -21,7 +21,7 @@ packages = ["src/sandbox_platform"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra -m 'not root'"
 markers = [
     "root: 需要真实 root 权限与 systemd 用户会话的宿主级测试",
 ]

@@ -26,7 +26,9 @@ def _passwordless_sudo_available() -> bool:
 
 
 @pytest.fixture
-def platform_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def platform_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Path:
     """把平台数据根目录重定向到临时目录。
 
     放在 /tmp 下且全局可读：平台会往这里写镜像中转归档，
@@ -42,13 +44,13 @@ def platform_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     try:
         yield home
     finally:
-        _remove_test_proxy(home)
+        _remove_test_proxy(home, allow_docker=request.node.get_closest_marker("root") is not None)
         shutil.rmtree(home, ignore_errors=True)
 
 
-def _remove_test_proxy(home: Path) -> None:
-    """测试自清理：删除测试期间的代理容器（只删端口后缀的那个实例）。"""
-    if not shutil.which("docker"):
+def _remove_test_proxy(home: Path, *, allow_docker: bool) -> None:
+    """root 标记测试退出时才允许删除测试专用代理容器。"""
+    if not allow_docker or not shutil.which("docker"):
         return
     name = f"sandbox-platform-registry-proxy-{TEST_PROXY_PORT}"
     subprocess.run(
