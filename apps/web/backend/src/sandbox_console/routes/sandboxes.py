@@ -9,9 +9,9 @@ from __future__ import annotations
 from dataclasses import replace
 
 from fastapi import APIRouter, Depends
-from sandbox_platform import CreateRequest, SandboxService
+from sandbox_platform import CreateRequest, PlatformConfig, SandboxService
 
-from ..deps import get_image_cache_injection, get_service
+from ..deps import get_config, get_image_cache_injection, get_service
 from ..injection import ImageCacheInjection
 from ..schemas import (
     CreateSandboxRequest,
@@ -55,6 +55,7 @@ def _with_image_cache_injection(
 def create_sandbox(
     payload: CreateSandboxRequest,
     service: SandboxService = Depends(get_service),
+    config: PlatformConfig = Depends(get_config),
     injection: ImageCacheInjection | None = Depends(get_image_cache_injection),
 ) -> CreateSandboxResponse:
     """创建沙箱（固定 7 步，任一步失败自动回滚）。
@@ -63,7 +64,12 @@ def create_sandbox(
     不可得时不递参、创建照常成功；任一项不可得只跳过那一项。
     """
     result = service.create(
-        _with_image_cache_injection(payload.to_core_request(), injection)
+        _with_image_cache_injection(
+            payload.to_core_request(
+                deployer_home=(config.deployer_home if config.instance_id else None)
+            ),
+            injection,
+        )
     )
     return CreateSandboxResponse.from_result(result)
 

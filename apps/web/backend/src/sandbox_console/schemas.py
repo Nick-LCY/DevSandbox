@@ -31,39 +31,47 @@ from sandbox_platform import ValidationError as PlatformValidationError
 ENV_VALUE_MASK = "***"
 
 
-def expand_home_prefix(declaration: str) -> str:
+def expand_home_prefix(
+    declaration: str, home: str | os.PathLike[str] | None = None
+) -> str:
     """展开挂载声明里**宿主路径段**的前导 ``~``。
+
+    ``home`` 有值时用调用方解析出的部署者家目录；未绑定运行时保留 ``expanduser`` 口径。
 
     口径：
 
-    - 宿主路径段恰为 ``~`` 或以 ``~/`` 开头：开头的 ``~`` 换成服务运行用户的家目录。
+    - 宿主路径段恰为 ``~`` 或以 ``~/`` 开头：开头的 ``~`` 换成指定的家目录。
     - ``~other`` 形式不展开（原样交给核心包）。
     - 容器路径段与读写标记段不展开；环境变量值、命令、工作目录也不展开。
     - 取不到家目录时保持原样。
     """
     parts = declaration.split(":", 2)
     host = parts[0]
-    expanded = _expand_home_segment(host)
+    expanded = _expand_home_segment(host, home)
     if expanded == host:
         return declaration
     parts[0] = expanded
     return ":".join(parts)
 
 
-def expand_mounts_home_prefix(mounts: list[str]) -> list[str]:
+def expand_mounts_home_prefix(
+    mounts: list[str], home: str | os.PathLike[str] | None = None
+) -> list[str]:
     """批量展开挂载声明列表里宿主路径段的前导 ``~``。"""
-    return [expand_home_prefix(item) for item in mounts]
+    return [expand_home_prefix(item, home) for item in mounts]
 
 
-def expand_files_home_prefix(files: list[str]) -> list[str]:
+def expand_files_home_prefix(
+    files: list[str], home: str | os.PathLike[str] | None = None
+) -> list[str]:
     """批量展开文件注入声明列表里宿主路径段的前导 ``~``。
 
     口径与挂载声明完全一致：只展开宿主路径段，容器路径段不展开。
     """
-    return [expand_home_prefix(item) for item in files]
+    return [expand_home_prefix(item, home) for item in files]
 
 
-def _expand_home_segment(host: str) -> str:
+def _expand_home_segment(host: str, home: str | os.PathLike[str] | None = None) -> str:
     """展开单个宿主路径段的前导 ``~``（只处理 ``~`` 与 ``~/`` 两种形态）。
 
     先去首尾空白再判断前缀：核心包解析挂载声明时也先 strip 宿主路径段，
@@ -72,13 +80,13 @@ def _expand_home_segment(host: str) -> str:
     stripped = host.strip()
     if stripped != "~" and not stripped.startswith("~/"):
         return host
-    home = os.path.expanduser("~")
-    if not home.startswith("/"):
+    resolved_home = os.fspath(home) if home is not None else os.path.expanduser("~")
+    if not resolved_home.startswith("/"):
         # 取不到家目录（HOME 为空或不是绝对路径）：保持原样
         return host
     if stripped == "~":
-        return home
-    return home + stripped[1:]
+        return resolved_home
+    return resolved_home + stripped[1:]
 
 
 class CreateSandboxRequest(BaseModel):
@@ -118,17 +126,20 @@ class CreateSandboxRequest(BaseModel):
         default=None, description="网桥网络名（缺省 <沙箱名>-net；用户指定的网络平台不回收）"
     )
 
-    def to_core_request(self) -> CreateRequest:
+    def to_core_request(
+        self, *, deployer_home: str | os.PathLike[str] | None = None
+    ) -> CreateRequest:
         """转成核心包的创建入参。
 
-        挂载声明与文件注入声明的宿主路径段在这里展开 ``~``：展开目标是服务运行用户的家目录。
+        挂载声明与文件注入声明的宿主路径段在这里展开 ``~``：绑定实例传入部署者家目录，
+        未绑定配置保留当前账户家目录的既有口径。
         容器路径、环境变量、命令与工作目录一律不展开。
         """
         return CreateRequest(
             name=self.name,
             image=self.image,
-            mount_declarations=tuple(expand_mounts_home_prefix(self.mounts)),
-            files=tuple(expand_files_home_prefix(self.files)),
+            mount_declarations=tuple(expand_mounts_home_prefix(self.mounts, deployer_home)),
+            files=tuple(expand_files_home_prefix(self.files, deployer_home)),
             command=self._command_tuple(),
             env=dict(self.env),
             workdir=self.workdir,

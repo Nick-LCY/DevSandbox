@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 import pytest
-from sandbox_platform import PlatformConfig
+from sandbox_platform import ConnectionInfo, CreateResult, PlatformConfig, SandboxMetadata
 
 from sandbox_console import app as app_module
 from sandbox_console.auth import read_token, resolve_instance_token, token_file_path
@@ -30,6 +31,95 @@ def test_instance_writable_data_uses_service_home(bound_config: PlatformConfig) 
     assert token_file_path(bound_config) == bound_config.service_home / "console-token.json"
     assert templates_dir(bound_config) == bound_config.service_home / "templates"
     assert sessions_dir(bound_config) == bound_config.service_home / "terminal-sessions"
+
+
+def test_bound_creation_uses_deployer_home_for_user_and_builtin_templates(
+    bound_config: PlatformConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Template strings stay literal; binding creation resolves them against deployer HOME."""
+    import pwd
+
+    deployer_home = Path("/home/deployer-account")
+    monkeypatch.setenv("HOME", "/var/lib/console-service")
+    monkeypatch.setattr(
+        pwd,
+        "getpwuid",
+        lambda uid: SimpleNamespace(pw_dir=str(deployer_home))
+        if uid == bound_config.deployer_uid
+        else None,
+    )
+
+    class CapturingService:
+        config = bound_config
+
+        def __init__(self) -> None:
+            self.requests = []
+            self.refresh_calls = []
+
+        def create(self, request):
+            self.requests.append(request)
+            return CreateResult(
+                metadata=SandboxMetadata(
+                    name="demo", system_user="sandbox-demo", uid=1001, gid=1001,
+                    home="/home/sandbox-demo", subid_start=100000, subid_length=65536,
+                    image="busybox:1.37", socket_path="/run/user/1001/docker.sock",
+                    socket_mount_path="/var/run/docker.sock", container_name="sandbox-demo",
+                    container_id="id", network_name="demo-net", unit_path="/home/sandbox-demo/unit",
+                    state="running", created_at="now", updated_at="now",
+                ),
+                connection=ConnectionInfo(
+                    socket_path="/run/user/1001/docker.sock", container_name="sandbox-demo",
+                    exec_command="exec", docker_command="docker", notes=(),
+                ),
+                steps=(),
+            )
+
+        def refresh_injection(self, name, entry_id):
+            self.refresh_calls.append((name, entry_id))
+
+    service = CapturingService()
+    app = app_module.create_app(config=bound_config)
+    app.state.sandbox_service = service
+    app.state.console_token = "bound-test-token"
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer bound-test-token"}
+
+    builtin = client.get("/api/templates", headers=headers).json()
+    pi_template = next(item for item in builtin if item["id"] == "tpl_pi_dev")
+    assert pi_template["config"]["files"][0] == "~/.ssh:/root/.ssh"
+
+    user_template = client.post(
+        "/api/templates",
+        headers=headers,
+        json={"name": "custom", "config": {"mounts": ["~/work:/work"]}},
+    ).json()
+    assert user_template["config"]["mounts"] == ["~/work:/work"]
+
+    client.post(
+        "/api/sandboxes",
+        headers=headers,
+        json={"name": "demo", "image": "busybox:1.37", **user_template["config"]},
+    )
+    client.post(
+        "/api/sandboxes",
+        headers=headers,
+        json={"name": "demo", "image": "busybox:1.37", **pi_template["config"]},
+    )
+    refreshed = client.post(
+        "/api/sandboxes/demo/injections/inj-demo-entry/refresh", headers=headers
+    )
+    assert refreshed.status_code == 204
+
+    assert service.requests[0].mount_declarations == ("/home/deployer-account/work:/work",)
+    assert service.requests[1].files == (
+        "/home/deployer-account/.ssh:/root/.ssh",
+        "/home/deployer-account/.pi/agent/auth.json:/root/.pi/agent/auth.json",
+        "/home/deployer-account/.pi/agent/models-store.json:/root/.pi/agent/models-store.json",
+        "/home/deployer-account/.pi/agent/models.json:/root/.pi/agent/models.json",
+        "/home/deployer-account/.pi/agent/settings.json:/root/.pi/agent/settings.json",
+    )
+    assert service.refresh_calls == [("demo", "inj-demo-entry")]
 
 
 def test_instance_token_ignores_shared_environment_and_persists(
