@@ -34,6 +34,7 @@ platform module is monkeypatched.
 """
 from __future__ import annotations
 
+import argparse
 import io
 import os
 import shlex
@@ -948,21 +949,33 @@ def source_archive() -> bytes:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--prepared-image",
+        help="use a locally prepared dependency image and skip apt (for example: devsandbox-integration-deps:ubuntu-24.04)",
+    )
+    args = parser.parse_args()
     if not (CORE / "src" / "sandbox_platform" / "_root_helper.py").is_file():
         print("cannot locate apps/core source tree", file=sys.stderr)
         return 2
-    command = (
-        "timeout 80s sh -c " + shlex.quote(
-            "set -eu; export DEBIAN_FRONTEND=noninteractive; "
+
+    if args.prepared_image:
+        image = args.prepared_image
+        setup = f"REMOTE_LIFECYCLE_SMOKE=1 python3 -c {shlex.quote(BOOTSTRAP)}"
+    else:
+        image = IMAGE
+        setup = (
+            "export DEBIAN_FRONTEND=noninteractive; "
             "apt-get update -qq >/dev/null </dev/null; "
             "apt-get install -y -qq --no-install-recommends python3 sudo passwd util-linux procps ca-certificates >/dev/null </dev/null; "
             f"REMOTE_LIFECYCLE_SMOKE=1 python3 -c {shlex.quote(BOOTSTRAP)}"
         )
-    )
+    command = "timeout 80s sh -ec " + shlex.quote(setup)
     container_name = f"remote-lifecycle-smoke-{os.getpid()}"
+    pull_policy = ["--pull=never"] if args.prepared_image else []
     try:
         result = subprocess.run(
-            ["docker", "run", "--name", container_name, "--rm", "-i", "--entrypoint", "/bin/sh", IMAGE, "-c", command],
+            ["docker", "run", *pull_policy, "--name", container_name, "--rm", "-i", "--entrypoint", "/bin/sh", image, "-c", command],
             input=source_archive(), check=False, timeout=110,
         )
         return result.returncode
@@ -970,11 +983,14 @@ def main() -> int:
         print("remote lifecycle smoke exceeded its 110 second host limit", file=sys.stderr)
         return 124
     finally:
-        subprocess.run(
-            ["docker", "rm", "--force", container_name],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            check=False, timeout=10,
-        )
+        try:
+            subprocess.run(
+                ["docker", "rm", "--force", container_name],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                check=False, timeout=10,
+            )
+        except subprocess.TimeoutExpired:
+            print(f"cleanup of {container_name} exceeded its 10 second limit", file=sys.stderr)
 
 
 if __name__ == "__main__":
