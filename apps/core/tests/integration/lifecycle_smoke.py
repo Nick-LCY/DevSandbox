@@ -43,7 +43,7 @@ from sandbox_platform import instance
 from sandbox_platform.command import CommandResult
 from sandbox_platform.config import PlatformConfig
 from sandbox_platform.errors import SandboxConflictError
-from sandbox_platform.lifecycle import CreateRequest, SandboxService, system_user_name_for_config
+from sandbox_platform.lifecycle import CreateRequest, SandboxService
 from sandbox_platform.userspace import Privilege, UserSpaceManager
 import sandbox_platform.lifecycle as lifecycle_module
 
@@ -187,10 +187,10 @@ for service in services:
     except Exception as exc:
         # The smoke fixture's container adapter is deliberately minimal; only
         # accept a failure after the account/mapping/unit lifecycle has run.
-        if service.userspace.lookup_user(system_user_name_for_config(service.config, "shared")) is None:
+        if service.userspace.lookup_user(service.config.system_user_name("shared")) is None:
             raise
         raise RuntimeError(f"lifecycle create fixture did not reach container phase: {exc}") from exc
-users = [s.userspace.lookup_user(system_user_name_for_config(s.config, "shared")) for s in services]
+users = [s.userspace.lookup_user(s.config.system_user_name("shared")) for s in services]
 assert users[0] and users[1] and users[0].name != users[1].name and users[0].uid != users[1].uid
 assert len({u.name for u in users}) == 2
 print("PASS: two registered deployers created same-name sandbox Linux accounts")
@@ -198,7 +198,7 @@ print("PASS: two registered deployers created same-name sandbox Linux accounts")
 # Force a later create step to fail after account, mapping, and unit creation;
 # the resources created by this attempt must be removed completely.
 rollback_name = "rollback-new"
-rollback_user = system_user_name_for_config(services[0].config, rollback_name)
+rollback_user = services[0].config.system_user_name(rollback_name)
 services[0].images.ensure_image_from_source = lambda *args: (_ for _ in ()).throw(RuntimeError("injected new-resource failure"))
 try:
     services[0].create(CreateRequest(name=rollback_name, image="busybox"))
@@ -217,7 +217,7 @@ print("PASS: failed creation reclaimed its new account, mappings, unit, and owne
 # must leave its pre-existing account, exact mappings, unit, and daemon untouched.
 service = services[0]
 name = "protected"
-username = system_user_name_for_config(service.config, name)
+username = service.config.system_user_name(name)
 user = service.userspace.ensure_user(username)
 subrange = service.userspace.allocate_subid_range(username)
 service._register_account_owner(name, user)
@@ -248,7 +248,7 @@ assert daemon.active and daemon.enabled
 print("PASS: failure rollback preserved existing account, mappings, unit, and active daemon")
 
 # Ownerless same-name account is rejected before any account or daemon operation.
-stranger_name = system_user_name_for_config(configs[0], "stranger")
+stranger_name = configs[0].system_user_name("stranger")
 stranger = services[0].userspace.ensure_user(stranger_name)
 try:
     services[0].create(CreateRequest(name="stranger", image="busybox"))

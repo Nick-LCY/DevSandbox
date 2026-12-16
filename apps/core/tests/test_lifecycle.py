@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 from pathlib import Path
@@ -82,7 +83,6 @@ def _metadata(name: str = "demo") -> SandboxMetadata:
 
 def test_bound_instance_system_user_name_fits_linux_limit_and_is_instance_scoped(tmp_path: Path) -> None:
     from sandbox_platform.config import PlatformConfig
-    from sandbox_platform.lifecycle import system_user_name_for_config
 
     first = PlatformConfig(
         home=tmp_path / "first", instance_id="1" * 30, deployer_uid=1001
@@ -91,14 +91,15 @@ def test_bound_instance_system_user_name_fits_linux_limit_and_is_instance_scoped
         home=tmp_path / "second", instance_id="2" * 30, deployer_uid=1002
     )
 
-    first_name = system_user_name_for_config(first, "shared")
-    second_name = system_user_name_for_config(second, "shared")
+    first_name = first.system_user_name("shared")
+    second_name = second.system_user_name("shared")
 
     assert len(first_name) <= 31
     assert len(second_name) <= 31
     assert first_name != second_name
     assert first_name.startswith(f"i{first.instance_id[:20]}-")
     assert second_name.startswith(f"i{second.instance_id[:20]}-")
+    assert first_name.endswith(hashlib.sha256(b"shared").hexdigest()[:9])
 
 
 def test_create_flow_has_seven_fixed_steps() -> None:
@@ -939,6 +940,34 @@ def test_ca_installed_before_daemon_start(service, create_daemon, monkeypatch):
     daemon.systemctl_retry.side_effect = lambda args: daemon._command(args[0])
     service.start("demo")
     assert daemon.calls == ["ca", "daemon-reload", "enable", "start", "socket", "inspect"]
+
+
+def test_owner_registration_failure_rolls_back_only_new_user(
+    service, new_user_daemon, monkeypatch
+) -> None:
+    """归属落盘失败时回收本次新建账号，保留既有账号。"""
+    from contextlib import nullcontext
+
+    class HostState:
+        def locked(self):
+            return nullcontext()
+
+        def read(self):
+            return {"sandboxes": {}, "networks": {}}
+
+        def write(self, state):
+            raise OSError("simulated ownership write failure")
+
+    service.host_state = HostState()  # type: ignore[assignment]
+    service.userspace.lookup_user.return_value = None
+    service.userspace.user_exists.return_value = True
+
+    with pytest.raises(LifecycleError, match="ownership write failure"):
+        service.create(CreateRequest(name="demo", image="busybox"))
+
+    service.userspace.remove_user.assert_called_once_with(
+        service.userspace.ensure_user.return_value
+    )
 
 
 def test_create_conflict_never_removes_competitor(service, create_daemon, monkeypatch):

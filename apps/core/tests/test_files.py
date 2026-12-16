@@ -301,6 +301,20 @@ def test_own_sandbox_home_is_rejected(
     assert "不允许注入" in message
 
 
+def test_bound_instance_home_from_other_instance_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """绑定实例家目录按全局账号格式发现，不依赖当前实例或旧前缀。"""
+    victim = tmp_path / "custom-homes" / "sandbox-user"
+    victim.mkdir(parents=True)
+    other_instance_user = "i" + "a" * 20 + "-" + "b" * 9
+    _install_fake_passwd(monkeypatch, {other_instance_user: str(victim)})
+    scope = SandboxHomeScope(user_prefix="legacy-prefix")
+
+    with pytest.raises(ValidationError, match="沙箱用户家目录"):
+        parse_file_declaration(f"{victim}/secret:/run/secret", home_scope=scope)
+
+
 def test_sandbox_home_outside_default_home_root_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -293,9 +293,9 @@ class PlatformConfig:
         return self.sandbox_dir(name) / "metadata.json"
 
     def system_user_name(self, sandbox_name: str) -> str:
-        """按实例和沙箱名生成不超过 32 字符的专属系统用户名。"""
+        """按实例和沙箱名生成系统用户名；绑定实例名不超过 Linux 的 31 字符限制。"""
         if self.instance_id:
-            sandbox_id = hashlib.sha256(sandbox_name.encode("utf-8")).hexdigest()[:10]
+            sandbox_id = hashlib.sha256(sandbox_name.encode("utf-8")).hexdigest()[:9]
             return f"i{self.instance_id[:20]}-{sandbox_id}"
         return f"{self.user_prefix}-{sandbox_name}"
 

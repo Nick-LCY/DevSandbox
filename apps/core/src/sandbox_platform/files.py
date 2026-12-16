@@ -81,8 +81,11 @@ class SandboxHomeScope:
     注入源不得落在**任何**沙箱用户家目录内（含本次目标沙箱自己的家目录）：
     那是沙箱账号的家，平台以特权身份把它复制进沙箱，等于替别人读了文件。
 
-    - ``user_prefix``：平台沙箱用户名前缀（取自配置的 ``user_prefix``），
-      沙箱用户的家目录名形如 ``<前缀>-<沙箱名>``；
+    - ``user_prefix``：未绑定实例的旧式沙箱用户名前缀；
+      绑定实例账号按全局格式识别，不受此前缀限制；
+    - 绑定实例的账号名为 ``i<20 位实例标识>-<9 位沙箱摘要>``。按此格式
+      扫描所有实例的账号，避免遗漏其他实例的家目录；
+    - 未绑定实例沿用 ``<前缀>-<沙箱名>`` 规则；
     - ``privilege``：宿主命令通道（读系统用户表用；``None`` 表示普通通道）；
     - ``strict``：**fail-closed** 开关。默认开启；任何探测失败（读不到系统
       用户表、家目录存在性判不出来）都直接拒绝，避免因受限家目录清单不全
@@ -117,8 +120,8 @@ def sandbox_user_homes(
 ) -> tuple[Path, ...]:
     """枚举宿主上平台沙箱用户的家目录（经 ``getent passwd``）。
 
-    - 只认系统用户名以 ``<前缀>-`` 开头的条目（沙箱用户的家目录名就是
-      ``<前缀>-<沙箱名>``）；
+    - 绑定实例账号按 ``i<20 位十六进制>-<9 位十六进制>`` 识别，覆盖所有
+      实例；未绑定实例账号按 ``<前缀>-`` 识别；
     - 家目录取系统用户表里的家目录字段，**不猜固定家目录根**：宿主把沙箱
       用户的家放在别处（``/srv/homes`` 等）同样覆盖得到；
     - 家目录必须真实存在：用户条目残留但目录已删的不算。
@@ -146,7 +149,9 @@ def sandbox_user_homes(
         if len(fields) < 6:
             continue
         name, home_raw = fields[0], fields[5]
-        if not name.startswith(prefix) or not home_raw:
+        if not home_raw or (
+            not _is_bound_sandbox_user(name) and not name.startswith(prefix)
+        ):
             continue
         key = normalize_host_path(home_raw)
         if key in seen:
@@ -156,6 +161,13 @@ def sandbox_user_homes(
             continue
         homes.append(Path(key))
     return tuple(homes)
+
+
+def _is_bound_sandbox_user(name: str) -> bool:
+    """识别全实例共享的绑定沙箱账号命名格式。"""
+    if len(name) != 31 or name[0] != "i" or name[21] != "-":
+        return False
+    return all(char in "0123456789abcdef" for char in name[1:21] + name[22:])
 
 
 def _host_argv(privilege: Privilege | None, argv: list[str]) -> list[str]:

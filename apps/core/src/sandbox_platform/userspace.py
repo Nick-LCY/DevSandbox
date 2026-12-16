@@ -14,6 +14,7 @@ import errno
 import fcntl
 import logging
 import os
+import re
 import shutil
 import stat
 import time
@@ -224,6 +225,8 @@ class UserSpaceManager:
         返回值里的 ``created`` 标记本次调用是否新建了用户：只有本次新建的用户
         才允许进回滚清单，否则回滚会误删用户本来就在用的账号。
         """
+        if not name or len(name) > 31 or not re.fullmatch(r"[a-z_][a-z0-9_-]*", name):
+            raise SandboxError(f"系统用户名非法：{name!r}")
         existing = self.lookup_user(name)
         if existing is not None:
             logger.info("系统用户已存在：%s（uid=%s）", name, existing.uid)

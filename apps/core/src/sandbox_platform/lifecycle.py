@@ -314,19 +314,6 @@ def validate_system_user_name(name: str) -> str:
     return name
 
 
-def system_user_name_for_config(config: PlatformConfig, sandbox_name: str) -> str:
-    """生成 Linux 支持长度内的实例沙箱账号名。"""
-    name = config.system_user_name(sandbox_name)
-    if len(name) <= MAX_SYSTEM_USER_LENGTH:
-        return name
-    if not config.instance_id or not name.startswith("i") or "-" not in name:
-        return name
-    # Keep the full instance discriminator and shorten the sandbox digest by one
-    # character. The complete instance prefix is required for host-wide uniqueness.
-    digest = name.rsplit("-", 1)[1]
-    return f"{name[:22]}{digest[:9]}"
-
-
 # ---------------------------------------------------------------- 服务实现
 class SandboxService:
     """沙箱生命周期服务（可复用模块，不依赖命令行）。"""
@@ -903,7 +890,7 @@ class SandboxService:
     def create(self, request: CreateRequest) -> CreateResult:
         """创建沙箱（固定 7 步，任一步失败回滚已完成步骤）。"""
         name = validate_sandbox_name(request.name)
-        system_user_name = system_user_name_for_config(self.config, name)
+        system_user_name = self.config.system_user_name(name)
         existing_user = self.userspace.lookup_user(system_user_name)
         if self.host_state is not None and existing_user is not None:
             self._preflight_account_owner(name, system_user_name, existing_user)
@@ -939,12 +926,14 @@ class SandboxService:
             if self.host_state is not None and existing_user is not None:
                 self._preflight_account_owner(name, system_user_name, existing_user)
             system_user = self.userspace.ensure_user(system_user_name)
+            if system_user.created:
+                # Register rollback before the ownership write: that write can fail
+                # after useradd succeeded, and only this attempt's new account is ours.
+                user_steps.append((current_step, self._rollback_user(system_user)))
+                user_steps.append((current_step, self._rollback_owner_record(name, system_user)))
+            daemon = self._daemon_for_user(system_user)
             if self.host_state is not None:
                 self._register_account_owner(name, system_user)
-            daemon = self._daemon_for_user(system_user)
-            if system_user.created:
-                user_steps.append((current_step, self._rollback_owner_record(name, system_user)))
-                user_steps.append((current_step, self._rollback_user(system_user)))
 
             # ② 登记子 UID/GID 段
             current_step = CREATE_STEP_NAMES[1]
