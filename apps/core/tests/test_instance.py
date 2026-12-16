@@ -58,9 +58,10 @@ def test_private_identity_anchor_rejects_different_instance(monkeypatch: pytest.
     config.service_home.mkdir()
     monkeypatch.setattr(instance, "_account", lambda uid, role: account)
     monkeypatch.setattr(instance, "_json_file", lambda path, private: {"instance_id": "2" * 30})
+    monkeypatch.setattr(instance, "_verify_account_binding_group", lambda *args: None)
     monkeypatch.setattr(Path, "lstat", lambda self: SimpleNamespace(st_uid=0, st_mode=0o40711))
     with pytest.raises(ConfigError, match="身份锚点不匹配"):
-        instance._verify_binding(config, 1300)
+        instance._verify_binding(config, 1300, "spb" + "a" * 30)
 
 
 def test_concurrent_registration_keeps_distinct_persisted_ports(
@@ -93,6 +94,7 @@ def test_concurrent_registration_keeps_distinct_persisted_ports(
     monkeypatch.setattr(instance, "_account", fake_account)
     monkeypatch.setattr(instance.pwd, "getpwuid", lambda uid: fake_account(uid, "服务" if uid >= 1300 else "部署者"))
     monkeypatch.setattr(instance, "_check_service_privileges", lambda uid, account: None)
+    monkeypatch.setattr(instance, "_create_account_binding_group", lambda name, deployer, service: None)
     monkeypatch.setattr(instance, "_secure_directory", lambda path, mode: Path(path).mkdir(parents=True, exist_ok=True))
     monkeypatch.setattr(instance, "_ensure_root_parent_chain", lambda path: Path(path).mkdir(parents=True, exist_ok=True))
     original_fstat = instance.os.fstat
@@ -136,6 +138,49 @@ def test_concurrent_registration_keeps_distinct_persisted_ports(
     assert {item["proxy_port"] for item in persisted} == {first.proxy_port, second.proxy_port}
 
 
+def test_binding_group_requires_explicit_membership(monkeypatch: pytest.MonkeyPatch) -> None:
+    deployer = SimpleNamespace(pw_name="deploy", pw_gid=1200)
+    service = SimpleNamespace(pw_name="service", pw_gid=1300)
+    monkeypatch.setattr(instance.grp, "getgrnam", lambda name: SimpleNamespace(gr_mem=["deploy"], gr_gid=1400))
+    with pytest.raises(ConfigError, match="显式"):
+        instance._verify_account_binding_group("spb" + "a" * 29, deployer, service)
+
+
+def test_registration_failure_removes_marker_and_partial_instance(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "instance"
+    state = tmp_path / "state"
+    service_home = home / "console"
+    deployer = SimpleNamespace(pw_uid=1200, pw_name="deploy", pw_gid=1200, pw_dir=str(tmp_path / "deploy"))
+    service = SimpleNamespace(pw_uid=1300, pw_name="service", pw_gid=1300, pw_dir=str(service_home))
+    removed: list[str] = []
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "_account", lambda uid, role: deployer if role == "部署者" else service)
+    monkeypatch.setattr(instance, "_check_service_privileges", lambda uid, account: None)
+    monkeypatch.setattr(instance, "_create_account_binding_group", lambda name, deployer, service: None)
+    monkeypatch.setattr(instance, "_remove_account_binding_group", lambda name, deployer, service: removed.append(name))
+    monkeypatch.setattr(instance, "_secure_directory", lambda path, mode: Path(path).mkdir(parents=True, exist_ok=True))
+    monkeypatch.setattr(instance, "_ensure_root_parent_chain", lambda path: Path(path).mkdir(parents=True, exist_ok=True))
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", state)
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_port_available", lambda port: True)
+    monkeypatch.setattr(instance.os, "chown", lambda *args: None)
+
+    def fail_private_record(path: Path, value: dict[str, object], mode: int) -> None:
+        if path.parent.name == instance.REGISTRY_DIRNAME:
+            raise OSError("simulated registry write failure")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value), encoding="utf-8")
+        path.chmod(mode)
+
+    monkeypatch.setattr(instance, "_write_json", fail_private_record)
+    with pytest.raises(OSError, match="simulated"):
+        instance.register_instance(deployer_uid=1200, service_uid=1300, home=home, host_state=state)
+    assert not home.exists()
+    assert len(removed) == 1 and removed[0].startswith("spb")
+
+
 def test_service_account_in_docker_group_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     account = SimpleNamespace(pw_uid=1300, pw_name="svc", pw_gid=44)
     monkeypatch.setattr(instance.os, "getgrouplist", lambda name, gid: [44])
@@ -173,6 +218,7 @@ def test_instance_anchor_and_service_home_are_not_preclaimed(
     monkeypatch.setattr(instance, "_account", lambda uid, role: account)
     monkeypatch.setattr(instance.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_dir=str(service_home)))
     monkeypatch.setattr(instance, "_check_service_privileges", lambda uid, account: None)
+    monkeypatch.setattr(instance, "_create_account_binding_group", lambda name, deployer, service: None)
     monkeypatch.setattr(instance, "_secure_directory", lambda path, mode: Path(path).mkdir(parents=True, exist_ok=True))
     monkeypatch.setattr(instance, "_ensure_root_parent_chain", lambda path: Path(path).mkdir(parents=True, exist_ok=True))
     monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", tmp_path / "state")
@@ -204,6 +250,7 @@ def test_existing_home_cannot_be_claimed(monkeypatch: pytest.MonkeyPatch, tmp_pa
     monkeypatch.setattr(instance, "_account", lambda uid, role: account)
     monkeypatch.setattr(instance.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_dir=str(service_home)))
     monkeypatch.setattr(instance, "_check_service_privileges", lambda uid, account: None)
+    monkeypatch.setattr(instance, "_create_account_binding_group", lambda name, deployer, service: None)
     monkeypatch.setattr(instance, "_secure_directory", lambda path, mode: Path(path).mkdir(parents=True, exist_ok=True))
     monkeypatch.setattr(instance, "_ensure_root_parent_chain", lambda path: Path(path).mkdir(parents=True, exist_ok=True))
     monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", tmp_path / "state")

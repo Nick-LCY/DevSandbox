@@ -237,6 +237,33 @@ for cfg, pair in zip(registered, pairs):
     result = command(["runuser", "-u", service_name, "--", sys.executable, "-c", code, str(source_root)])
     assert result.stdout.strip() == cfg.instance_id
 
+# Deleting and recreating the service and deployer preserves their UIDs and
+# homes but removes explicit marker-group membership. Root instance state stays.
+_, service_uid, _, service_name = pairs[0]
+service_home = str(registered[0].service_home)
+command(["userdel", service_name])
+command(["useradd", "--uid", str(service_uid), "--user-group", "--no-create-home", "--home-dir", service_home,
+         "--shell", "/usr/sbin/nologin", service_name])
+try:
+    instance.load_instance(service_uid)
+except ConfigError:
+    pass
+else:
+    raise AssertionError("recreated service UID/name/home reclaimed its instance")
+print("PASS: recreated service UID/name/home rejected by helper identity verification")
+
+deployer_uid, _, deployer_name, _ = pairs[1]
+command(["userdel", deployer_name])
+command(["useradd", "--uid", str(deployer_uid), "--no-create-home", "--home-dir", f"/home/{deployer_name}",
+         "--shell", "/usr/sbin/nologin", deployer_name])
+try:
+    instance.load_instance(registered[1].service_uid)
+except ConfigError:
+    pass
+else:
+    raise AssertionError("recreated deployer with retained UID and home reclaimed its instance")
+print("PASS: recreated deployer UID/name/home rejected by helper identity verification")
+
 print("PASS: two isolated instances registered for distinct UIDs")
 print("PASS: console/proxy conflicts allocated distinct persisted ports")
 print("PASS: low-privilege service accounts and explicit root-only registration")

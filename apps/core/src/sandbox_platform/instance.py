@@ -13,6 +13,7 @@ import pwd
 import secrets
 import socket
 import stat
+import subprocess
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -154,7 +155,7 @@ def _write_json(path: Path, value: dict[str, object], mode: int) -> None:
             pass
 
 
-def _identity_anchor(config: PlatformConfig) -> dict[str, object]:
+def _identity_anchor(config: PlatformConfig, binding_group: str) -> dict[str, object]:
     return {
         "format": 1,
         "instance_id": config.instance_id,
@@ -162,7 +163,47 @@ def _identity_anchor(config: PlatformConfig) -> dict[str, object]:
         "service_uid": config.service_uid,
         "home": str(config.home),
         "service_home": str(config.service_home),
+        "account_binding_group": binding_group,
     }
+
+
+def _create_account_binding_group(name: str, deployer: pwd.struct_passwd, service: pwd.struct_passwd) -> None:
+    """Create a no-privilege group with explicit, removable account memberships."""
+    created = False
+    try:
+        subprocess.run(["groupadd", "--system", name], check=True, capture_output=True, text=True)
+        created = True
+        subprocess.run(["usermod", "--append", "--groups", name, deployer.pw_name], check=True, capture_output=True, text=True)
+        subprocess.run(["usermod", "--append", "--groups", name, service.pw_name], check=True, capture_output=True, text=True)
+        _verify_account_binding_group(name, deployer, service)
+    except (OSError, subprocess.CalledProcessError, ConfigError) as exc:
+        if created:
+            _remove_account_binding_group(name, deployer, service)
+        raise ConfigError(f"无法创建实例账号世代绑定组 {name!r}: {exc}") from exc
+
+
+def _remove_account_binding_group(name: str, deployer: pwd.struct_passwd, service: pwd.struct_passwd) -> None:
+    """Best-effort rollback of explicit memberships and the private marker group."""
+    for account in (deployer, service):
+        try:
+            subprocess.run(["gpasswd", "--delete", account.pw_name, name], check=False, capture_output=True, text=True)
+        except OSError:
+            pass
+    try:
+        subprocess.run(["groupdel", name], check=False, capture_output=True, text=True)
+    except OSError:
+        pass
+
+
+def _verify_account_binding_group(name: str, deployer: pwd.struct_passwd, service: pwd.struct_passwd) -> None:
+    try:
+        marker = grp.getgrnam(name)
+    except KeyError:
+        raise ConfigError(f"实例账号世代绑定组不存在：{name}") from None
+    members = set(marker.gr_mem)
+    expected = {deployer.pw_name, service.pw_name}
+    if members != expected or marker.gr_gid in {deployer.pw_gid, service.pw_gid}:
+        raise ConfigError("部署者与服务账号没有唯一、显式的实例世代组成员关系")
 
 
 def _port_available(port: int) -> bool:
@@ -207,6 +248,13 @@ def _public_config(config: PlatformConfig) -> dict[str, object]:
             data[key] = str(value)
     data["proxy_registries"] = list(config.proxy_registries)
     return {"format": 1, "config": data}
+
+
+def _binding_group_from_public(value: dict[str, object]) -> str:
+    name = value.get("account_binding_group")
+    if not isinstance(name, str) or not name.startswith("spb") or len(name) != 32:
+        raise ConfigError("公开实例描述缺少有效账号世代绑定组")
+    return name
 
 
 def _config_from_public(value: dict[str, object]) -> PlatformConfig:
@@ -293,29 +341,54 @@ def register_instance(
             raise ConfigError("实例服务目录与服务账号家目录不一致")
         if config.home.exists():
             raise ConfigError(f"实例数据目录已存在，拒绝接管：{config.home}")
-        config.home.mkdir(parents=True, mode=0o711)
-        os.chown(config.home, 0, 0)
-        os.chmod(config.home, 0o711)
-        config.service_home.mkdir(mode=0o700)
-        os.chown(config.service_home, service_uid, service.pw_gid)
-        os.chmod(config.service_home, 0o700)
-        anchor = _identity_anchor(config)
-        _write_json(config.home / ANCHOR_NAME, anchor, 0o644)
-        record = {**anchor, "console_port": selected_console, "proxy_port": selected_proxy}
-        _write_json(state / REGISTRY_DIRNAME / f"{instance_id}.json", record, 0o600)
-        _secure_directory(state / PUBLIC_DIRNAME, 0o755)
-        _write_json(state / PUBLIC_DIRNAME / f"{service_uid}.json", _public_config(config), 0o644)
-        return config
+        public_path = state / PUBLIC_DIRNAME / f"{service_uid}.json"
+        if public_path.exists():
+            raise ConfigError(f"服务 UID 已有公开实例描述，拒绝覆盖：{service_uid}")
+        binding_group = f"spb{instance_id[:29]}"
+        deployer = _account(deployer_uid, "部署者")
+        _create_account_binding_group(binding_group, deployer, service)
+        registry_path = state / REGISTRY_DIRNAME / f"{instance_id}.json"
+        home_created = False
+        try:
+            config.home.mkdir(parents=True, mode=0o711)
+            home_created = True
+            os.chown(config.home, 0, 0)
+            os.chmod(config.home, 0o711)
+            config.service_home.mkdir(mode=0o700)
+            os.chown(config.service_home, service_uid, service.pw_gid)
+            os.chmod(config.service_home, 0o700)
+            anchor = _identity_anchor(config, binding_group)
+            _write_json(config.home / ANCHOR_NAME, anchor, 0o644)
+            record = {**anchor, "console_port": selected_console, "proxy_port": selected_proxy}
+            _write_json(registry_path, record, 0o600)
+            _secure_directory(state / PUBLIC_DIRNAME, 0o755)
+            _write_json(public_path, {**_public_config(config), "account_binding_group": binding_group}, 0o644)
+            return config
+        except BaseException:
+            for path in (public_path, registry_path, config.home / ANCHOR_NAME):
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+            if home_created:
+                import shutil
+                shutil.rmtree(config.home, ignore_errors=True)
+            _remove_account_binding_group(binding_group, deployer, service)
+            raise
 
 
-def _verify_binding(config: PlatformConfig, service_uid: int) -> None:
+def _verify_binding(config: PlatformConfig, service_uid: int, binding_group: str) -> None:
     if service_uid == 0:
         raise ConfigError("控制台服务不能以 root 身份运行")
     if config.service_uid != service_uid or not config.instance_id:
         raise ConfigError("当前服务 UID 与实例绑定不一致")
     service = _account(service_uid, "服务")
+    deployer = _account(int(config.deployer_uid), "部署者")
     if service.pw_dir != str(config.service_home):
         raise ConfigError("当前服务账号家目录与实例身份不一致")
+    if not binding_group:
+        raise ConfigError("实例注册缺少账号世代绑定组")
+    _verify_account_binding_group(binding_group, deployer, service)
     anchor_path = config.home / ANCHOR_NAME
     cursor = config.home
     while True:
@@ -330,7 +403,7 @@ def _verify_binding(config: PlatformConfig, service_uid: int) -> None:
             break
         cursor = cursor.parent
     anchor = _json_file(anchor_path, private=False)
-    expected = _identity_anchor(config)
+    expected = _identity_anchor(config, binding_group)
     if anchor != expected:
         raise ConfigError("实例主目录身份锚点不匹配，拒绝认领")
     info = config.home.lstat()
@@ -363,6 +436,9 @@ def load_instance(service_uid: int) -> PlatformConfig:
         raise ConfigError("公开实例描述的宿主状态路径与 root 注册不一致")
     if record.get("instance_id") != config.instance_id:
         raise ConfigError("私有注册与公开实例描述不匹配")
+    binding_group = _binding_group_from_public(_json_file(config_path, private=False))
+    if record.get("account_binding_group") != binding_group:
+        raise ConfigError("实例账号世代组与 root 私有注册不匹配")
     if record.get("console_port") != config.console_port or record.get("proxy_port") != config.proxy_port:
         raise ConfigError("实例端口与 root 私有注册不匹配")
     for key in ("deployer_uid", "service_uid", "home", "service_home"):
@@ -373,7 +449,7 @@ def load_instance(service_uid: int) -> PlatformConfig:
             expected = str(expected)
         if record.get(key) != expected:
             raise ConfigError(f"实例私有绑定字段不匹配：{key}")
-    _verify_binding(config, service_uid)
+    _verify_binding(config, service_uid, binding_group)
     _check_service_privileges(service_uid, _account(service_uid, "服务"))
     return config
 
@@ -382,10 +458,11 @@ def service_config() -> PlatformConfig:
     """服务账号按自身 UID 读取 root 发布的无敏感公开配置。"""
     service_uid = os.geteuid()
     config_path = DEFAULT_HOST_STATE / PUBLIC_DIRNAME / f"{service_uid}.json"
-    config = _config_from_public(_json_file(config_path, private=False))
+    public_value = _json_file(config_path, private=False)
+    config = _config_from_public(public_value)
     config.validate()
     if config.service_uid != service_uid:
         raise ConfigError("公开实例配置与当前服务 UID 不匹配")
-    _verify_binding(config, service_uid)
+    _verify_binding(config, service_uid, _binding_group_from_public(public_value))
     _check_service_privileges(service_uid, _account(service_uid, "服务"))
     return config
