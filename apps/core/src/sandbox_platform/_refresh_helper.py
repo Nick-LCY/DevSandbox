@@ -67,6 +67,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import pwd
 import stat
 import sys
 import tempfile
@@ -131,6 +132,7 @@ class Request:
     staged_ino: int
     uid: int
     gid: int
+    deployer_uid: int | None
     #: 受限根的**词法**形态（归一化后的绝对路径）
     forbidden_roots: tuple[str, ...]
     #: 受限根的**实际**形态（``realpath`` 解析后）——与词法根一起对照
@@ -279,6 +281,13 @@ def _parse_request(payload: dict) -> Request:
         raise HelperError(CODE_INTERNAL, "bad_payload")
     uid = need_int("uid")
     gid = need_int("gid")
+    deployer_uid = payload.get("deployer_uid")
+    if deployer_uid is not None and (
+        isinstance(deployer_uid, bool)
+        or not isinstance(deployer_uid, int)
+        or deployer_uid < 1
+    ):
+        raise HelperError(CODE_INTERNAL, "bad_payload")
     if uid == 0 or gid == 0:
         # 沙箱用户永远不是 root：把写入降到 root 等于没降权
         raise HelperError(CODE_INTERNAL, "bad_payload")
@@ -316,6 +325,7 @@ def _parse_request(payload: dict) -> Request:
         staged_ino=need_int("staged_ino"),
         uid=uid,
         gid=gid,
+        deployer_uid=deployer_uid,
         forbidden_roots=tuple(roots),
         forbidden_roots_actual=tuple(actual_roots),
         spool_root=spool_root,
@@ -500,6 +510,76 @@ def _scan_directory(
     after = os.fstat(dir_fd)
     if (after.st_mtime_ns, after.st_size, after.st_nlink) != before:
         raise HelperError(CODE_SOURCE_UNSAFE, "source_unstable")
+
+
+def _read_source_as_deployer(request: Request, spool) -> list[Entry]:
+    """在独立子进程中以部署者 UID 与补充组完整读取源树。"""
+    uid = request.deployer_uid
+    if uid is None:
+        if os.geteuid() == 0:
+            raise HelperError(CODE_SOURCE_UNSAFE, "deployer_identity_missing")
+        return _read_source(request, spool)
+    try:
+        account = pwd.getpwuid(uid)
+        groups = os.getgrouplist(account.pw_name, account.pw_gid)
+    except (KeyError, OSError):
+        raise HelperError(CODE_SOURCE_UNSAFE, "deployer_identity_missing") from None
+    read_fd, write_fd = os.pipe()
+    try:
+        pid = os.fork()
+    except OSError:
+        os.close(read_fd)
+        os.close(write_fd)
+        raise HelperError(CODE_SOURCE_UNSAFE, "source_worker_failed") from None
+    if pid == 0:  # pragma: no cover - child branch
+        os.close(read_fd)
+        try:
+            if os.geteuid() == 0:
+                os.setgroups(groups)
+                os.setgid(account.pw_gid)
+                os.setuid(uid)
+            entries = _read_source(request, spool)
+            raw = json.dumps(
+                {"ok": True, "entries": [entry.__dict__ for entry in entries]}
+            ).encode()
+            os.write(write_fd, raw)
+            os._exit(0)
+        except HelperError as exc:
+            os.write(
+                write_fd,
+                json.dumps(
+                    {"ok": False, "code": exc.code, "reason": exc.reason}
+                ).encode(),
+            )
+            os._exit(1)
+        except BaseException:
+            os.write(
+                write_fd, b'{"ok":false,"code":"SOURCE_UNSAFE","reason":"unreadable"}'
+            )
+            os._exit(1)
+    os.close(write_fd)
+    chunks: list[bytes] = []
+    try:
+        while True:
+            chunk = os.read(read_fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(read_fd)
+    _, status = os.waitpid(pid, 0)
+    try:
+        result = json.loads(b"".join(chunks))
+    except (ValueError, UnicodeDecodeError):
+        raise HelperError(CODE_SOURCE_UNSAFE, "source_worker_failed") from None
+    if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0 or not result.get("ok"):
+        raise HelperError(
+            result.get("code", CODE_SOURCE_UNSAFE), result.get("reason", "unreadable")
+        )
+    try:
+        return [Entry(**item) for item in result["entries"]]
+    except (KeyError, TypeError):
+        raise HelperError(CODE_SOURCE_UNSAFE, "source_worker_failed") from None
 
 
 def _read_source(request: Request, spool) -> list[Entry]:
@@ -1041,7 +1121,9 @@ def _emit(code: str, reason: str | None = None) -> int:
         payload["reason"] = reason
     try:
         sys.stdout.write(
-            json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+            json.dumps(
+                payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            )
             + "\n"
         )
         sys.stdout.flush()
@@ -1076,7 +1158,7 @@ def _run(argv: list[str]) -> int:
         return _emit(CODE_INTERNAL, "spool_failed")
     try:
         try:
-            manifest = _read_source(request, spool)
+            manifest = _read_source_as_deployer(request, spool)
         except HelperError as exc:
             return _emit(exc.code, exc.reason)
         except Exception:

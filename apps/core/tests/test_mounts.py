@@ -128,6 +128,55 @@ def test_user_mount_role_default() -> None:
     assert MountSpec("/tmp", "/data").role == "user"
 
 
+def test_mount_access_check_uses_sandbox_identity_callback(tmp_path: Path) -> None:
+    """直接挂载可按沙箱用户实际访问能力接受或拒绝。"""
+    host = tmp_path / "data"
+    host.mkdir()
+    calls: list[tuple[str, bool]] = []
+    accepted = parse_mount_declaration(
+        f"{host}:/data",
+        access_check=lambda path, read_only: calls.append((path, read_only)) or True,
+    )
+    assert accepted.host_path == str(host.resolve())
+    assert calls == [(str(host.resolve()), False)]
+    with pytest.raises(ValidationError, match="沙箱用户无权访问"):
+        parse_mount_declaration(
+            f"{host}:/data:ro", access_check=lambda _path, _read_only: False
+        )
+
+
+def test_mount_access_check_receives_read_only_and_write_intent(
+    tmp_path: Path,
+) -> None:
+    host = tmp_path / "file"
+    host.write_text("x", encoding="utf-8")
+    received: list[tuple[str, bool]] = []
+    parse_mount_declaration(
+        f"{host}:/ro:ro",
+        access_check=lambda path, read_only: received.append((path, read_only)) or True,
+    )
+    parse_mount_declaration(
+        f"{host}:/rw:rw",
+        access_check=lambda path, read_only: received.append((path, read_only)) or True,
+    )
+    assert received == [(str(host.resolve()), True), (str(host.resolve()), False)]
+
+
+def test_mount_real_path_into_sensitive_root_is_rejected(tmp_path: Path) -> None:
+    """中间符号链接解析到敏感目录时拒绝挂载。"""
+    protected = tmp_path / "protected"
+    protected.mkdir()
+    target = protected / "data"
+    target.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(protected, target_is_directory=True)
+    with pytest.raises(ValidationError, match="敏感清单"):
+        parse_mount_declaration(
+            f"{alias / 'data'}:/data",
+            extra_forbidden=[protected],
+        )
+
+
 def test_sensitive_host_path_bypassed_by_dotdot_rejected() -> None:
     """``..`` 绕不过敏感清单：先归一化再比对。
 

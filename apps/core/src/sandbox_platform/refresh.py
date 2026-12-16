@@ -233,10 +233,12 @@ class InjectionRefresher:
         self._check_matches_files(metadata, record)
         user = self._resolve_user(metadata)
         self._check_running(metadata)
+        self._check_actual_mount(metadata, record)
         home_scope = SandboxHomeScope(
             user_prefix=self.config.user_prefix,
             privilege=self.privilege,
             strict=True,
+            deployer_uid=getattr(self.config, "deployer_uid", None),
         )
         kind = injection_kind_of(self._probe_source(record, home_scope))
         if kind != record.kind:
@@ -284,6 +286,28 @@ class InjectionRefresher:
             ):
                 return
         raise RefreshError(MSG_ENTRY_MISMATCH, reason=REASON_NOT_FOUND)
+
+    def _check_actual_mount(
+        self, metadata: SandboxMetadata, record: InjectionRecord
+    ) -> None:
+        """确认容器实际挂载与注入记录及 files 清单一致。"""
+        if self.runtime is None:
+            raise RefreshError(MSG_INTERNAL, reason=REASON_INTERNAL)
+        daemon = self.runtime.daemon_for(metadata.name)
+        mounts = daemon.container_mounts(metadata.container_name)
+        if mounts is None or not any(
+            item.get("Type") == "bind"
+            and item.get("Source") == record.staged_path
+            and item.get("Destination") == record.container_path
+            and item.get("RW") is False
+            for item in mounts
+        ):
+            logger.warning(
+                "注入记录与容器实际挂载不一致（沙箱 %s，条目 %s）",
+                metadata.name,
+                record.entry_id,
+            )
+            raise RefreshError(MSG_ENTRY_MISMATCH, reason=REASON_NOT_FOUND)
 
     def _resolve_user(self, metadata: SandboxMetadata) -> SystemUser:
         """现查沙箱系统用户（uid / gid 一律现查，不信元数据里的旧值）。"""
@@ -357,9 +381,7 @@ class InjectionRefresher:
         spool_root = self._make_spool_root()
         job_id = new_job_id()
         try:
-            self._invoke_helper(
-                metadata, record, user, home_scope, spool_root, job_id
-            )
+            self._invoke_helper(metadata, record, user, home_scope, spool_root, job_id)
         except RefreshError as exc:
             if exc.hold_lock:
                 # 可能仍有**本次执行**的写者在跑：标记本次执行 + 暂存路径，
@@ -399,6 +421,7 @@ class InjectionRefresher:
             "staged_ino": record.ino,
             "uid": user.uid,
             "gid": user.gid,
+            "deployer_uid": getattr(self.config, "deployer_uid", None),
             "forbidden_roots": list(forbidden),
             "spool_root": "",
         }
@@ -459,9 +482,7 @@ class InjectionRefresher:
                 result.returncode,
                 code,
             )
-            raise RefreshError(
-                MSG_INTERNAL, reason=REASON_INTERNAL, hold_lock=True
-            )
+            raise RefreshError(MSG_INTERNAL, reason=REASON_INTERNAL, hold_lock=True)
         if code == "OK":
             return
         logger.warning(
@@ -541,9 +562,7 @@ def remove_spool_root(spool_root: Path | str) -> bool:
         return False
 
 
-def _cmdline_has_helper_job(
-    cmdline: bytes, helper: bytes, token: bytes
-) -> bool:
+def _cmdline_has_helper_job(cmdline: bytes, helper: bytes, token: bytes) -> bool:
     """cmdline 是否是**本次执行**的 helper（脚本实参 + ``--job-id`` 令牌）。
 
     按 NUL 切成实参数组：脚本路径必须是**独立的一个实参**，紧跟着

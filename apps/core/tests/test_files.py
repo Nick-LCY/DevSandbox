@@ -154,9 +154,7 @@ def test_duplicate_host_path_rejected(tmp_path: Path) -> None:
 def test_duplicate_container_path_rejected(tmp_path: Path) -> None:
     """同一容器内路径不得声明两遍。"""
     with pytest.raises(ValidationError) as excinfo:
-        parse_file_declarations(
-            [f"{tmp_path}/a:/run/key", f"{tmp_path}/b:/run/key"]
-        )
+        parse_file_declarations([f"{tmp_path}/a:/run/key", f"{tmp_path}/b:/run/key"])
     assert "容器内路径重复声明" in str(excinfo.value)
 
 
@@ -169,9 +167,7 @@ def test_empty_declaration_rejected() -> None:
 
 def test_multiple_declarations_parsed(tmp_path: Path) -> None:
     """多条声明按声明顺序解析。"""
-    specs = parse_file_declarations(
-        [f"{tmp_path}/a:/run/a", f"{tmp_path}/b:/run/b"]
-    )
+    specs = parse_file_declarations([f"{tmp_path}/a:/run/a", f"{tmp_path}/b:/run/b"])
     assert [spec.container_path for spec in specs] == ["/run/a", "/run/b"]
 
 
@@ -183,6 +179,38 @@ def test_staged_path_layout(tmp_path: Path) -> None:
     assert staged_path(home, 1, "/data/key") == home / ".sandbox-files" / "1-key"
     # 原件名取不到时兜底为 file
     assert staged_path(home, 2, "/") == home / ".sandbox-files" / "2-file"
+
+
+def test_stage_copy_uses_deployer_identity_and_preserves_source(tmp_path: Path) -> None:
+    """非 root 下以部署者身份复制，原件内容与权限保持不变。"""
+    import os
+
+    from sandbox_platform.files import FileSpec, stage_file_copies_detailed
+    from sandbox_platform.userspace import SystemUser
+
+    source = tmp_path / "source.txt"
+    source.write_text("deployment source", encoding="utf-8")
+    source.chmod(0o640)
+    before = source.stat()
+    home = tmp_path / "sandbox-home"
+    home.mkdir()
+    user = SystemUser("sandbox-test", os.getuid(), os.getgid(), home)
+    staged = stage_file_copies_detailed(
+        [FileSpec(str(source), "/run/source")],
+        user=user,
+        privilege=Privilege(enabled=False),
+        deployer_uid=os.getuid(),
+    )[0]
+    after = source.stat()
+    assert (
+        Path(staged.mount.host_path).read_text(encoding="utf-8") == "deployment source"
+    )
+    assert (after.st_uid, after.st_gid, after.st_mode, after.st_mtime_ns) == (
+        before.st_uid,
+        before.st_gid,
+        before.st_mode,
+        before.st_mtime_ns,
+    )
 
 
 # ---------------------------------------------------------------- 注入源的可见范围

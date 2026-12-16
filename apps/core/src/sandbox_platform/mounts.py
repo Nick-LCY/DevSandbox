@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -137,7 +137,9 @@ def validate_host_path_shape(raw: str, forbidden: tuple[str, ...]) -> Path:
     if not raw.startswith("/"):
         raise ValidationError(f"挂载的宿主路径必须是绝对路径：{raw}")
     if "," in raw:
-        raise ValidationError(f"挂载路径不得包含逗号（Docker 挂载参数以逗号分段）：{raw}")
+        raise ValidationError(
+            f"挂载路径不得包含逗号（Docker 挂载参数以逗号分段）：{raw}"
+        )
     path = Path(normalize_host_path(raw))
     reject_sensitive_host_path(path, forbidden)
     return path
@@ -157,6 +159,7 @@ def parse_mount_declaration(
     declaration: str,
     *,
     extra_forbidden: Iterable[str | Path] = (),
+    access_check: Callable[[str, bool], bool] | None = None,
 ) -> MountSpec:
     """解析单条 ``--mount`` 声明。
 
@@ -182,11 +185,21 @@ def parse_mount_declaration(
     if not container_raw.startswith("/"):
         raise ValidationError(f"挂载的容器内路径必须是绝对路径：{declaration}")
     if "," in container_raw:
-        raise ValidationError(f"挂载路径不得包含逗号（Docker 挂载参数以逗号分段）：{declaration}")
+        raise ValidationError(
+            f"挂载路径不得包含逗号（Docker 挂载参数以逗号分段）：{declaration}"
+        )
     if mode not in ("", "ro", "rw"):
         raise ValidationError(f"挂载声明只支持 ro / rw 读写标记：{declaration}")
 
     host_path = _validate_host_path(host_raw, forbidden)
+    try:
+        real_path = host_path.resolve(strict=True)
+    except OSError as exc:
+        raise ValidationError(f"无法解析挂载宿主路径真实位置：{host_path}") from exc
+    reject_sensitive_host_path(real_path, forbidden)
+    if access_check is not None and not access_check(str(real_path), mode == "ro"):
+        raise ValidationError(f"宿主路径对沙箱用户无权访问：{real_path}")
+    host_path = real_path
     return MountSpec(
         host_path=str(host_path),
         container_path=normalize_host_path(container_raw),
@@ -198,12 +211,15 @@ def parse_mounts(
     declarations: list[str] | tuple[str, ...] | None,
     *,
     extra_forbidden: Iterable[str | Path] = (),
+    access_check: Callable[[str, bool], bool] | None = None,
 ) -> list[MountSpec]:
     """解析多条挂载声明并做整体校验。"""
     specs: list[MountSpec] = []
     seen_container: dict[str, str] = {}
     for declaration in declarations or ():
-        spec = parse_mount_declaration(declaration, extra_forbidden=extra_forbidden)
+        spec = parse_mount_declaration(
+            declaration, extra_forbidden=extra_forbidden, access_check=access_check
+        )
         if spec.container_path in seen_container:
             raise ValidationError(
                 f"容器内路径重复声明：{spec.container_path}"

@@ -93,6 +93,8 @@ def _fake_running_container(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         daemon_module.UserDaemon, "container_running", lambda self, name: True
     )
+    # 编排单测不运行 Docker inspect；实际绑定核验由专门测试覆盖。
+    monkeypatch.setattr(refresh_module.InjectionRefresher, "_check_actual_mount", lambda *args: None)
 
 
 def _write_metadata(
@@ -331,6 +333,39 @@ def test_refresh_requires_running_container(
         service.refresh_injection("stopped", metadata.injections[0].entry_id)
     assert excinfo.value.reason == refresh_module.REASON_PRECHECK
     assert "未运行" in str(excinfo.value)
+
+
+def test_refresh_rejects_actual_mount_mismatch(
+    service: SandboxService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """容器实际绑定与记录不一致时拒绝刷新。"""
+    _plain_privilege(service)
+    monkeypatch.setattr(
+        daemon_module.UserDaemon, "container_running", lambda self, name: True
+    )
+    source = tmp_path / "src.txt"
+    staged = tmp_path / "staged.txt"
+    source.write_text("x", encoding="utf-8")
+    staged.write_text("y", encoding="utf-8")
+    metadata = _write_metadata(
+        service, "wrongbind", source=source, staged=staged, home=tmp_path
+    )
+    monkeypatch.setattr(
+        daemon_module.UserDaemon,
+        "container_mounts",
+        lambda self, name: [
+            {
+                "Type": "bind",
+                "Source": str(tmp_path / "other"),
+                "Destination": CONTAINER_PATH,
+                "RW": False,
+            }
+        ],
+    )
+    with pytest.raises(RefreshError) as excinfo:
+        service.refresh_injection("wrongbind", metadata.injections[0].entry_id)
+    assert excinfo.value.reason == refresh_module.REASON_NOT_FOUND
+    assert staged.read_text(encoding="utf-8") == "y"
 
 
 def test_refresh_rejects_entry_not_matching_files(

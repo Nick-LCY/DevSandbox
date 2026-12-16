@@ -314,6 +314,21 @@ class UserDaemon:
             return None
         return result.stdout.strip() or None
 
+    def container_mounts(self, name: str) -> list[dict[str, object]] | None:
+        """读取容器实际挂载信息；查询失败返回 ``None``。"""
+        result = self.docker(
+            ["inspect", "--format", "{{json .Mounts}}", name], check=False
+        )
+        if not result.ok:
+            return None
+        try:
+            mounts = json.loads(result.stdout.strip())
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(mounts, list) or any(not isinstance(item, dict) for item in mounts):
+            return None
+        return mounts
+
     def container_running(self, name: str) -> bool:
         """容器是否在运行。"""
         result = self.docker(["inspect", "--format", "{{.State.Running}}", name], check=False)
@@ -489,17 +504,23 @@ class UserDaemon:
             start_new_session=True,
         )
 
-    def can_access_path(self, path: str | Path) -> bool:
-        """该用户能否穿过并读取指定宿主路径。
+    def can_access_path(self, path: str | Path, read_only: bool = False) -> bool:
+        """检查沙箱用户对真实宿主路径所需的访问权限。
 
-        免 root 守护进程以沙箱用户身份运行，用户声明的宿主路径若对沙箱用户不可见，
-        容器启动会直接失败；这里提前判定，给出可读的错误提示。
+        文件需要读权限，目录需要读与搜索权限；可写挂载还需写权限。
         """
-        readable = self.run_as_user(["test", "-r", str(path)], check=False, timeout=30)
-        if not readable.ok:
-            return False
-        traversable = self.run_as_user(["test", "-x", str(path)], check=False, timeout=30)
-        return traversable.ok
+        target = str(path)
+        is_directory = self.run_as_user(
+            ["test", "-d", target], check=False, timeout=30
+        ).ok
+        checks = [["test", "-r", target]]
+        if is_directory:
+            checks.append(["test", "-x", target])
+        if not read_only:
+            checks.append(["test", "-w", target])
+        return all(
+            self.run_as_user(argv, check=False, timeout=30).ok for argv in checks
+        )
 
     # ---------------------------------------------------------------- 网络
     def network_exists(self, name: str) -> bool:

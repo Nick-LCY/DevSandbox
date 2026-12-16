@@ -19,8 +19,8 @@
 
 信任边界（注入源可见范围）：
 
-- 注入源由平台**以特权身份读取**（复制动作走 root 通道）：控制台 / 命令行的
-  调用者被视为平台受信主体，文件注入**不提供跨账号隔离**；
+- 注入源由平台**以部署者身份读取**（含补充组）：服务身份与宿主 root 的权限
+  都不能扩大部署者对源文件的可见范围；
 - 注入源不得落在**任何沙箱用户家目录**内（含本次目标沙箱自己的家目录）；
 - 命中宿主敏感清单（``/etc`` ``/proc`` ``/root`` 等、平台数据根、宿主 Docker
   套接字）一律拒绝；
@@ -30,7 +30,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+import shutil
+import sys
+import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cached_property
@@ -78,11 +83,9 @@ class SandboxHomeScope:
     - ``user_prefix``：平台沙箱用户名前缀（取自配置的 ``user_prefix``），
       沙箱用户的家目录名形如 ``<前缀>-<沙箱名>``；
     - ``privilege``：宿主命令通道（读系统用户表用；``None`` 表示普通通道）；
-    - ``strict``：**fail-closed** 开关。``True`` 时，任何探测失败（读不到
-      系统用户表、家目录存在性判不出来）都**直接拒绝**，而不是「拿不全的
-      受限清单继续走」。创建路径保持原有口径（``False``：探测失败只记日志
-      并放行），**刷新路径用 ``True``**——刷新是显式动作，宁可拒绝也不
-      在受限清单不全的情况下动副本。
+    - ``strict``：**fail-closed** 开关。默认开启；任何探测失败（读不到系统
+      用户表、家目录存在性判不出来）都直接拒绝，避免因受限家目录清单不全
+      而放行源文件。
 
     家目录集合每次现查：沙箱会被创建也会被删，集合不能是启动时的快照。
     同一个 scope 实例内取一次快照（同一次声明解析里不重复查系统用户表）。
@@ -90,7 +93,8 @@ class SandboxHomeScope:
 
     user_prefix: str
     privilege: Privilege | None = None
-    strict: bool = False
+    strict: bool = True
+    deployer_uid: int | None = None
 
     def homes(self) -> tuple[Path, ...]:
         """宿主上属于平台沙箱用户的家目录。"""
@@ -118,7 +122,7 @@ def sandbox_user_homes(
       用户的家放在别处（``/srv/homes`` 等）同样覆盖得到；
     - 家目录必须真实存在：用户条目残留但目录已删的不算。
 
-    ``strict=True``（刷新路径用）：**探测失败即拒绝**——读不到系统用户表、
+    ``strict=True``（默认）：**探测失败即拒绝**——读不到系统用户表、
     或家目录存在性判不出来（``test -d`` 报的是错误而不是「不存在」）时抛
     :class:`ValidationError`，不返回「可能不全」的清单。
     """
@@ -158,6 +162,34 @@ def _host_argv(privilege: Privilege | None, argv: list[str]) -> list[str]:
     if privilege is None:
         return list(argv)
     return privilege.wrap(argv)
+
+
+def _deployer_argv(
+    privilege: Privilege, deployer_uid: int | None, argv: list[str]
+) -> list[str]:
+    """以部署者的 UID、主组和补充组执行受限的文件探测/读取命令。"""
+    if deployer_uid is None:
+        if os.geteuid() == 0:
+            raise ValidationError("缺少部署者 UID，拒绝以 root 身份读取注入源")
+        return list(argv)
+    if os.geteuid() == deployer_uid:
+        return list(argv)
+    result = run(privilege.wrap(["getent", "passwd", str(deployer_uid)]), check=False)
+    fields = result.stdout.strip().split(":") if result.ok else []
+    if len(fields) < 4 or not fields[2].isdigit() or not fields[3].isdigit():
+        raise ValidationError("无法解析部署者账号，拒绝读取注入源")
+    gid = fields[3]
+    # --init-groups 根据部署者 passwd 条目加载补充组，不沿用服务/root 的组集。
+    return [
+        "setpriv",
+        "--reuid",
+        str(deployer_uid),
+        "--regid",
+        gid,
+        "--init-groups",
+        "--",
+        *argv,
+    ]
 
 
 def _home_dir_exists(
@@ -232,9 +264,7 @@ def parse_file_declaration(
             f"注入路径不得包含逗号（Docker 挂载参数以逗号分段）：{host_raw}"
         )
     if not container_raw.startswith("/"):
-        raise ValidationError(
-            f"注入文件的容器内路径必须是绝对路径：{declaration}"
-        )
+        raise ValidationError(f"注入文件的容器内路径必须是绝对路径：{declaration}")
     if "," in container_raw:
         raise ValidationError(
             f"注入路径不得包含逗号（Docker 挂载参数以逗号分段）：{declaration}"
@@ -309,6 +339,7 @@ def probe_host_path(
     *,
     extra_forbidden: Iterable[str | Path] = (),
     home_scope: SandboxHomeScope | None = None,
+    deployer_uid: int | None = None,
 ) -> str:
     """探测宿主路径的类型：``f``（普通文件）或 ``d``（目录）。
 
@@ -322,8 +353,15 @@ def probe_host_path(
     ``/home/sandbox-x``）词法上既不在 ``/etc`` 之下也不在任何家目录之下，
     只有解析后的真实路径才看得穿。
     """
+    identity = (
+        deployer_uid
+        if deployer_uid is not None
+        else (home_scope.deployer_uid if home_scope is not None else None)
+    )
     kind = run(
-        privilege.wrap(["find", path, "-maxdepth", "0", "-printf", "%y\n"]),
+        _deployer_argv(
+            privilege, identity, ["find", path, "-maxdepth", "0", "-printf", "%y\n"]
+        ),
         check=False,
     )
     output = kind.stdout.strip() if kind.ok else ""
@@ -332,7 +370,7 @@ def probe_host_path(
             f"注入的宿主路径是符号链接，文件注入不支持符号链接：{path}"
         )
     if output == "d":
-        _reject_directory_content(privilege, path)
+        _reject_directory_content(privilege, path, deployer_uid=identity)
         detected = "d"
     elif output == "f":
         detected = "f"
@@ -340,7 +378,7 @@ def probe_host_path(
         raise ValidationError(f"注入的宿主路径不是普通文件或目录：{path}")
     else:
         raise ValidationError(f"注入的宿主路径不存在（平台不会代为创建）：{path}")
-    _reject_resolved_restricted(privilege, path, extra_forbidden, home_scope)
+    _reject_resolved_restricted(privilege, path, extra_forbidden, home_scope, identity)
     return detected
 
 
@@ -349,15 +387,16 @@ def _reject_resolved_restricted(
     path: str,
     extra_forbidden: Iterable[str | Path],
     home_scope: SandboxHomeScope | None,
+    deployer_uid: int | None,
 ) -> None:
     """符号链接解析后的真实路径复核：落在受限范围里就拒绝。
 
     受限范围有两层：宿主敏感清单（固定清单 + 调用方追加项，如平台数据根）
     与沙箱用户家目录。
     """
-    real = _resolve_real_path(privilege, path)
+    real = _resolve_real_path(privilege, path, deployer_uid=deployer_uid)
     if real is None:
-        return
+        raise ValidationError(f"无法解析注入的宿主路径真实位置（拒绝注入）：{path}")
     forbidden = sensitive_host_paths(extra_forbidden)
     try:
         reject_sensitive_host_path(Path(real), forbidden, action="注入文件")
@@ -375,13 +414,18 @@ def _reject_resolved_restricted(
         ) from None
 
 
-def _resolve_real_path(privilege: Privilege, path: str) -> str | None:
+def _resolve_real_path(
+    privilege: Privilege, path: str, *, deployer_uid: int | None = None
+) -> str | None:
     """解析宿主路径的真实位置（跟随全部路径段上的符号链接）。
 
     ``readlink -f`` 走特权通道：别的用户的家目录普通身份读不了，中间的
     符号链接也穿不过去。解析不出来（命令失败）时返回 ``None``：不做判定。
     """
-    result = run(privilege.wrap(["readlink", "-f", "--", path]), check=False)
+    result = run(
+        _deployer_argv(privilege, deployer_uid, ["readlink", "-f", "--", path]),
+        check=False,
+    )
     if not result.ok:
         return None
     real = result.stdout.strip()
@@ -390,7 +434,9 @@ def _resolve_real_path(privilege: Privilege, path: str) -> str | None:
     return normalize_host_path(real)
 
 
-def _reject_directory_content(privilege: Privilege, path: str) -> None:
+def _reject_directory_content(
+    privilege: Privilege, path: str, *, deployer_uid: int | None = None
+) -> None:
     """目录内容探测：符号链接与非常规文件一律拒绝。
 
     - 目录里有符号链接：复制会把断链或预期外的内容带进沙箱；
@@ -398,21 +444,29 @@ def _reject_directory_content(privilege: Privilege, path: str) -> None:
       复制时还可能阻塞（读 FIFO 会一直等下去）。
     """
     links = run(
-        privilege.wrap(["find", path, "-type", "l", "-print", "-quit"]),
+        _deployer_argv(
+            privilege, deployer_uid, ["find", path, "-type", "l", "-print", "-quit"]
+        ),
         check=False,
     )
-    found = links.stdout.strip() if links.ok else ""
+    if not links.ok:
+        raise ValidationError(f"无法探测注入目录里的符号链接：{path}")
+    found = links.stdout.strip()
     if found:
         raise ValidationError(
             f"注入的宿主路径里有符号链接，文件注入不支持符号链接：{found}"
         )
     irregular = run(
-        privilege.wrap(
-            ["find", path, "!", "-type", "f", "!", "-type", "d", "-print", "-quit"]
+        _deployer_argv(
+            privilege,
+            deployer_uid,
+            ["find", path, "!", "-type", "f", "!", "-type", "d", "-print", "-quit"],
         ),
         check=False,
     )
-    entry = irregular.stdout.strip() if irregular.ok else ""
+    if not irregular.ok:
+        raise ValidationError(f"无法探测注入目录里的非常规文件：{path}")
+    entry = irregular.stdout.strip()
     if entry:
         raise ValidationError(
             f"注入的宿主目录里含非常规文件（FIFO/设备/套接字），不支持注入：{entry}"
@@ -450,8 +504,13 @@ def probe_refresh_source(
     if home_scope is not None:
         reject_sandbox_user_home(normalized, home_scope)
 
+    identity = home_scope.deployer_uid if home_scope is not None else None
     kind = run(
-        privilege.wrap(["find", normalized, "-maxdepth", "0", "-printf", "%y\n"]),
+        _deployer_argv(
+            privilege,
+            identity,
+            ["find", normalized, "-maxdepth", "0", "-printf", "%y\n"],
+        ),
         check=False,
     )
     if not kind.ok:
@@ -465,15 +524,13 @@ def probe_refresh_source(
             f"注入的宿主路径是符号链接，文件注入不支持符号链接：{normalized}"
         )
     if detected == "d":
-        _reject_directory_content_strict(privilege, normalized)
+        _reject_directory_content_strict(privilege, normalized, deployer_uid=identity)
         detected = "d"
     elif detected != "f":
-        raise ValidationError(
-            f"注入的宿主路径不存在或不是普通文件或目录：{normalized}"
-        )
+        raise ValidationError(f"注入的宿主路径不存在或不是普通文件或目录：{normalized}")
 
     # 真实路径复核：解析不出来就是**判不出来** ⇒ 拒绝（不拿不全的结论放行）
-    real = _resolve_real_path_strict(privilege, normalized)
+    real = _resolve_real_path_strict(privilege, normalized, deployer_uid=identity)
     if real is not None:
         try:
             reject_sensitive_host_path(Path(real), forbidden, action="注入文件")
@@ -493,10 +550,14 @@ def probe_refresh_source(
     return detected
 
 
-def _reject_directory_content_strict(privilege: Privilege, path: str) -> None:
+def _reject_directory_content_strict(
+    privilege: Privilege, path: str, *, deployer_uid: int | None = None
+) -> None:
     """目录内容探测（严格版）：探测命令失败即拒绝。"""
     links = run(
-        privilege.wrap(["find", path, "-type", "l", "-print", "-quit"]),
+        _deployer_argv(
+            privilege, deployer_uid, ["find", path, "-type", "l", "-print", "-quit"]
+        ),
         check=False,
     )
     if not links.ok:
@@ -507,8 +568,10 @@ def _reject_directory_content_strict(privilege: Privilege, path: str) -> None:
             f"注入的宿主路径里有符号链接，文件注入不支持符号链接：{found}"
         )
     irregular = run(
-        privilege.wrap(
-            ["find", path, "!", "-type", "f", "!", "-type", "d", "-print", "-quit"]
+        _deployer_argv(
+            privilege,
+            deployer_uid,
+            ["find", path, "!", "-type", "f", "!", "-type", "d", "-print", "-quit"],
         ),
         check=False,
     )
@@ -521,23 +584,84 @@ def _reject_directory_content_strict(privilege: Privilege, path: str) -> None:
         )
 
 
-def _resolve_real_path_strict(privilege: Privilege, path: str) -> str | None:
+def _resolve_real_path_strict(
+    privilege: Privilege, path: str, *, deployer_uid: int | None = None
+) -> str | None:
     """解析宿主路径的真实位置；**解析不出来即拒绝**。
 
     与 :func:`_resolve_real_path` 的差别只在失败语义：老路径解析不出来时
     返回 ``None``（不判定），严格路径直接拒绝。
     """
-    result = run(privilege.wrap(["readlink", "-f", "--", path]), check=False)
+    result = run(
+        _deployer_argv(privilege, deployer_uid, ["readlink", "-f", "--", path]),
+        check=False,
+    )
     if not result.ok:
-        raise ValidationError(
-            f"无法解析注入的宿主路径真实位置（拒绝刷新）：{path}"
-        )
+        raise ValidationError(f"无法解析注入的宿主路径真实位置（拒绝刷新）：{path}")
     real = result.stdout.strip()
     if not real:
-        raise ValidationError(
-            f"无法解析注入的宿主路径真实位置（拒绝刷新）：{path}"
-        )
+        raise ValidationError(f"无法解析注入的宿主路径真实位置（拒绝刷新）：{path}")
     return normalize_host_path(real)
+
+
+def _copy_source_as_deployer(
+    privilege: Privilege,
+    source: str,
+    target: Path,
+    deployer_uid: int | None,
+    user: SystemUser,
+    kind: str,
+    forbidden_roots: Iterable[str | Path],
+) -> None:
+    """Read as deployer and create the staged copy as the sandbox identity.
+
+    The helper streams source bytes through a private spool and writes via
+    directory/file descriptors after dropping to the sandbox UID. Root never
+    copies from a deployer controlled path or writes into the staged tree.
+    """
+    if deployer_uid is None and os.geteuid() == 0:
+        raise ValidationError("缺少部署者 UID，拒绝以 root 身份读取注入源")
+    if kind not in ("f", "d"):
+        raise ValidationError(f"注入源类型非法：{kind}")
+    prefix = (
+        []
+        if (os.geteuid(), os.getegid()) == (user.uid, user.gid)
+        else privilege.user_prefix(user.name, user.uid, user.gid)
+    )
+    create = ["install", "-m", "0600", "/dev/null", str(target)] if kind == "f" else [
+        "mkdir", "-m", "0700", "--", str(target)
+    ]
+    run([*prefix, *create], check=True)
+    dev, ino = staged_identity(privilege, target)
+    spool_root = Path(tempfile.mkdtemp(prefix="sandbox-injection-spool-"))
+    try:
+        payload = {
+            "source_path": source,
+            "staged_path": str(target),
+            "kind": "file" if kind == "f" else "directory",
+            "staged_dev": dev,
+            "staged_ino": ino,
+            "uid": user.uid,
+            "gid": user.gid,
+            "deployer_uid": deployer_uid,
+            "forbidden_roots": [str(item) for item in forbidden_roots],
+            "spool_root": str(spool_root),
+        }
+        helper = Path(__file__).with_name("_refresh_helper.py")
+        result = run(
+            privilege.wrap([sys.executable, "-I", str(helper)]),
+            stdin_text=json.dumps(payload),
+            check=False,
+            timeout=900,
+        )
+        try:
+            response = json.loads(result.stdout.strip())
+        except ValueError:
+            response = {}
+        if result.returncode != 0 or response.get("code") != "OK":
+            raise ValidationError("无法安全复制注入源；部署者读取或沙箱用户写入失败")
+    finally:
+        shutil.rmtree(spool_root, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- 副本准备
@@ -569,7 +693,7 @@ def injection_kind_of(probe: str) -> str:
 def staged_identity(privilege: Privilege, path: str | Path) -> tuple[int, int]:
     """取托管副本根的 ``(st_dev, st_ino)``。
 
-    走特权通道的 ``stat``：副本目录是 0700 且属主是沙箱用户，普通服务
+    走受限特权通道的 ``stat``：副本目录是 0700 且属主是沙箱用户，普通服务
     身份根本 stat 不了。``stat -c '%d %i'`` 的两个值与 Python 的
     ``os.stat().st_dev`` / ``st_ino`` 同源同值（同一个 ``stat`` 结构体），
     刷新时 helper 用 ``fstat`` 核对的就是这两个值。
@@ -594,6 +718,7 @@ def stage_file_copies(
     privilege: Privilege,
     extra_forbidden: Iterable[str | Path] = (),
     home_scope: SandboxHomeScope | None = None,
+    deployer_uid: int | None = None,
 ) -> list[MountSpec]:
     """把宿主文件复制成沙箱用户拥有的副本，并生成只读挂载声明。
 
@@ -608,6 +733,7 @@ def stage_file_copies(
             privilege=privilege,
             extra_forbidden=extra_forbidden,
             home_scope=home_scope,
+            deployer_uid=deployer_uid,
         )
     ]
 
@@ -619,6 +745,7 @@ def stage_file_copies_detailed(
     privilege: Privilege,
     extra_forbidden: Iterable[str | Path] = (),
     home_scope: SandboxHomeScope | None = None,
+    deployer_uid: int | None = None,
 ) -> list[StagedInjection]:
     """把宿主文件复制成沙箱用户拥有的副本，并生成只读挂载声明与副本身份。
 
@@ -639,26 +766,16 @@ def stage_file_copies_detailed(
     if not specs:
         return []
     staging = staging_root(user.home)
+    user_prefix = (
+        []
+        if (os.geteuid(), os.getegid()) == (user.uid, user.gid)
+        else privilege.user_prefix(user.name, user.uid, user.gid)
+    )
     kinds: list[str] = []
     try:
-        # 复用旧账号时先清掉既有暂存目录：不留上一轮的孤儿副本
-        run(privilege.wrap(["rm", "-rf", str(staging)]), check=False)
-        run(
-            privilege.wrap(
-                [
-                    "install",
-                    "-d",
-                    "-o",
-                    str(user.uid),
-                    "-g",
-                    str(user.gid),
-                    "-m",
-                    "0700",
-                    str(staging),
-                ]
-            ),
-            check=True,
-        )
+        # 清理、建立和后续写入均使用沙箱身份；特权进程不操作用户可变路径。
+        run([*user_prefix, "rm", "-rf", "--", str(staging)], check=False)
+        run([*user_prefix, "install", "-d", "-m", "0700", str(staging)], check=True)
         for index, spec in enumerate(specs):
             # 复制前就地复探一次：预检与复制之间宿主文件可能被换掉
             probed = probe_host_path(
@@ -666,33 +783,32 @@ def stage_file_copies_detailed(
                 spec.host_path,
                 extra_forbidden=extra_forbidden,
                 home_scope=home_scope,
+                deployer_uid=deployer_uid,
             )
             target = staged_path(user.home, index, spec.host_path)
             # 目标位置先清干净：目录已存在时 cp 会把原件复制进目录里（多一层目录名）
-            run(privilege.wrap(["rm", "-rf", str(target)]), check=False)
-            run(
-                privilege.wrap(["cp", "-r", "--", spec.host_path, str(target)]),
-                check=True,
+            run([*user_prefix, "rm", "-rf", "--", str(target)], check=False)
+            _copy_source_as_deployer(
+                privilege,
+                spec.host_path,
+                target,
+                deployer_uid
+                if deployer_uid is not None
+                else (home_scope.deployer_uid if home_scope is not None else None),
+                user,
+                probed,
+                [
+                    *sensitive_host_paths(extra_forbidden),
+                    *(
+                        [str(home) for home in home_scope.homes()]
+                        if home_scope is not None
+                        else []
+                    ),
+                ],
             )
             kinds.append(_KIND_BY_PROBE.get(probed, "file"))
-        run(
-            privilege.wrap(["chown", "-R", f"{user.uid}:{user.gid}", str(staging)]),
-            check=True,
-        )
-        run(
-            privilege.wrap(
-                ["find", str(staging), "-type", "d", "-exec", "chmod", "0700", "{}", "+"]
-            ),
-            check=True,
-        )
-        run(
-            privilege.wrap(
-                ["find", str(staging), "-type", "f", "-exec", "chmod", "0600", "{}", "+"]
-            ),
-            check=True,
-        )
     except Exception:
-        cleanup = run(privilege.wrap(["rm", "-rf", str(staging)]), check=False)
+        cleanup = run([*user_prefix, "rm", "-rf", "--", str(staging)], check=False)
         if not cleanup.ok:
             logger.error(
                 "删除注入文件暂存目录失败：%s（%s）", staging, cleanup.output.strip()
