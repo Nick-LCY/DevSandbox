@@ -318,8 +318,38 @@ class RegistryProxyManager:
     # ---------------------------------------------------------------- 名称与路径
     @property
     def container_name(self) -> str:
-        """代理容器名。"""
+        """代理容器名。生产配置按实例身份派生唯一名称。"""
+        if self.config.proxy_container_name:
+            return self.config.proxy_container_name
+        if self.config.instance_id:
+            suffix = hashlib.sha256(self.config.instance_id.encode()).hexdigest()[:12]
+            return f"{PROXY_CONTAINER_NAME}-{suffix}"
         return proxy_container_name(self.config.proxy_port)
+
+    @property
+    def ownership_labels(self) -> dict[str, str]:
+        """能够验证代理归属的实例标签。"""
+        if not self.config.instance_id or self.config.deployer_uid is None:
+            return {}
+        return {
+            "sandbox.platform/instance-id": self.config.instance_id,
+            "sandbox.platform/deployer-uid": str(self.config.deployer_uid),
+        }
+
+    def _assert_owned_or_absent(self) -> None:
+        """拒绝操作无法证明属于当前实例的同名代理容器。"""
+        if not self.ownership_labels or not self.container_exists():
+            return
+        result = run(
+            self.privilege.wrap(["docker", "inspect", "--format", "{{json .Config.Labels}}", self.container_name]),
+            check=False, timeout=DOCKER_INSPECT_TIMEOUT,
+        )
+        try:
+            labels = json.loads(result.stdout.strip()) if result.ok else {}
+        except json.JSONDecodeError:
+            labels = {}
+        if not isinstance(labels, dict) or any(labels.get(k) != v for k, v in self.ownership_labels.items()):
+            raise ProxyError(f"拒绝操作归属不明或属于其他实例的代理容器：{self.container_name}")
 
     @property
     def proxy_url(self) -> str:
@@ -439,6 +469,8 @@ class RegistryProxyManager:
             "-p",
             f"127.0.0.1:{self.config.proxy_port}:{PROXY_INTERNAL_PORT}",
         ]
+        for key, value in self.ownership_labels.items():
+            args.extend(["--label", f"{key}={value}"])
         for key, value in self._container_env().items():
             args.extend(["-e", f"{key}={value}"])
         args.extend(
@@ -583,6 +615,7 @@ class RegistryProxyManager:
 
     def _ensure_running_locked(self, timeout: int) -> bool:
         """临界区内的拉起实现（调用方必须已持有代理锁）。"""
+        self._assert_owned_or_absent()
         self.ensure_directories()
         self.last_error = ""
         if self.container_exists():
@@ -625,7 +658,10 @@ class RegistryProxyManager:
         return False
 
     def stop(self) -> bool:
-        """停止代理容器（不删除）。"""
+        """停止本实例代理容器（不删除）。"""
+        self._assert_owned_or_absent()
+        if not self.container_exists():
+            return True
         result = run(
             self.privilege.wrap(["docker", "stop", self.container_name]),
             check=False,
@@ -662,6 +698,7 @@ class RegistryProxyManager:
         """
         self.last_error = ""
         try:
+            self._assert_owned_or_absent()
             self.ensure_directories()
             if self.container_exists():
                 if not self._bind_mounts_match():
@@ -718,7 +755,10 @@ class RegistryProxyManager:
             return False
 
     def remove(self) -> bool:
-        """删除代理容器。"""
+        """删除本实例代理容器。"""
+        self._assert_owned_or_absent()
+        if not self.container_exists():
+            return True
         result = run(
             self.privilege.wrap(["docker", "rm", "-f", self.container_name]),
             check=False,
@@ -1082,52 +1122,33 @@ class RegistryProxyManager:
         bundle = system_ca.rstrip() + "\n" + proxy_ca.rstrip() + "\n"
 
         target = ca_bundle_path(user.home)
-        self.config.temp_root.mkdir(parents=True, exist_ok=True)
-        handle = tempfile.NamedTemporaryFile(  # noqa: SIM115 - 临时文件需 install 到用户目录
-            "w",
-            encoding="utf-8",
-            dir=self.config.temp_root,
-            prefix="ca-bundle-",
-            suffix=".crt",
-            delete=False,
+        # CA 证书是公开材料；中转文件放在可遍历的系统临时目录，避免沙箱用户
+        # 无法穿过服务私有数据根读取它。文件名随机且最终会立即删除。
+        handle = tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", prefix="ca-bundle-", suffix=".crt", delete=False,
         )
         with handle:
             handle.write(bundle)
         temp_path = Path(handle.name)
         try:
-            run(
-                self.privilege.wrap(
-                    [
-                        "install",
-                        "-d",
-                        "-o",
-                        user.name,
-                        "-g",
-                        user.name,
-                        "-m",
-                        "0755",
-                        str(target.parent),
-                    ]
-                ),
-                check=True,
+            # 宿主 root 只准备私有中转文件。沙箱家目录的遍历、目录创建和
+            # 目标写入都由沙箱身份完成，避免 root 跟随用户可控符号链接。
+            run(self.privilege.wrap(["chmod", "0644", str(temp_path)]), check=True)
+            from .daemon import UserContext, UserDaemon
+
+            daemon = UserDaemon(
+                UserContext(user=user.name, uid=user.uid, gid=user.gid, home=user.home),
+                self.privilege,
             )
-            run(
-                self.privilege.wrap(
-                    [
-                        "install",
-                        "-o",
-                        user.name,
-                        "-g",
-                        user.name,
-                        "-m",
-                        "0644",
-                        str(temp_path),
-                        str(target),
-                    ]
-                ),
-                check=True,
+            parent = daemon.run_as_user(["install", "-d", "-m", "0755", str(target.parent)], check=False)
+            if not parent.ok:
+                raise ProxyError(f"无法以沙箱身份准备 CA 目录：{target.parent}")
+            installed = daemon.run_as_user(
+                ["install", "-m", "0644", str(temp_path), str(target)], check=False
             )
+            if not installed.ok:
+                raise ProxyError(f"无法以沙箱身份安装 CA 束：{target}")
         finally:
             temp_path.unlink(missing_ok=True)
-        logger.info("已安装合并 CA 束：%s（属主 %s）", target, user.name)
+        logger.info("已由沙箱身份安装合并 CA 束：%s（属主 %s）", target, user.name)
         return target

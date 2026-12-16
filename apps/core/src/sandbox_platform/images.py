@@ -20,9 +20,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
+import pwd
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 
-from .command import run
+from .command import CommandResult, run
 from .config import PlatformConfig
 from .daemon import UserDaemon
 from .errors import CommandError, ImageError, ImageNotFoundError, ValidationError
@@ -87,12 +91,43 @@ class ImageManager:
         self.config = config or PlatformConfig.from_env()
         self.privilege = privilege or Privilege()
 
+    def _host_docker(
+        self, args: list[str], *, timeout: int | None = None
+    ) -> CommandResult:
+        """在部署者权限下访问宿主 Docker；生产实例不借服务身份读取 root 镜像库。"""
+        uid = self.config.deployer_uid
+        if uid is None:
+            return run(
+                self.privilege.wrap(["docker", *args]), check=False, timeout=timeout
+            )
+        try:
+            account = pwd.getpwuid(uid)
+        except KeyError as exc:
+            raise ImageError(f"部署者 UID {uid} 不存在，拒绝访问宿主镜像") from exc
+        env = os.environ.copy()
+        env.pop("DOCKER_HOST", None)
+        env.pop("DOCKER_CONTEXT", None)
+        env["HOME"] = account.pw_dir
+        env["USER"] = account.pw_name
+        env["LOGNAME"] = account.pw_name
+        env["DOCKER_CONFIG"] = str(Path(account.pw_dir) / ".docker")
+        if os.geteuid() == uid:
+            argv = ["docker", *args]
+        else:
+            argv = self.privilege.wrap(
+                [
+                    "setpriv", "--reuid", str(uid), "--regid", str(account.pw_gid),
+                    "--init-groups", "--", "docker", *args,
+                ]
+            )
+        return run(argv, env=env, check=False, timeout=timeout)
+
     # ---------------------------------------------------------------- 宿主镜像枚举
     def list_host_images(self) -> list[HostImage]:
-        """实时枚举宿主 root 守护进程里的本地镜像。
+        """枚举部署者权限下可见的宿主本地镜像。
 
-        含用户自己本地构建、任何仓库都没有的镜像。悬空镜像（``<none>:<none>``）
-        不进可选列表；结果按镜像引用排序。
+        含部署者自己可访问的本地构建镜像。绑定实例时通过部署者 UID 查询，
+        不借服务身份枚举宿主 root Docker 中的其他私有镜像。
         """
         rows = self._list_host_image_rows()
         details = self._inspect_host_images(rows)
@@ -112,11 +147,8 @@ class ImageManager:
 
     def _list_host_image_rows(self) -> list[tuple[str, str]]:
         """列出宿主镜像的 ``(镜像引用, 镜像 ID)``，悬空镜像已剔除。"""
-        result = run(
-            self.privilege.wrap(
-                ["docker", "image", "ls", "--no-trunc", "--format", "{{json .}}"]
-            ),
-            check=False,
+        result = self._host_docker(
+            ["image", "ls", "--no-trunc", "--format", "{{json .}}"]
         )
         if not result.ok:
             raise ImageError(f"枚举宿主镜像失败：{result.output.strip()}")
@@ -158,11 +190,8 @@ class ImageManager:
         template = "{{.Id}}\t{{.Size}}\t{{.Created}}"
         details: dict[str, tuple[int, str]] = {}
         for batch in _chunked(image_ids, INSPECT_BATCH_SIZE):
-            result = run(
-                self.privilege.wrap(
-                    ["docker", "image", "inspect", "--format", template, *batch]
-                ),
-                check=False,
+            result = self._host_docker(
+                ["image", "inspect", "--format", template, *batch]
             )
             if result.ok:
                 details.update(self._parse_inspect_lines(result.stdout))
@@ -170,11 +199,8 @@ class ImageManager:
             # 批量失败（可能有镜像刚被删）：逐个重试，拿到多少算多少
             logger.warning("批量读取镜像详情失败，改为逐个读取：%s", result.output.strip())
             for image_id in batch:
-                one = run(
-                    self.privilege.wrap(
-                        ["docker", "image", "inspect", "--format", template, image_id]
-                    ),
-                    check=False,
+                one = self._host_docker(
+                    ["image", "inspect", "--format", template, image_id]
                 )
                 if one.ok:
                     details.update(self._parse_inspect_lines(one.stdout))
@@ -301,18 +327,37 @@ class ImageManager:
         return self.inject_from_host(image, daemon)
 
     def host_image_exists(self, image: str) -> bool:
-        """宿主 root 守护进程里是否已有该镜像。"""
-        return run(self.privilege.wrap(["docker", "image", "inspect", image]), check=False).ok
+        """宿主 Docker 中当前身份可见时是否已有该镜像。
+
+        绑定实例的查询以部署者 UID 执行，避免服务身份借 root 权限探测私有镜像。
+        """
+        return self._host_docker(["image", "inspect", image]).ok
 
     def inject_from_host(self, image: str, daemon: UserDaemon) -> str:
-        """把宿主守护进程里的镜像导出后注入沙箱守护进程。"""
-        self.config.temp_root.mkdir(parents=True, exist_ok=True)
-        tar_path = self.config.temp_root / f"inject-{image_digest(image)}.tar"
+        """以部署者身份导出镜像，再由沙箱用户导入其 Rootless Docker。"""
+        if self.config.deployer_uid is None:
+            self.config.temp_root.mkdir(parents=True, exist_ok=True)
+            tar_path = self.config.temp_root / f"inject-{image_digest(image)}.tar"
+        else:
+            try:
+                deployer = pwd.getpwuid(self.config.deployer_uid)
+            except KeyError as exc:
+                raise ImageError(f"部署者 UID {self.config.deployer_uid} 不存在") from exc
+            fd, raw_path = tempfile.mkstemp(
+                prefix=f"inject-{image_digest(image)}-", suffix=".tar"
+            )
+            os.close(fd)
+            tar_path = Path(raw_path)
+            run(
+                self.privilege.wrap(
+                    ["chown", f"{deployer.pw_uid}:{deployer.pw_gid}", str(tar_path)]
+                ),
+                check=True,
+            )
+            run(self.privilege.wrap(["chmod", "0600", str(tar_path)]), check=True)
         try:
-            save = run(
-                self.privilege.wrap(["docker", "save", "-o", str(tar_path), image]),
-                check=False,
-                timeout=1800,
+            save = self._host_docker(
+                ["save", "-o", str(tar_path), image], timeout=1800
             )
             if not save.ok:
                 raise ImageError(f"导出镜像 {image} 失败：{save.output.strip()}")
@@ -323,4 +368,4 @@ class ImageManager:
                 raise ImageError(f"镜像 {image} 注入守护进程失败：{loaded.output.strip()}")
             return SOURCE_INJECTED
         finally:
-            tar_path.unlink(missing_ok=True)
+            run(self.privilege.wrap(["rm", "-f", "--", str(tar_path)]), check=False)

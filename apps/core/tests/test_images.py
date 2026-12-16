@@ -246,6 +246,28 @@ def test_start_path_fails_when_neither_side_has_image(
 
 
 # ---------------------------------------------------------------- 注入中转文件名
+def test_bound_instance_host_image_commands_drop_to_deployer(
+    manager: ImageManager, monkeypatch
+) -> None:
+    """实例绑定时，宿主镜像查询以部署者 UID 执行。"""
+    from types import SimpleNamespace
+
+    config = manager.config.with_overrides(instance_id="instance-test", deployer_uid=2345)
+    bound = ImageManager(config)
+    account = SimpleNamespace(pw_uid=2345, pw_gid=2345, pw_dir="/home/deployer", pw_name="deployer")
+    monkeypatch.setattr("sandbox_platform.images.pwd.getpwuid", lambda uid: account)
+    monkeypatch.setattr("sandbox_platform.images.os.geteuid", lambda: 1000)
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append([str(item) for item in argv])
+        return CommandResult(tuple(argv), 0, "", "")
+
+    monkeypatch.setattr("sandbox_platform.images.run", fake_run)
+    assert bound.host_image_exists("private/app:tag")
+    assert any("setpriv" in argv and "2345" in argv and "docker" in argv for argv in calls)
+
+
 def test_injection_tar_name_does_not_collide(manager: ImageManager, monkeypatch) -> None:
     """注入中转归档按镜像引用摘要命名：``a/b:1`` 与 ``a_b:1`` 不撞名。"""
     saved: list[Path] = []

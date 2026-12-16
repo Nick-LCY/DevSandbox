@@ -227,6 +227,8 @@ class FakeHost:
         source, target = paths[-2], paths[-1]
         Path(target).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
+        if "-m" in args:
+            Path(target).chmod(int(args[args.index("-m") + 1], 8))
         return CommandResult(tuple(args), 0, "", "")
 
     def _cat(self, args: list[str]) -> CommandResult:
@@ -296,6 +298,9 @@ def stub_host(
     monkeypatch.setattr("sandbox_platform.images.run", fake_host)
     monkeypatch.setattr("sandbox_platform.proxy.run", fake_host)
     monkeypatch.setattr("sandbox_platform.userspace.run", fake_host)
+    # CA bundle 目录与文件操作应由 UserDaemon 以沙箱用户身份执行；测试用
+    # FakeHost 模拟该执行边界，避免测试进程身份访问 tmp_path 的私有父目录。
+    monkeypatch.setattr("sandbox_platform.daemon.UserDaemon.run_as_user", fake_host)
     # 健康轮询不落真实睡眠：只替换代理模块里的 time 引用，不动全局 time 模块
     monkeypatch.setattr("sandbox_platform.proxy.time", FakeTime(time))
     # 默认挂载与当前配置一致（重建路径只在挂载真的不一致时触发）
@@ -728,6 +733,7 @@ def test_restart_proxy_reinstalls_ca_bundle_when_ca_digest_changes(
     assert result.reinstalled_users == ("sandbox-demo",)
     bundle = ca_bundle_path(home)
     assert bundle.is_file()
+    assert bundle.stat().st_mode & 0o777 == 0o644
     assert "新的代理根证书" in bundle.read_text(encoding="utf-8")
 
 

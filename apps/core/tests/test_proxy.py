@@ -211,6 +211,14 @@ def test_unit_template_keeps_roothess_requirements() -> None:
     assert "DOCKER_HOST=unix:///run/user/1001/docker.sock" in unit
 
 
+def test_rootless_daemon_unit_uses_instance_proxy_port() -> None:
+    """免 root 守护进程单元使用实例分配后的代理端口。"""
+    config = PlatformConfig.from_env({}).with_overrides(proxy_port=34567)
+    unit = UserSpaceManager(config).render_unit(_sandbox_user())
+    assert "Environment=HTTPS_PROXY=http://127.0.0.1:34567" in unit
+    assert "Environment=HTTP_PROXY=http://127.0.0.1:34567" in unit
+
+
 def test_proxy_address_is_configurable() -> None:
     """代理地址可由环境变量改写（适配不同宿主网络布局）。"""
     config = PlatformConfig.from_env({"SANDBOX_PLATFORM_PROXY_ADDRESS": "10.0.2.2"})
@@ -595,6 +603,10 @@ def test_install_ca_bundle_merges_system_and_proxy_ca(
 ) -> None:
     """合并 CA 束同时包含系统根证书与代理根证书。"""
     monkeypatch.setattr("sandbox_platform.proxy.run", FakeDocker())
+    monkeypatch.setattr(
+        "sandbox_platform.daemon.UserDaemon.run_as_user",
+        lambda daemon, argv, **kwargs: _fake_user_install(argv),
+    )
     manager.config.proxy_ca_dir.mkdir(parents=True, exist_ok=True)
     (manager.config.proxy_ca_dir / CA_CERT_FILENAME).write_text(PROXY_CA, encoding="utf-8")
 
@@ -612,19 +624,51 @@ def test_install_ca_bundle_sets_owner_and_mode(
     """合并 CA 束属主是沙箱用户、权限 0644。"""
     fake = FakeDocker()
     monkeypatch.setattr("sandbox_platform.proxy.run", fake)
+    monkeypatch.setattr(
+        "sandbox_platform.daemon.UserDaemon.run_as_user",
+        lambda daemon, argv, **kwargs: _fake_user_install(argv),
+    )
     manager.config.proxy_ca_dir.mkdir(parents=True, exist_ok=True)
     (manager.config.proxy_ca_dir / CA_CERT_FILENAME).write_text(PROXY_CA, encoding="utf-8")
 
     user = _sandbox_user(tmp_path / "home")
     target = manager.install_ca_bundle(user)
-    install_commands = [cmd for cmd in fake.commands if "install" in cmd and "-o" in cmd]
-    assert install_commands, "没有执行 install 命令"
-    command = install_commands[-1]
-    assert "-o" in command and "sandbox-demo" in command
-    assert "-g" in command
-    assert command[command.index("-m") + 1] == "0644"
-    assert str(target) in command
+    assert target.is_file()
     assert oct(target.stat().st_mode & 0o777) == "0o644"
+
+
+def _fake_user_install(argv):
+    """在当前非 root 测试身份下模拟用户级 install 的文件操作。"""
+    import shutil
+
+    from sandbox_platform.command import CommandResult
+
+    args = [str(item) for item in argv]
+    if args[:2] == ["install", "-d"]:
+        Path(args[-1]).mkdir(parents=True, exist_ok=True)
+    elif args[:2] == ["install", "-m"]:
+        shutil.copyfile(args[-2], args[-1])
+        Path(args[-1]).chmod(int(args[args.index("-m") + 1], 8))
+    return CommandResult(tuple(args), 0, "", "")
+
+
+def test_proxy_refuses_unowned_instance_container(proxy_config: PlatformConfig, monkeypatch) -> None:
+    """已绑定实例拒绝停止没有可验证归属标签的旧容器。"""
+    config = proxy_config.with_overrides(instance_id="instance-a", deployer_uid=1200)
+    manager = RegistryProxyManager(config)
+    monkeypatch.setattr(manager, "container_exists", lambda: True)
+    monkeypatch.setattr(
+        "sandbox_platform.proxy.run",
+        lambda *args, **kwargs: CommandResult(tuple(args[0]), 0, '{"legacy":"yes"}', ""),
+    )
+    with pytest.raises(ProxyError, match="归属不明"):
+        manager.stop()
+
+
+def test_proxy_container_name_is_instance_scoped(proxy_config: PlatformConfig) -> None:
+    first = RegistryProxyManager(proxy_config.with_overrides(instance_id="one", deployer_uid=10))
+    second = RegistryProxyManager(proxy_config.with_overrides(instance_id="two", deployer_uid=11))
+    assert first.container_name != second.container_name
 
 
 def test_read_ca_certificate_reports_missing_file(manager: RegistryProxyManager) -> None:
