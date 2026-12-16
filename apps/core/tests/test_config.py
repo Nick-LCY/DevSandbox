@@ -148,6 +148,27 @@ def test_proxy_paths_follow_home(tmp_path: Path) -> None:
     assert config.proxy_ca_dir == tmp_path / "home" / "registry-proxy" / "ca"
 
 
+def test_bound_runtime_paths_are_under_root_controlled_home(tmp_path: Path) -> None:
+    config = PlatformConfig(
+        home=tmp_path / "instance",
+        instance_id="d" * 30,
+        deployer_uid=1200,
+        service_uid=1300,
+    )
+    config.validate()
+    for path in (
+        config.sandbox_root,
+        config.forward_root,
+        config.lock_root,
+        config.temp_root,
+        config.proxy_root,
+        config.proxy_cache_dir,
+        config.proxy_ca_dir,
+    ):
+        assert path.is_relative_to(config.home)
+    assert config.service_home == config.home / "console"
+
+
 def test_from_env_reads_process_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """未显式传 env 时读取进程环境。"""
     monkeypatch.setenv("SANDBOX_PLATFORM_HOME", str(tmp_path / "proc"))

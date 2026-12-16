@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import logging
 import os
+import pwd
+import re
+import hashlib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -101,6 +104,10 @@ class PlatformConfig:
     """平台运行期配置快照。"""
 
     home: Path = Path(DEFAULT_HOME)
+    instance_id: str = ""
+    deployer_uid: int | None = None
+    service_uid: int | None = None
+    host_state: Path = Path("/var/lib/sandbox-platform-host")
     user_prefix: str = "sandbox"
     subid_base: int = MIN_SUBID_BASE
     subid_length: int = MIN_SUBID_LENGTH
@@ -112,6 +119,7 @@ class PlatformConfig:
     system_ca_bundle: Path = Path(DEFAULT_SYSTEM_CA_BUNDLE)
     forward_image: str = DEFAULT_FORWARD_IMAGE
     forward_container_template: str = DEFAULT_FORWARD_CONTAINER_TEMPLATE
+    console_port: int = 28642
 
     # ---------------------------------------------------------------- 构造
     @classmethod
@@ -154,6 +162,19 @@ class PlatformConfig:
         """校验配置取值是否自洽。"""
         if not str(self.home).startswith("/"):
             raise ConfigError(f"数据根目录必须是绝对路径：{self.home}")
+        for field_name in ("host_state", "host_lock_path", "service_home"):
+            if not str(getattr(self, field_name)).startswith("/"):
+                raise ConfigError(f"{field_name} 必须是绝对路径：{getattr(self, field_name)}")
+        if self.instance_id and not re.fullmatch(r"[0-9a-f]{30}", self.instance_id):
+            raise ConfigError("instance_id 必须是 30 位小写十六进制随机标识")
+        if self.console_port < MIN_PORT or self.console_port > MAX_PORT:
+            raise ConfigError(f"控制台端口非法：{self.console_port}（应为 {MIN_PORT}~{MAX_PORT}）")
+        if self.instance_id and self.deployer_uid is None:
+            raise ConfigError("设置 instance_id 时必须同时设置 deployer_uid")
+        if self.deployer_uid is not None and self.deployer_uid < 1:
+            raise ConfigError(f"部署者 UID 非法：{self.deployer_uid}")
+        if self.service_uid is not None and self.service_uid < 1:
+            raise ConfigError(f"服务 UID 非法：{self.service_uid}")
         if self.subid_base < MIN_SUBID_BASE:
             raise ConfigError(f"子 ID 段起点不得小于 {MIN_SUBID_BASE}：{self.subid_base}")
         if self.subid_length < MIN_SUBID_LENGTH:
@@ -190,24 +211,63 @@ class PlatformConfig:
 
     # ---------------------------------------------------------------- 路径
     @property
+    def service_home(self) -> Path:
+        """控制台服务的可写家目录；未绑定实例时沿用平台数据根。"""
+        return self.home / "console" if self.instance_id else self.home
+
+    @property
+    def deployer_home(self) -> Path:
+        """部署者的宿主家目录；配置未绑定实例时退回当前账户家目录。"""
+        if self.deployer_uid is None:
+            return Path.home()
+        try:
+            return Path(pwd.getpwuid(self.deployer_uid).pw_dir)
+        except KeyError:
+            raise ConfigError(f"部署者 UID 不存在：{self.deployer_uid}") from None
+
+    @property
+    def host_lock_path(self) -> Path:
+        """跨实例协调使用的宿主全局锁。"""
+        return self.host_state / "coordination.lock"
+
+    @property
+    def host_helper_path(self) -> Path:
+        """部署者实例固定安装的受限宿主辅助程序。"""
+        if self.deployer_uid is None:
+            raise ConfigError("未绑定部署者 UID，无法确定宿主辅助程序路径")
+        return Path("/opt/sandbox-platform") / str(self.deployer_uid) / "bin" / "sandbox-helper"
+
+    @property
+    def proxy_container_name(self) -> str:
+        """实例独立的镜像代理容器名。"""
+        if not self.instance_id:
+            return f"sandbox-platform-proxy-{self.proxy_port}"
+        return f"sandbox-platform-proxy-{self.instance_id[:30]}"
+
+    @property
+    def runtime_root(self) -> Path:
+        """实例运行数据位于 root 控制的实例目录中。"""
+        return self.home
+
+    @property
     def sandbox_root(self) -> Path:
         """沙箱元数据根目录。"""
-        return self.home / "sandboxes"
+        return self.runtime_root / "sandboxes"
 
     @property
     def lock_root(self) -> Path:
         """锁文件目录（子 ID 段分配等临界区使用）。"""
-        return self.home / "locks"
+        return self.runtime_root / "locks"
 
     @property
     def temp_root(self) -> Path:
         """平台临时文件目录（镜像注入中转等）。"""
-        return self.home / "tmp"
+        return self.runtime_root / "tmp"
 
     @property
     def proxy_root(self) -> Path:
         """统一镜像代理的数据根目录（缓存与 CA 都在其下）。"""
-        return self.home / "registry-proxy"
+        return self.runtime_root / "registry-proxy"
 
     @property
     def proxy_cache_dir(self) -> Path:
@@ -222,7 +282,7 @@ class PlatformConfig:
     @property
     def forward_root(self) -> Path:
         """端口转发记录根目录（每个转发一个 JSON 文件）。"""
-        return self.home / "forwards"
+        return self.runtime_root / "forwards"
 
     def sandbox_dir(self, name: str) -> Path:
         """单个沙箱的工作目录。"""
@@ -233,7 +293,10 @@ class PlatformConfig:
         return self.sandbox_dir(name) / "metadata.json"
 
     def system_user_name(self, sandbox_name: str) -> str:
-        """沙箱对应的系统用户名。"""
+        """按实例和沙箱名生成不超过 32 字符的专属系统用户名。"""
+        if self.instance_id:
+            sandbox_id = hashlib.sha256(sandbox_name.encode("utf-8")).hexdigest()[:10]
+            return f"i{self.instance_id[:20]}-{sandbox_id}"
         return f"{self.user_prefix}-{sandbox_name}"
 
     def ensure_directories(self) -> None:

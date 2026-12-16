@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import os
+import stat
 import tempfile
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -152,6 +153,7 @@ class SandboxMetadata:
     command: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
     workdir: str = ""
+    instance_id: str = ""
 
     # ---------------------------------------------------------------- 序列化
     def to_dict(self) -> dict[str, Any]:
@@ -274,10 +276,17 @@ class MetadataStore:
 
     def save(self, metadata: SandboxMetadata) -> Path:
         """写入元数据（原子替换）。"""
+        if self.config.instance_id and metadata.instance_id != self.config.instance_id:
+            raise ConfigError(f"沙箱元数据实例身份不匹配：{metadata.name}")
         metadata.touch()
         directory = self.sandbox_dir(metadata.name)
         try:
-            directory.mkdir(parents=True, exist_ok=True)
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            info = directory.lstat()
+            expected_uid = 0 if self.config.instance_id else os.geteuid()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != expected_uid:
+                raise ConfigError(f"沙箱元数据目录归属或类型无效：{directory}")
+            os.chmod(directory, 0o700)
         except PermissionError as exc:
             raise ConfigError(
                 f"平台数据根目录不可写：{self.root}。"
@@ -305,11 +314,22 @@ class MetadataStore:
         path = self.path_for(name)
         if not path.is_file():
             return None
+        self._validate_metadata_path(path)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             raise ValidationError(f"沙箱元数据文件损坏：{path}") from exc
         return SandboxMetadata.from_dict(data)
+
+    def _validate_metadata_path(self, path: Path) -> None:
+        try:
+            info = path.lstat()
+        except OSError as exc:
+            raise ValidationError(f"沙箱元数据路径不可安全读取：{path}") from exc
+        expected_uid = 0 if self.config.instance_id else os.geteuid()
+        private_mode_invalid = self.config.instance_id and info.st_mode & 0o077
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != expected_uid or private_mode_invalid:
+            raise ValidationError(f"沙箱元数据文件不是所有者私有的可信普通文件：{path}")
 
     def list_all(self) -> list[SandboxMetadata]:
         """列出全部沙箱元数据，按名称排序。"""
@@ -323,6 +343,7 @@ class MetadataStore:
             if not path.is_file():
                 continue
             try:
+                self._validate_metadata_path(path)
                 data = json.loads(path.read_text(encoding="utf-8"))
                 result.append(SandboxMetadata.from_dict(data))
             except (json.JSONDecodeError, KeyError, TypeError):
