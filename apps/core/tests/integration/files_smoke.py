@@ -12,6 +12,7 @@ changed, and no host-root test suite is run.
 """
 from __future__ import annotations
 
+import argparse
 import io
 import shlex
 import subprocess
@@ -276,17 +277,27 @@ def source_archive() -> bytes:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prepared-image", help="use a local dependency image and skip apt")
+    args = parser.parse_args()
     if not (CORE / "src" / "sandbox_platform" / "_refresh_helper.py").is_file():
         print("cannot locate apps/core source tree", file=sys.stderr)
         return 2
-    command = (
-        "set -eu; export DEBIAN_FRONTEND=noninteractive; "
-        "apt-get update -qq >/dev/null </dev/null; "
-        "apt-get install -y -qq --no-install-recommends python3 passwd util-linux findutils >/dev/null </dev/null; "
-        f"python3 -c {shlex.quote(BOOTSTRAP)}"
-    )
+    if args.prepared_image:
+        image = args.prepared_image
+        setup = f"python3 -c {shlex.quote(BOOTSTRAP)}"
+    else:
+        image = IMAGE
+        setup = (
+            "export DEBIAN_FRONTEND=noninteractive; "
+            "apt-get update -qq >/dev/null </dev/null; "
+            "apt-get install -y -qq --no-install-recommends python3 passwd util-linux findutils >/dev/null </dev/null; "
+            f"python3 -c {shlex.quote(BOOTSTRAP)}"
+        )
+    command = "set -eu; " + setup
+    pull_policy = ["--pull=never"] if args.prepared_image else []
     result = subprocess.run(
-        ["docker", "run", "--rm", "-i", "--entrypoint", "/bin/sh", IMAGE, "-c", command],
+        ["docker", "run", *pull_policy, "--rm", "-i", "--entrypoint", "/bin/sh", image, "-c", command],
         input=source_archive(),
         check=False,
     )
