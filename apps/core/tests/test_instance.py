@@ -27,7 +27,7 @@ def test_bound_config_paths_and_proxy_name(tmp_path: Path) -> None:
     assert config.host_lock_path == config.host_state / "coordination.lock"
     assert config.proxy_container_name == "sandbox-platform-proxy-" + "a1b2c3d4" * 3 + "a1b2c3"
     assert config.system_user_name("demo").startswith(f"i{config.instance_id[:20]}-")
-    assert len(config.system_user_name("demo")) == 32
+    assert len(config.system_user_name("demo")) == 31
     assert config.system_user_name("demo") != config.system_user_name("other")
     assert config.host_helper_path == Path("/opt/sandbox-platform/1200/bin/sandbox-helper")
     assert config.sandbox_root == config.home / "sandboxes"

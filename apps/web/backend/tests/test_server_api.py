@@ -26,6 +26,7 @@ from sandbox_platform import (
     MountSpec,
     NotFoundError,
     PlatformConfig,
+    Privilege,
     ReclaimPlan,
     SandboxMetadata,
     SandboxService,
@@ -194,7 +195,7 @@ def _core_create_error(
     - 沙箱名带一次性后缀：名字占位同名会互撞，固定用 ``demo`` 会与别的
       用例撞名。
     """
-    service = SandboxService(PlatformConfig.from_env())
+    service = SandboxService(PlatformConfig.from_env(), Privilege(enabled=False))
     try:
         service.create(
             CreateRequest(

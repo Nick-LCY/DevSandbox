@@ -347,9 +347,10 @@ def test_delete_releases_the_name_claim(service: SandboxService) -> None:
 
 # ---------------------------------------------------------------- 文件注入声明的容器内路径
 def test_create_rejects_file_container_path_conflicting_with_socket(
-    service: SandboxService, tmp_path: Path
+    service: SandboxService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """注入的容器内路径撞平台固定挂载的套接字路径：拒绝，不落任何宿主副作用。"""
+    _install_fake_passwd(monkeypatch, {})
     host = tmp_path / "data"
     host.mkdir()
     with pytest.raises(ValidationError) as excinfo:
@@ -364,9 +365,10 @@ def test_create_rejects_file_container_path_conflicting_with_socket(
 
 
 def test_create_rejects_file_container_path_conflicting_with_user_mount(
-    service: SandboxService, tmp_path: Path
+    service: SandboxService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """注入的容器内路径撞用户声明挂载的容器内路径：拒绝。"""
+    _install_fake_passwd(monkeypatch, {})
     host = tmp_path / "data"
     host.mkdir()
     with pytest.raises(ValidationError) as excinfo:

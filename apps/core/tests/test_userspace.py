@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from sandbox_platform import SystemUser, UserSpaceManager
+from sandbox_platform import Privilege, SystemUser, UserSpaceManager
 from sandbox_platform.userspace import pick_free_range
 
 
@@ -91,7 +91,9 @@ def test_remove_subid_range_preserves_other_user_mappings(tmp_path: Path, monkey
     )
     monkeypatch.setattr("sandbox_platform.userspace.SUBUID_FILE", uid_file)
     monkeypatch.setattr("sandbox_platform.userspace.SUBGID_FILE", gid_file)
-    manager = UserSpaceManager(PlatformConfig(home=tmp_path / "platform"))
+    manager = UserSpaceManager(
+        PlatformConfig(home=tmp_path / "platform"), Privilege(enabled=False)
+    )
 
     assert manager.remove_subid_range("sandbox-demo", expected=(700000, 65536))
     assert uid_file.read_text(encoding="utf-8") == "sandbox-demo:900000:65536\nother:800000:65536\n"

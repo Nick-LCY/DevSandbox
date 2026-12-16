@@ -17,7 +17,13 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sandbox_platform import ConnectionInfo, CreateRequest, CreateResult, SandboxMetadata
+from sandbox_platform import (
+    ConnectionInfo,
+    CreateRequest,
+    CreateResult,
+    PlatformConfig,
+    SandboxMetadata,
+)
 
 from sandbox_console.app import create_app
 from sandbox_console.auth import cache_token_file_path, write_token_file
@@ -62,7 +68,8 @@ def make_metadata(name: str = "demo", env: dict[str, str] | None = None) -> Sand
 class RecordingService:
     """记录 create / start 收到的实参（注入两值就挂在实参上）。"""
 
-    def __init__(self) -> None:
+    def __init__(self, config: PlatformConfig) -> None:
+        self.config = config
         self.created: list[CreateRequest] = []
         self.started: list[tuple[str, str | None, str | None]] = []
         self.metadata = make_metadata()
@@ -105,8 +112,8 @@ def clean_url_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def recording_service() -> RecordingService:
-    return RecordingService()
+def recording_service(config: PlatformConfig) -> RecordingService:
+    return RecordingService(config)
 
 
 @pytest.fixture
