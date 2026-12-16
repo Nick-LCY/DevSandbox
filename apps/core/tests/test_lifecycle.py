@@ -432,6 +432,9 @@ class StatefulDaemon:
         self.exit_immediately = False
         self.next_id = 1
 
+    def can_access_path(self, path: str | Path, read_only: bool = False) -> bool:
+        return True
+
     def inspect_container_state(self, name: str) -> tuple[str, bool] | None:
         assert name == "sandbox-demo"
         self.calls.append("inspect")
@@ -444,9 +447,12 @@ class StatefulDaemon:
         return self.current_id is not None and name in ("sandbox-demo", self.current_id)
 
     def container_labels(self, name: str) -> dict[str, str]:
-        assert name == self.current_id
         self._command("labels")
-        return self.labels
+        if name == self.current_id:
+            return self.labels
+        if name in self.dependencies:
+            return {}
+        return {}
 
     def list_container_ids(self) -> set[str]:
         self._command("ps").raise_for_status()
@@ -957,7 +963,7 @@ def test_create_conflict_keeps_new_user_home(
     service._remove_home.assert_not_called()
     daemon.remove_network.assert_called_once_with("demo-net")
     assert daemon.targets == [] and daemon.current_id
-    assert "家目录保留，存在非本次创建的容器" in caplog.text
+    assert "家目录保留，仍有容器未回收" in caplog.text
     service.userspace.remove_subid_range.assert_not_called()
     assert "stop_unit" not in daemon.calls
 
@@ -982,8 +988,14 @@ def test_create_checks_all_containers_before_stopping_daemon(service, new_user_d
     daemon.exit_immediately = True
     with pytest.raises(LifecycleError, match="启动后沙箱容器未运行"):
         service.create(CreateRequest(name="demo", image="busybox"))
-    assert daemon.calls.index("remove") < daemon.calls.index("ps") < daemon.calls.index("stop_unit")
-    service.userspace.remove_user.assert_called_once_with(service.userspace.ensure_user.return_value)
+    assert daemon.calls.index("remove") < daemon.calls.index("ps")
+    if remove_failed:
+        assert "stop_unit" not in daemon.calls
+        service.userspace.remove_user.assert_not_called()
+        service.userspace.remove_subid_range.assert_not_called()
+    else:
+        assert daemon.calls.index("ps") < daemon.calls.index("stop_unit")
+        service.userspace.remove_user.assert_called_once_with(service.userspace.ensure_user.return_value)
 
 
 def test_create_rollback_keeps_home_for_unrelated_container(service, new_user_daemon, caplog):
@@ -994,7 +1006,7 @@ def test_create_rollback_keeps_home_for_unrelated_container(service, new_user_da
     with caplog.at_level("ERROR"), pytest.raises(LifecycleError, match="启动后沙箱容器未运行"):
         service.create(CreateRequest(name="demo", image="busybox"))
     service.userspace.remove_user.assert_not_called()
-    assert "家目录保留，存在非本次创建的容器" in caplog.text
+    assert "家目录保留，仍有容器未回收" in caplog.text
 
 
 def test_create_rejects_replacement_and_rolls_back_by_id(service, create_daemon, monkeypatch):
@@ -1043,7 +1055,7 @@ def test_create_rollback_logs_removal_failure_without_masking_error(
         remove_network.assert_called_once_with("demo-net")
     else:
         remove_network.assert_not_called()
-    service.userspace.remove_subid_range.assert_called_once_with("sandbox-demo")
+    service.userspace.remove_subid_range.assert_not_called()
 
 
 @pytest.mark.parametrize("labels", [
@@ -1119,7 +1131,7 @@ def test_create_aborts_when_existing_container_removal_fails(service, create_dae
     assert daemon.targets == [("remove", original)] and "run" not in daemon.calls
     assert daemon.calls.index("labels") < daemon.calls.index("remove")
     assert service.find("demo") is None
-    service.userspace.remove_subid_range.assert_called_once_with("sandbox-demo")
+    service.userspace.remove_subid_range.assert_not_called()
 
 
 @pytest.mark.parametrize("raises", [True, False])

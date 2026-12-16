@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -33,6 +34,7 @@ from .daemon import (
     LABEL_MANAGED,
     LABEL_NAME,
     LABEL_ROLE,
+    ROLE_DEPENDENCY,
     ROLE_SANDBOX,
     UserContext,
     UserDaemon,
@@ -75,6 +77,7 @@ from .metadata import (
     injection_entry_id,
 )
 from .mounts import MountSpec, parse_mounts, socket_mount
+from .hoststate import HostState
 from .namelock import MSG_CONFLICT, NameLockHandle, NameLocker
 from .proxy import ProxyStatus, RegistryProxyManager
 from .refresh import (
@@ -321,11 +324,22 @@ class SandboxService:
         privilege: Privilege | None = None,
     ) -> None:
         self.config = config or PlatformConfig.from_env()
+        if getattr(self.config, "instance_id", "") and os.geteuid() != 0:
+            raise ConfigError("绑定实例的 SandboxService 只能由 root 受限 helper 进程运行")
         self.privilege = privilege or Privilege()
+        if getattr(self.config, "instance_id", "") and self.privilege.enabled:
+            raise ConfigError("绑定实例的 root helper 必须直接以 root 身份操作，禁止通用免密 sudo")
         self.userspace = UserSpaceManager(self.config, self.privilege)
         self.images = ImageManager(self.config, self.privilege)
         self.proxy = RegistryProxyManager(self.config, self.privilege)
         self.store = MetadataStore(self.config)
+        self.host_state = None
+        if getattr(self.config, "instance_id", ""):
+            state_path = getattr(self.config, "host_state", None)
+            lock_path = getattr(self.config, "host_lock_path", None)
+            if not state_path or not lock_path:
+                raise ConfigError("绑定实例缺少宿主归属记录或全局锁路径")
+            self.host_state = HostState(Path(state_path), Path(lock_path))
         # 端口转发编排（能力本体在 forwarding 模块）：删除沙箱时要一并回收
         # 转发容器与转发记录，所以生命周期服务持有转发编排入口。
         self.forwards = PortForwardManager(self.config, self.privilege, self)
@@ -485,11 +499,111 @@ class SandboxService:
         finally:
             os.close(fd)
 
+    # ---------------------------------------------------------------- 归属核验
+    def _owner_key(self, name: str) -> str:
+        return f"{self.config.instance_id}/{name}"
+
+    def _preflight_account_owner(self, name: str, username: str, user: SystemUser | None = None) -> None:
+        if self.host_state is None:
+            return
+        with self.host_state.locked():
+            records = self.host_state.read()["sandboxes"]
+            record = records.get(self._owner_key(name))
+            if record is None or record.get("system_user") != username:
+                raise SandboxConflictError(f"系统账号已存在但无本实例可信归属：{username}")
+            if user is not None and (record.get("uid"), record.get("gid")) != (user.uid, user.gid):
+                raise SandboxConflictError(f"系统账号身份与宿主归属记录不符：{username}")
+
+    def _register_account_owner(self, name: str, user: SystemUser) -> None:
+        if self.host_state is None:
+            return
+        key = self._owner_key(name)
+        with self.host_state.locked():
+            state = self.host_state.read()
+            existing = state["sandboxes"].get(key)
+            value = {"instance_id": self.config.instance_id, "name": name,
+                     "system_user": user.name, "uid": user.uid, "gid": user.gid,
+                     "home": str(user.home)}
+            if existing is not None and any(existing.get(k) != v for k, v in value.items()):
+                raise SandboxConflictError(f"宿主归属记录与账号不符：{user.name}")
+            state["sandboxes"][key] = value
+            self.host_state.write(state)
+
+    def _verify_metadata_owner(self, metadata: SandboxMetadata) -> None:
+        if self.host_state is None:
+            return
+        if metadata.instance_id != self.config.instance_id:
+            raise SandboxConflictError(f"沙箱元数据不属于当前实例：{metadata.name}")
+        with self.host_state.locked():
+            record = self.host_state.read()["sandboxes"].get(self._owner_key(metadata.name))
+        if not record or any(record.get(k) != v for k, v in {
+            "instance_id": self.config.instance_id, "name": metadata.name,
+            "system_user": metadata.system_user, "uid": metadata.uid, "gid": metadata.gid,
+            "home": metadata.home,
+        }.items()):
+            raise SandboxConflictError(f"沙箱缺少匹配的可信宿主归属记录：{metadata.name}")
+        actual_user = self.userspace.lookup_user(metadata.system_user)
+        if actual_user is None or (actual_user.uid, actual_user.gid, str(actual_user.home)) != (
+            metadata.uid, metadata.gid, metadata.home
+        ):
+            raise SandboxConflictError(f"宿主账号实际身份与可信归属记录不符：{metadata.system_user}")
+        if record.get("container_id") and record.get("container_id") != metadata.container_id:
+            raise SandboxConflictError(f"沙箱容器 ID 与可信宿主归属记录不符：{metadata.name}")
+
+    def _verify_bound_container(self, metadata: SandboxMetadata) -> None:
+        if self.host_state is None:
+            return
+        self._verify_metadata_owner(metadata)
+        with self.host_state.locked():
+            record = self.host_state.read()["sandboxes"].get(self._owner_key(metadata.name))
+        if not record or record.get("container_id") != metadata.container_id:
+            raise SandboxConflictError(f"沙箱缺少完整容器 ID 宿主登记：{metadata.name}")
+        if not re.fullmatch(r"[0-9a-f]{64}", metadata.container_id or ""):
+            raise SandboxConflictError(f"沙箱元数据容器 ID 不完整：{metadata.name}")
+        user = self.userspace.lookup_user(metadata.system_user)
+        if user is None:
+            raise SandboxConflictError(f"沙箱系统账号不存在：{metadata.system_user}")
+        daemon = self._daemon_for_user(user)
+        state = daemon.inspect_container_state(metadata.container_name)
+        if state is not None:
+            self._verify_container_state(metadata, daemon, state)
+
+    def _register_container_owner(self, metadata: SandboxMetadata) -> None:
+        if self.host_state is None:
+            return
+        with self.host_state.locked():
+            state = self.host_state.read()
+            record = state["sandboxes"].get(self._owner_key(metadata.name))
+            if not record:
+                raise SandboxConflictError(f"沙箱账号归属记录不存在：{metadata.name}")
+            record["container_name"] = metadata.container_name
+            record["container_id"] = metadata.container_id
+            record["network_name"] = metadata.network_name if metadata.network_owned else ""
+            self.host_state.write(state)
+
+    def _verify_container(self, metadata: SandboxMetadata, daemon: UserDaemon) -> None:
+        """Demand the recorded full ID and all ownership labels before acting."""
+        state = daemon.inspect_container_state(metadata.container_name)
+        if state is None:
+            return
+        actual_id = state[0]
+        if not re.fullmatch(r"[0-9a-f]{64}", metadata.container_id or "") or actual_id != metadata.container_id:
+            raise SandboxConflictError(f"沙箱容器完整 ID 与可信记录不符：{metadata.container_name}")
+        labels = daemon.container_labels(actual_id)
+        expected = {LABEL_NAME: metadata.name, LABEL_ROLE: ROLE_SANDBOX,
+                    LABEL_MANAGED: "true", "sandbox.platform/instance-id": self.config.instance_id}
+        if any(labels.get(key) != value for key, value in expected.items()):
+            raise SandboxConflictError(f"沙箱容器实例归属标签无效：{metadata.container_name}")
+
     # ---------------------------------------------------------------- 查询
     def find(self, name: str) -> SandboxMetadata | None:
         """取沙箱元数据；不存在返回 ``None``。"""
         name = validate_sandbox_name(name)
-        return self.store.load(name)
+        metadata = self.store.load(name)
+        if metadata is not None:
+            self._verify_metadata_owner(metadata)
+            self._verify_bound_container(metadata)
+        return metadata
 
     def get(self, name: str) -> SandboxMetadata:
         """取沙箱元数据；不存在抛 :class:`NotFoundError`。"""
@@ -497,12 +611,20 @@ class SandboxService:
         metadata = self.store.load(name)
         if metadata is None:
             raise NotFoundError(f"沙箱不存在：{name}")
+        self._verify_metadata_owner(metadata)
+        self._verify_bound_container(metadata)
         return metadata
 
     def list(self) -> list[SandboxMetadata]:
         """列出全部沙箱，并尽力刷新运行状态。"""
         result: list[SandboxMetadata] = []
         for metadata in self.store.list_all():
+            try:
+                self._verify_metadata_owner(metadata)
+                self._verify_bound_container(metadata)
+            except SandboxError:
+                logger.error("忽略无可信实例归属的沙箱元数据：%s", metadata.name)
+                continue
             result.append(self._refresh_state(metadata))
         return result
 
@@ -673,7 +795,15 @@ class SandboxService:
         except ValidationError:
             logger.error("元数据里的系统用户名非法，拒绝使用：%r", metadata.system_user)
             return None
-        return self.userspace.lookup_user(metadata.system_user)
+        user = self.userspace.lookup_user(metadata.system_user)
+        if user is None:
+            return None
+        if self.host_state is not None:
+            with self.host_state.locked():
+                record = self.host_state.read()["sandboxes"].get(self._owner_key(metadata.name))
+            if not record or (record.get("uid"), record.get("gid")) != (user.uid, user.gid):
+                raise SandboxConflictError(f"系统账号实际身份与可信记录不符：{metadata.system_user}")
+        return user
 
     def _container_name(self, name: str) -> str:
         """沙箱容器名。"""
@@ -691,6 +821,34 @@ class SandboxService:
         if not metadata.network_owned:
             return False
         return metadata.network_name == self._network_name(metadata.name)
+
+    def _register_network_owner(self, name: str, network_name: str) -> None:
+        if self.host_state is None:
+            return
+        with self.host_state.locked():
+            state = self.host_state.read()
+            state.setdefault("networks", {})[self._owner_key(name)] = network_name
+            record = state.get("sandboxes", {}).get(self._owner_key(name))
+            if not record or record.get("instance_id") != self.config.instance_id or record.get("name") != name:
+                raise SandboxConflictError(f"沙箱账号归属记录不匹配，拒绝登记网络：{name}")
+            record["network_name"] = network_name
+            self.host_state.write(state)
+
+    def _network_owned_by_instance(self, metadata: SandboxMetadata) -> bool:
+        if self.host_state is None:
+            return self._network_reclaimable(metadata)
+        with self.host_state.locked():
+            state = self.host_state.read()
+        record = state.get("sandboxes", {}).get(self._owner_key(metadata.name), {})
+        return (
+            metadata.network_owned
+            and record.get("instance_id") == self.config.instance_id
+            and record.get("name") == metadata.name
+            and record.get("system_user") == metadata.system_user
+            and (record.get("uid"), record.get("gid")) == (metadata.uid, metadata.gid)
+            and state.get("networks", {}).get(self._owner_key(metadata.name)) == metadata.network_name
+            and record.get("network_name") == metadata.network_name
+        )
 
     def _dependency_containers(
         self, daemon: UserDaemon, metadata: SandboxMetadata
@@ -712,6 +870,17 @@ class SandboxService:
         for container in known + scanned:
             if container == metadata.container_name or container in result:
                 continue
+            try:
+                labels = daemon.container_labels(container)
+            except Exception:
+                if self.host_state is not None:
+                    continue
+                labels = {}
+            if labels.get(LABEL_FORWARD_ROLE) == ROLE_FORWARD:
+                continue
+            if self.host_state is not None:
+                if labels.get("sandbox.platform/instance-id") != self.config.instance_id or labels.get(LABEL_ROLE) != ROLE_DEPENDENCY:
+                    continue
             result.append(container)
         return result
 
@@ -720,6 +889,9 @@ class SandboxService:
         """创建沙箱（固定 7 步，任一步失败回滚已完成步骤）。"""
         name = validate_sandbox_name(request.name)
         system_user_name = self.config.system_user_name(name)
+        existing_user = self.userspace.lookup_user(system_user_name)
+        if self.host_state is not None and existing_user is not None:
+            self._preflight_account_owner(name, system_user_name, existing_user)
         if len(system_user_name) > MAX_SYSTEM_USER_LENGTH:
             raise ValidationError(f"沙箱名过长，系统用户名会超过 {MAX_SYSTEM_USER_LENGTH} 字符：{name}")
         validate_system_user_name(system_user_name)
@@ -744,29 +916,46 @@ class SandboxService:
         # 先回滚容器、网络等资源，再趁 daemon 仍可查询时判断是否能回收新用户。
         completed: list[tuple[str, object]] = []
         user_steps: list[tuple[str, object]] = []
-        new_user: SystemUser | None = None
         container_id: str | None = None
         current_step = CREATE_STEP_NAMES[0]
         try:
             # ① 创建专属用户（只有本次新建的用户才进回滚清单）
+            existing_user = self.userspace.lookup_user(system_user_name)
+            if self.host_state is not None and existing_user is not None:
+                self._preflight_account_owner(name, system_user_name, existing_user)
             system_user = self.userspace.ensure_user(system_user_name)
+            if self.host_state is not None:
+                self._register_account_owner(name, system_user)
             daemon = self._daemon_for_user(system_user)
             if system_user.created:
-                new_user = system_user
+                user_steps.append((current_step, self._rollback_owner_record(name, system_user)))
                 user_steps.append((current_step, self._rollback_user(system_user)))
 
             # ② 登记子 UID/GID 段
             current_step = CREATE_STEP_NAMES[1]
+            entries_before = self.userspace.read_subid_entries(system_user.name)
             subid = self.userspace.allocate_subid_range(system_user.name)
-            user_steps.append((current_step, self._rollback_subid(system_user.name)))
+            if not entries_before or system_user.created:
+                user_steps.append((current_step, self._rollback_subid(system_user.name, subid)))
 
             # ③ 写入并启动 systemd 用户单元（含 enable-linger）
             current_step = CREATE_STEP_NAMES[2]
             # 合并 CA 束必须先于守护进程就位（单元里的 SSL_CERT_FILE 指向它）
             self._install_ca_bundle(current_step, system_user)
+            unit_path = self.userspace.unit_path(system_user)
+            unit_preexisting = unit_path.exists()
+            daemon_was_active = daemon.is_active()
+            daemon_was_enabled = daemon.is_enabled() if hasattr(daemon, "is_enabled") else False
+            linger_was_enabled = self.userspace.linger_state(system_user.name) is True
             unit_path = self.userspace.write_docker_unit(system_user)
-            # 单元文件与 linger 一旦落地就要有回滚动作：回滚动作在启动守护进程之前登记
-            user_steps.append((current_step, self._rollback_unit(daemon, system_user, unit_path)))
+            # 回滚只恢复由本次操作改变的 service/enable/unit 状态。
+            user_steps.append((current_step, self._rollback_unit(
+                daemon, system_user, unit_path,
+                not unit_preexisting,
+                not daemon_was_active,
+                not daemon_was_enabled,
+                not linger_was_enabled,
+            )))
             self.userspace.enable_linger(system_user.name)
             if not daemon.wait_for_runtime_dir(timeout=60):
                 daemon.ensure_user_manager()
@@ -793,16 +982,20 @@ class SandboxService:
 
             # ④ 解析用户声明挂载（只解析与校验，不动宿主目录）
             current_step = CREATE_STEP_NAMES[3]
-            user_mounts = self._parse_user_mounts(request.mount_declarations)
+            access_check = getattr(daemon, "can_access_path", None)
+            user_mounts = self._parse_user_mounts(
+                request.mount_declarations, access_check=access_check
+            )
             socket = socket_mount(str(daemon.context.socket_path), self.config.socket_mount_path)
             for mount in user_mounts:
                 if mount.container_path == socket.container_path:
                     raise ValidationError(
                         f"容器内路径 {mount.container_path} 是平台固定挂载的套接字路径，用户不能重复声明"
                     )
-                if not daemon.can_access_path(mount.host_path):
+                if not daemon.can_access_path(mount.host_path, mount.read_only):
+                    required = "可读且可穿过" if mount.read_only else "可读、可写且可穿过"
                     raise ValidationError(
-                        f"宿主路径对沙箱用户 {daemon.context.user} 不可访问（需可读且可穿过）：{mount.host_path}"
+                        f"宿主路径对沙箱用户 {daemon.context.user} 不可访问（需{required}）：{mount.host_path}"
                     )
             all_mounts = [socket, *user_mounts]
 
@@ -819,6 +1012,7 @@ class SandboxService:
                 privilege=self.privilege,
                 extra_forbidden=[self.config.home],
                 home_scope=home_scope,
+                deployer_uid=self.config.deployer_uid,
             )
             file_mounts = [item.mount for item in staged_files]
             # 注入声明记录（**实例事实**）：已校验的源路径 + 托管副本 + 容器
@@ -840,17 +1034,28 @@ class SandboxService:
             network_name = request.network_name or self._network_name(name)
             network_owned = request.network_name is None
             network_existed = daemon.network_exists(network_name)
+            if self.host_state is not None and network_existed and network_owned:
+                with self.host_state.locked():
+                    state_record = self.host_state.read()
+                    owner_record = state_record.get("sandboxes", {}).get(self._owner_key(name), {})
+                    if (state_record.get("networks", {}).get(self._owner_key(name)) != network_name
+                            or owner_record.get("network_name") != network_name):
+                        raise LifecycleError(current_step, f"同名网络缺少可信实例归属，拒绝接管：{network_name}")
+            if not network_existed and not network_owned:
+                raise LifecycleError(current_step, f"用户指定网络不存在，拒绝创建或接管：{network_name}")
             if not network_existed:
                 created = daemon.create_network(network_name)
                 if not created.ok:
                     raise LifecycleError(current_step, f"创建网络 {network_name} 失败：{created.output.strip()}")
                 if network_owned:
-                    completed.append((current_step, self._rollback_network(daemon, network_name)))
+                    completed.append((current_step, self._rollback_network(daemon, network_name, name)))
+                    if self.host_state is not None:
+                        self._register_network_owner(name, network_name)
             container_name = self._container_name(name)
             self._remove_owned_predecessor(daemon, name, container_name, current_step)
             # 归属检查失败时不碰既有网络，检查通过后沿用原有的平台网络回滚规则。
-            if network_owned and network_existed:
-                completed.append((current_step, self._rollback_network(daemon, network_name)))
+            if network_owned and network_existed and self.host_state is None:
+                completed.append((current_step, self._rollback_network(daemon, network_name, name)))
             run_result = self._run_sandbox_container(
                 daemon,
                 container_name=container_name,
@@ -866,7 +1071,7 @@ class SandboxService:
             )
             # 只有成功的 docker run 返回的完整 ID 能证明归属。不能按名称回滚。
             container_id = self._created_container_id(run_result, current_step)
-            completed.append((current_step, self._rollback_container(daemon, container_id)))
+            completed.append((current_step, self._rollback_container(daemon, container_id, name, system_user)))
             self._require_running(
                 daemon.inspect_container_state(container_name), container_name, current_step, container_id
             )
@@ -897,8 +1102,10 @@ class SandboxService:
                 command=list(request.command or ()),
                 env=dict(request.env),
                 workdir=request.workdir or "",
+                instance_id=getattr(self.config, "instance_id", ""),
             )
             self.store.save(metadata)
+            self._register_container_owner(metadata)
             completed.append((current_step, self._rollback_metadata(name)))
 
             # ⑦ 输出连接方式与命令提示
@@ -907,7 +1114,7 @@ class SandboxService:
             return CreateResult(metadata=metadata, connection=connection, steps=CREATE_STEP_NAMES)
         except Exception as exc:
             self._rollback(completed)
-            if new_user is None or self._can_rollback_user(daemon, new_user, container_id):
+            if user_steps and self._can_rollback_user(daemon, system_user):
                 self._rollback(user_steps)
             if isinstance(exc, CommandError):
                 raise LifecycleError(current_step, f"命令执行失败（{exc.returncode}）", cause=exc) from exc
@@ -915,9 +1122,8 @@ class SandboxService:
                 raise
             raise LifecycleError(current_step, str(exc), cause=exc) from exc
 
-    @staticmethod
     def _remove_owned_predecessor(
-        daemon: UserDaemon, name: str, container_name: str, step: str
+        self, daemon: UserDaemon, name: str, container_name: str, step: str
     ) -> None:
         """仅按已核验归属的完整 ID 删除遗留容器，避免同名替换误删。"""
         conflict = f"同名容器已被非本平台管理的容器占用：{container_name}"
@@ -929,7 +1135,17 @@ class SandboxService:
             labels = daemon.container_labels(container_id)
         except Exception as exc:
             raise LifecycleError(step, f"{conflict}（无法确认归属：{exc}）", cause=exc) from exc
-        if not labels or labels.get(LABEL_NAME) != name or labels.get(LABEL_MANAGED) != "true":
+        expected = {LABEL_NAME: name, LABEL_MANAGED: "true"}
+        if self.host_state is not None:
+            with self.host_state.locked():
+                owner = self.host_state.read()["sandboxes"].get(self._owner_key(name))
+            if not owner or owner.get("container_id") != container_id:
+                raise LifecycleError(step, conflict)
+            if not re.fullmatch(r"[0-9a-f]{64}", container_id):
+                raise LifecycleError(step, conflict)
+            expected.update({LABEL_ROLE: ROLE_SANDBOX,
+                             "sandbox.platform/instance-id": self.config.instance_id})
+        if not labels or any(labels.get(key) != value for key, value in expected.items()):
             raise LifecycleError(step, conflict)
         removed = daemon.remove_container(container_id)
         if not removed.ok:
@@ -985,6 +1201,8 @@ class SandboxService:
             LABEL_ROLE: ROLE_SANDBOX,
             LABEL_MANAGED: "true",
         }
+        if self.host_state is not None:
+            labels["sandbox.platform/instance-id"] = self.config.instance_id
         container_env = dict(env)
         if network:
             container_env[SANDBOX_NETWORK_ENV] = network
@@ -996,6 +1214,10 @@ class SandboxService:
             container_env[SANDBOX_IMAGE_CACHE_URL_ENV] = image_cache_url
         if image_cache_token:
             container_env[SANDBOX_IMAGE_CACHE_TOKEN_ENV] = image_cache_token
+        logger.info(
+            "创建沙箱容器请求：sandbox=%s image=%s network=%s mount_count=%d env_keys=%s command_argc=%d",
+            name, image, network, len(mounts), sorted(container_env), len(command or ()),
+        )
         return daemon.run_container(
             name=container_name,
             image=image,
@@ -1039,35 +1261,46 @@ class SandboxService:
             )
 
     def _ensure_data_directories(self) -> None:
-        """准备平台数据目录（特权创建，属主为当前调用者）。"""
-        for path in (
-            self.config.home,
-            self.config.sandbox_root,
-            self.config.lock_root,
-            self.config.temp_root,
-        ):
+        """准备运行期目录；绑定实例将元数据与锁目录限制为 root 私有。"""
+        if self.host_state is None:
+            paths = ((self.config.home, 0o755), (self.config.sandbox_root, 0o755),
+                     (self.config.lock_root, 0o755), (self.config.temp_root, 0o755))
+            owner_uid, owner_gid = os.getuid(), os.getgid()
+        else:
+            paths = ((self.config.sandbox_root, 0o700),
+                     (self.config.lock_root, 0o700),
+                     (self.config.temp_root, 0o700))
+            owner_uid = owner_gid = 0
+        for path, mode in paths:
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                info = None
+            if info is not None:
+                if not stat.S_ISDIR(info.st_mode) or (self.host_state is not None and info.st_uid != 0):
+                    raise ConfigError(f"运行期目录不是可信真实目录，拒绝接管：{path}")
+                if self.host_state is not None:
+                    os.chmod(path, mode)
+                continue
             run(
-                self.privilege.wrap(
-                    [
-                        "install",
-                        "-d",
-                        "-m",
-                        "0755",
-                        "-o",
-                        str(os.getuid()),
-                        "-g",
-                        str(os.getgid()),
-                        str(path),
-                    ]
-                ),
+                self.privilege.wrap([
+                    "/usr/bin/install", "-d", "-m", f"{mode:04o}",
+                    "-o", str(owner_uid), "-g", str(owner_gid), str(path),
+                ]),
                 check=True,
             )
 
-    def _parse_user_mounts(self, declarations: tuple[str, ...] | list[str]) -> list[MountSpec]:
+    def _parse_user_mounts(
+        self,
+        declarations: tuple[str, ...] | list[str],
+        *,
+        access_check=None,
+    ) -> list[MountSpec]:
         """解析用户声明挂载（平台数据根等敏感路径一律拒绝）。"""
         return parse_mounts(
             list(declarations),
             extra_forbidden=[self.config.home],
+            access_check=access_check,
         )
 
     def _parse_file_declarations(
@@ -1092,6 +1325,7 @@ class SandboxService:
         return SandboxHomeScope(
             user_prefix=self.config.user_prefix,
             privilege=self.privilege,
+            deployer_uid=self.config.deployer_uid,
         )
 
     def _injection_record(self, index: int, item: StagedInjection) -> InjectionRecord:
@@ -1147,6 +1381,7 @@ class SandboxService:
                 spec.host_path,
                 extra_forbidden=[self.config.home],
                 home_scope=home_scope,
+                deployer_uid=self.config.deployer_uid,
             )
 
     def _connection_info(self, metadata: SandboxMetadata, daemon: UserDaemon) -> ConnectionInfo:
@@ -1206,6 +1441,10 @@ class SandboxService:
     ) -> SandboxMetadata:
         """启动流程本体（调用方必须已持有名字锁）。"""
         metadata = self.get(name)
+        if self.host_state is not None:
+            if metadata.instance_id != self.config.instance_id:
+                raise SandboxConflictError(f"沙箱元数据不属于当前实例：{metadata.name}")
+            self._verify_metadata_owner(metadata)
         user = self._resolve_user(metadata)
         if user is None:
             raise LifecycleError("启动沙箱", f"沙箱系统用户在宿主上不存在：{metadata.system_user}")
@@ -1235,6 +1474,8 @@ class SandboxService:
         state = self._inspect_and_sync(daemon, metadata)
         expected_id = state[0] if state is not None else None
         if state is not None and state[1]:
+            if self.host_state is not None:
+                self._verify_container_state(metadata, daemon, state)
             return metadata
 
         try:
@@ -1244,6 +1485,9 @@ class SandboxService:
                 expected_id = self._create_missing_container(
                     daemon, metadata, image_cache_url, image_cache_token
                 )
+                if self.host_state is not None:
+                    metadata.container_id = expected_id
+                    self._register_container_owner(metadata)
             else:
                 result = daemon.start_container(expected_id)
                 if not result.ok:
@@ -1279,12 +1523,31 @@ class SandboxService:
     ) -> tuple[str, bool] | None:
         """后续操作或复查可能失败，先落盘已确认的变化。缺失时保留最后已知 ID。"""
         state = daemon.inspect_container_state(metadata.container_name)
+        if self.host_state is not None:
+            if state is not None:
+                self._verify_container_state(metadata, daemon, state)
         container_id, running = state if state is not None else (metadata.container_id, False)
         status = STATE_RUNNING if running else STATE_STOPPED
         if (metadata.container_id, metadata.state) != (container_id, status):
             metadata.container_id, metadata.state = container_id, status
             self.store.save(metadata)
         return state
+
+    def _verify_container_state(self, metadata: SandboxMetadata, daemon: UserDaemon, state: tuple[str, bool]) -> None:
+        with self.host_state.locked():
+            record = self.host_state.read()["sandboxes"].get(self._owner_key(metadata.name))
+        if not record or record.get("container_id") != state[0]:
+            raise SandboxConflictError(f"容器 ID 与宿主可信记录不符：{metadata.container_name}")
+        if state[0] != metadata.container_id:
+            raise SandboxConflictError(f"沙箱容器完整 ID 与可信记录不符：{metadata.container_name}")
+        if not record or record.get("container_id") != state[0]:
+            raise SandboxConflictError(f"容器 ID 与宿主可信记录不符：{metadata.container_name}")
+        labels = daemon.container_labels(state[0])
+        for key, value in ((LABEL_NAME, metadata.name), (LABEL_ROLE, ROLE_SANDBOX),
+                           (LABEL_MANAGED, "true"),
+                           ("sandbox.platform/instance-id", self.config.instance_id)):
+            if labels.get(key) != value:
+                raise SandboxConflictError(f"沙箱容器实例归属标签无效：{metadata.container_name}")
 
     def _sync_after_failure(
         self, daemon: UserDaemon, metadata: SandboxMetadata
@@ -1309,6 +1572,14 @@ class SandboxService:
         )
 
         if not daemon.network_exists(metadata.network_name):
+            if not metadata.network_owned:
+                raise SandboxConflictError(
+                    f"用户指定网络已不存在，拒绝创建或接管：{metadata.network_name}"
+                )
+            if self.host_state is not None and not self._network_owned_by_instance(metadata):
+                raise SandboxConflictError(
+                    f"网络缺少可信实例归属，拒绝创建：{metadata.network_name}"
+                )
             created = daemon.create_network(metadata.network_name)
             if not created.ok:
                 raise LifecycleError("启动沙箱", f"创建网络 {metadata.network_name} 失败：{created.output.strip()}")
@@ -1559,7 +1830,22 @@ class SandboxService:
         forward_containers = set(
             daemon.container_names_by_label(f"{LABEL_FORWARD_ROLE}={ROLE_FORWARD}")
         )
-        return [name for name in scanned if name not in forward_containers]
+        candidates = [name for name in scanned if name not in forward_containers]
+        if self.host_state is None:
+            return candidates
+        result: list[str] = []
+        for container in candidates:
+            if container == metadata.container_name:
+                state = daemon.inspect_container_state(container)
+                if state is not None:
+                    self._verify_container_state(metadata, daemon, state)
+                    result.append(container)
+                continue
+            labels = daemon.container_labels(container)
+            if (labels.get("sandbox.platform/instance-id") == self.config.instance_id
+                    and labels.get(LABEL_ROLE) == ROLE_DEPENDENCY):
+                result.append(container)
+        return result
 
     def delete(self, name: str) -> DeleteResult:
         """删除沙箱：按固定回收清单回收平台资源，用户声明挂载的宿主机目录一律不触碰。"""
@@ -1615,6 +1901,27 @@ class SandboxService:
             for container in sorted(containers):
                 if not daemon.container_exists(container):
                     continue
+                try:
+                    labels = daemon.container_labels(container)
+                except Exception:
+                    if self.host_state is not None:
+                        failed.append(f"容器 {container} 归属核验失败，保留容器")
+                        continue
+                    labels = {}
+                if labels.get(LABEL_FORWARD_ROLE) == ROLE_FORWARD:
+                    # 转发容器由 PortForwardManager 按 sandbox-platform.forward.* 标签
+                    # 单独核验与回收，不能把它误认成网络依赖容器。
+                    continue
+                if self.host_state is not None:
+                    if container == metadata.container_name:
+                        state = daemon.inspect_container_state(container)
+                        if state is None:
+                            continue
+                        self._verify_container_state(metadata, daemon, state)
+                    else:
+                        labels = daemon.container_labels(container)
+                        if labels.get("sandbox.platform/instance-id") != self.config.instance_id or labels.get(LABEL_ROLE) != ROLE_DEPENDENCY:
+                            continue
                 result = daemon.remove_container(container)
                 if result.ok:
                     removed.append(f"容器 {container}")
@@ -1622,7 +1929,7 @@ class SandboxService:
                     failed.append(f"容器 {container} 删除失败：{result.output.strip()}")
 
             # ② 删除网桥网络（仅平台自建的网络）
-            if self._network_reclaimable(metadata) and daemon.network_exists(
+            if self._network_owned_by_instance(metadata) and daemon.network_exists(
                 metadata.network_name
             ):
                 result = daemon.remove_network(metadata.network_name)
@@ -1636,68 +1943,96 @@ class SandboxService:
                     metadata.network_name,
                 )
 
-            # ③ 停止并禁用 systemd 用户单元（单元路径按现查到的家目录重算）
-            unit_path = self.userspace.unit_path(user)
-            disable_result = daemon.disable_daemon()
-            if not disable_result.ok and daemon.is_enabled():
-                failed.append(f"禁用用户级守护进程单元失败：{disable_result.output.strip()}")
-            stop_result = daemon.stop_daemon()
-            if not stop_result.ok and daemon.is_active():
-                failed.append(f"停止用户级守护进程失败：{stop_result.output.strip()}")
-            if not self.userspace.disable_linger(user.name):
-                if self.userspace.linger_state(user.name) is True:
-                    failed.append(f"关闭 linger 保活失败：{user.name}")
-                else:
-                    logger.warning("关闭 linger 保活失败：%s（已确认 linger 未开启）", user.name)
-            if self._remove_unit_files(unit_path):
-                removed.append(f"systemd 用户单元 {unit_path}")
-            else:
-                failed.append(f"systemd 用户单元 {unit_path} 删除失败")
-
-            # ④ 删除用户与家目录
-            if self.userspace.user_exists(user.name):
-                if self.userspace.remove_user(user):
-                    removed.append(f"系统用户 {user.name} 与家目录 {user.home}")
-                else:
-                    removed.append(f"系统用户 {user.name}")
-                    failed.append(
-                        f"系统用户 {user.name} 仍有残留进程，家目录 {user.home} 未回收"
+            if self.host_state is not None:
+                try:
+                    self.userspace.validate_subid_range(
+                        metadata.system_user,
+                        (metadata.subid_start, metadata.subid_length),
                     )
-            else:
-                removed.append(f"系统用户 {user.name}（此前已不存在）")
-                self._remove_home(user.home)
+                except SandboxError as exc:
+                    failed.append(f"子 UID/GID 映射核验失败，保留账号资源：{exc}")
 
-        # ⑤ 回收子 UID/GID 段（用户名必须先过白名单）
-        try:
-            validate_system_user_name(metadata.system_user)
-        except ValidationError:
-            failed.append(f"系统用户名非法，未回收子 UID/GID 段：{metadata.system_user!r}")
+            if self.host_state is not None and failed:
+                logger.error("沙箱 %s 有资源回收失败，保留账号、守护进程与映射以供恢复", name)
+            else:
+                # ③ 停止并禁用 systemd 用户单元（单元路径按现查到的家目录重算）
+                unit_path = self.userspace.unit_path(user)
+                disable_result = daemon.disable_daemon()
+                if not disable_result.ok and daemon.is_enabled():
+                    failed.append(f"禁用用户级守护进程单元失败：{disable_result.output.strip()}")
+                stop_result = daemon.stop_daemon()
+                if not stop_result.ok and daemon.is_active():
+                    failed.append(f"停止用户级守护进程失败：{stop_result.output.strip()}")
+                if not self.userspace.disable_linger(user.name):
+                    if self.userspace.linger_state(user.name) is True:
+                        failed.append(f"关闭 linger 保活失败：{user.name}")
+                    else:
+                        logger.warning("关闭 linger 保活失败：%s（已确认 linger 未开启）", user.name)
+                if self._remove_unit_files(unit_path, user):
+                    removed.append(f"systemd 用户单元 {unit_path}")
+                else:
+                    failed.append(f"systemd 用户单元 {unit_path} 删除失败")
+
+                # ④ 删除用户与家目录
+                if self.host_state is not None and failed:
+                    logger.error("沙箱 %s 守护进程或单元回收失败，保留账号与数据", name)
+                elif self.userspace.user_exists(user.name):
+                    if self.userspace.remove_user(user):
+                        removed.append(f"系统用户 {user.name} 与家目录 {user.home}")
+                    else:
+                        removed.append(f"系统用户 {user.name}")
+                        failed.append(
+                            f"系统用户 {user.name} 仍有残留进程，家目录 {user.home} 未回收"
+                        )
+                else:
+                    removed.append(f"系统用户 {user.name}（此前已不存在）")
+                    self._remove_home(user.home)
+
+        if self.host_state is not None and failed:
+            failed.append("平台元数据与宿主归属记录已保留，待资源恢复后重试删除")
         else:
-            had_entries = bool(self.userspace.read_subid_entries(metadata.system_user))
+            # ⑤ 回收子 UID/GID 段（用户名必须先过白名单）
             try:
-                self.userspace.remove_subid_range(metadata.system_user)
-            except SandboxError as exc:
-                failed.append(f"子 UID/GID 段回收失败：{exc}")
+                validate_system_user_name(metadata.system_user)
+            except ValidationError:
+                failed.append(f"系统用户名非法，未回收子 UID/GID 段：{metadata.system_user!r}")
             else:
-                if had_entries:
-                    removed.append(f"子 UID/GID 段 {metadata.subid_start}:{metadata.subid_length}")
-                else:
-                    removed.append(
-                        f"子 UID/GID 段 {metadata.subid_start}:{metadata.subid_length}（此前已随用户删除回收）"
+                expected_subid = (metadata.subid_start, metadata.subid_length)
+                had_entries = (
+                    self.userspace.has_subid_range(metadata.system_user, expected_subid)
+                    if self.host_state is not None
+                    else bool(self.userspace.read_subid_entries(metadata.system_user))
+                )
+                try:
+                    self.userspace.remove_subid_range(
+                        metadata.system_user,
+                        expected=expected_subid if self.host_state is not None else None,
                     )
+                except SandboxError as exc:
+                    failed.append(f"子 UID/GID 段回收失败：{exc}")
+                else:
+                    if had_entries:
+                        removed.append(f"子 UID/GID 段 {metadata.subid_start}:{metadata.subid_length}")
+                    else:
+                        removed.append(
+                            f"子 UID/GID 段 {metadata.subid_start}:{metadata.subid_length}（此前已随用户删除回收）"
+                        )
 
-        # ⑥ 删除平台元数据
-        try:
-            deleted_metadata = self.store.delete(name)
-        except OSError as exc:
-            failed.append(f"平台元数据 {self.store.path_for(name)} 删除失败：{exc}")
-        else:
-            if deleted_metadata:
-                removed.append(f"平台元数据 {self.store.path_for(name)}")
-                # 沙箱确实没了，名字重新变为可用
-                self._release_name_claim(name)
+            if self.host_state is not None and failed:
+                failed.append("宿主归属记录已保留，待映射问题修复后重试删除")
             else:
-                failed.append(f"平台元数据 {self.store.path_for(name)} 删除失败")
+                # ⑥ 删除平台元数据
+                try:
+                    deleted_metadata = self.store.delete(name)
+                except OSError as exc:
+                    failed.append(f"平台元数据 {self.store.path_for(name)} 删除失败：{exc}")
+                else:
+                    if deleted_metadata:
+                        removed.append(f"平台元数据 {self.store.path_for(name)}")
+                        self._clear_host_owner(metadata)
+                        self._release_name_claim(name)
+                    else:
+                        failed.append(f"平台元数据 {self.store.path_for(name)} 删除失败")
 
         return DeleteResult(
             name=name,
@@ -1707,16 +2042,28 @@ class SandboxService:
             plan=plan,
         )
 
-    def _remove_unit_files(self, unit_path: Path) -> bool:
-        """删除用户级单元文件与 enable 软链；全部成功返回 ``True``。"""
-        wants_path = unit_path.parent / "default.target.wants" / unit_path.name
-        ok = True
-        for path in (unit_path, wants_path):
-            result = run(self.privilege.wrap(["rm", "-f", str(path)]), check=False)
-            if not result.ok:
-                logger.error("删除单元文件失败：%s（%s）", path, result.output.strip())
-                ok = False
-        return ok
+    def _clear_host_owner(self, metadata: SandboxMetadata) -> None:
+        if self.host_state is None:
+            return
+        key = self._owner_key(metadata.name)
+        with self.host_state.locked():
+            state = self.host_state.read()
+            record = state.get("sandboxes", {}).get(key)
+            if record is not None and record.get("container_id") == metadata.container_id:
+                state["sandboxes"].pop(key, None)
+                if state.get("networks", {}).get(key) == metadata.network_name:
+                    state["networks"].pop(key, None)
+                self.host_state.write(state)
+
+    def _remove_unit_files(self, unit_path: Path, user: SystemUser) -> bool:
+        """让沙箱账号自行删除自己的单元文件，不以 root 写入其家目录。"""
+        if unit_path != self.userspace.unit_path(user):
+            return False
+        try:
+            return self.userspace.remove_docker_unit(user)
+        except (SandboxError, OSError) as exc:
+            logger.error("删除 systemd 用户单元失败：%s（%s）", unit_path, exc)
+            return False
 
     def _remove_home(self, home: Path) -> None:
         """清理已不存在用户的残留家目录（失败只记日志，不吞异常）。"""
@@ -1738,22 +2085,41 @@ class SandboxService:
                 logger.error("回滚步骤「%s」失败：%s", step, exc)
 
     @staticmethod
-    def _can_rollback_user(
-        daemon: UserDaemon, user: SystemUser, created_id: str | None
-    ) -> bool:
-        """用户家目录含 rootless Docker 可写层，保留时也要保留其单元和子 ID 映射。"""
+    def _can_rollback_user(daemon: UserDaemon, user: SystemUser) -> bool:
+        """只有确认用户 daemon 中没有任何容器时才回收账号级资源。"""
         try:
-            remaining = [cid for cid in daemon.list_container_ids() if cid != created_id]
+            remaining = list(daemon.list_container_ids())
         except Exception as exc:
             logger.error("用户 %s 家目录保留，无法枚举容器：%s（%s）", user.name, user.home, exc)
             return False
         if remaining:
             logger.error(
-                "用户 %s 家目录保留，存在非本次创建的容器：%s（%s）",
+                "用户 %s 家目录保留，仍有容器未回收：%s（%s）",
                 user.name, user.home, ", ".join(sorted(remaining)),
             )
             return False
         return True
+
+    def _rollback_owner_record(self, name: str, user: SystemUser):
+        """Remove only the ownership record created during this attempt."""
+
+        def action() -> None:
+            if self.host_state is None:
+                return
+            key = self._owner_key(name)
+            with self.host_state.locked():
+                state = self.host_state.read()
+                record = state.get("sandboxes", {}).get(key)
+                if (
+                    record
+                    and (record.get("uid"), record.get("gid")) == (user.uid, user.gid)
+                    and not record.get("container_id")
+                    and not record.get("network_name")
+                ):
+                    state["sandboxes"].pop(key, None)
+                    self.host_state.write(state)
+
+        return action
 
     def _rollback_user(self, system_user: SystemUser):
         """回滚：删除用户与家目录（只针对本次新建的用户）。"""
@@ -1766,29 +2132,81 @@ class SandboxService:
 
         return action
 
-    def _rollback_subid(self, user_name: str):
-        """回滚：回收子 ID 段。"""
+    def _rollback_subid(self, user_name: str, allocated: SubIdRange):
+        """回收且只回收本次新写入的相同 UID/GID 映射。"""
 
         def action() -> None:
-            self.userspace.remove_subid_range(user_name)
+            current = self.userspace.read_subid_entries(user_name)
+            expected = (allocated.start, allocated.length)
+            if (current.get("subuid") == expected and current.get("subgid") == expected) or self.host_state is None:
+                self.userspace.remove_subid_range(user_name, expected=expected)
 
         return action
 
-    def _rollback_unit(self, daemon: UserDaemon, system_user: SystemUser, unit_path: Path):
-        """回滚：停用并删除用户级单元，同时关闭 linger。"""
+    def _rollback_unit(
+        self, daemon: UserDaemon, system_user: SystemUser, unit_path: Path,
+        remove_unit: bool = True, stop_daemon: bool = True,
+        disable_daemon: bool = True, disable_linger: bool = True,
+    ):
+        """恢复本次建立的用户单元状态，不停止或移除既有服务。"""
 
         def action() -> None:
-            daemon.disable_daemon()
-            daemon.stop_daemon()
-            self.userspace.disable_linger(system_user.name)
-            self._remove_unit_files(unit_path)
+            if disable_daemon:
+                daemon.disable_daemon()
+            if stop_daemon:
+                daemon.stop_daemon()
+            if disable_linger:
+                self.userspace.disable_linger(system_user.name)
+            if remove_unit:
+                self._remove_unit_files(unit_path, system_user)
 
         return action
 
-    def _rollback_container(self, daemon: UserDaemon, container_id: str):
-        """只删除本次成功创建的容器，即使同名容器已经被替换。"""
+    def _rollback_container(
+        self,
+        daemon: UserDaemon,
+        container_id: str,
+        sandbox_name: str | None = None,
+        user: SystemUser | None = None,
+    ):
+        """只删除本次创建且再次核验过归属的容器。"""
 
         def action() -> None:
+            if self.host_state is not None:
+                if sandbox_name is None or user is None:
+                    raise SandboxConflictError("绑定实例回滚容器时缺少账号身份")
+                with self.host_state.locked():
+                    record = self.host_state.read().get("sandboxes", {}).get(
+                        self._owner_key(sandbox_name)
+                    )
+                if (
+                    not record
+                    or record.get("instance_id") != self.config.instance_id
+                    or record.get("name") != sandbox_name
+                    or record.get("system_user") != user.name
+                    or (record.get("uid"), record.get("gid")) != (user.uid, user.gid)
+                    or record.get("container_id") not in (None, container_id)
+                ):
+                    raise SandboxConflictError(
+                        f"回滚容器缺少匹配的可信宿主归属，保留容器：{container_id}"
+                    )
+                state = daemon.inspect_container_state(container_id)
+                if state is not None:
+                    if state[0] != container_id:
+                        raise SandboxConflictError(
+                            f"回滚容器 ID 与本次创建结果不符，保留容器：{container_id}"
+                        )
+                    labels = daemon.container_labels(container_id)
+                    expected = {
+                        LABEL_NAME: sandbox_name,
+                        LABEL_ROLE: ROLE_SANDBOX,
+                        LABEL_MANAGED: "true",
+                        "sandbox.platform/instance-id": self.config.instance_id,
+                    }
+                    if any(labels.get(key) != value for key, value in expected.items()):
+                        raise SandboxConflictError(
+                            f"回滚容器实例归属标签无效，保留容器：{container_id}"
+                        )
             try:
                 result = daemon.remove_container(container_id)
             except (CommandError, OSError) as exc:
@@ -1798,19 +2216,55 @@ class SandboxService:
             if not result.ok:
                 reason = result.output.strip() or f"退出码 {result.returncode}"
                 raise LifecycleError(CREATE_STEP_NAMES[4], f"删除容器 {container_id} 失败：{reason}")
+            if self.host_state is not None:
+                with self.host_state.locked():
+                    state = self.host_state.read()
+                    for record in state.get("sandboxes", {}).values():
+                        if record.get("container_id") == container_id:
+                            record.pop("container_id", None)
+                            record.pop("container_name", None)
+                            self.host_state.write(state)
+                            break
 
         return action
 
-    def _rollback_network(self, daemon: UserDaemon, network_name: str):
-        """独立回收平台网络，不受容器创建或回滚失败影响。"""
+    def _rollback_network(
+        self, daemon: UserDaemon, network_name: str, sandbox_name: str | None = None
+    ):
+        """独立回收本次创建的平台网络与对应宿主登记。"""
 
         def action() -> None:
+            if self.host_state is not None and sandbox_name is not None:
+                key = self._owner_key(sandbox_name)
+                with self.host_state.locked():
+                    state = self.host_state.read()
+                    record = state.get("sandboxes", {}).get(key)
+                    if (
+                        state.get("networks", {}).get(key) != network_name
+                        or not record
+                        or record.get("instance_id") != self.config.instance_id
+                        or record.get("name") != sandbox_name
+                        or record.get("network_name") != network_name
+                    ):
+                        raise SandboxConflictError(
+                            f"回滚网络缺少匹配的可信宿主归属，保留网络：{network_name}"
+                        )
             if daemon.network_exists(network_name):
                 result = daemon.remove_network(network_name)
                 if not result.ok:
                     raise LifecycleError(
                         CREATE_STEP_NAMES[4], f"删除网络 {network_name} 失败：{result.output.strip()}"
                     )
+            if self.host_state is not None and sandbox_name is not None:
+                key = self._owner_key(sandbox_name)
+                with self.host_state.locked():
+                    state = self.host_state.read()
+                    if state.get("networks", {}).get(key) == network_name:
+                        state["networks"].pop(key, None)
+                        record = state.get("sandboxes", {}).get(key)
+                        if record and record.get("network_name") == network_name:
+                            record["network_name"] = ""
+                        self.host_state.write(state)
 
         return action
 

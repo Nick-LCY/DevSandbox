@@ -130,8 +130,30 @@ class FakeDaemon:
     def container_exists(self, name: str) -> bool:
         return name in self.containers
 
+    def inspect_container_state(self, name: str) -> tuple[str, bool] | None:
+        container = self.containers.get(name)
+        if container is None:
+            return None
+        container_id = str(container.setdefault("id", "ab" * 32))
+        return container_id, bool(container.get("running"))
+
     def container_running(self, name: str) -> bool:
         return bool(self.containers.get(name, {}).get("running"))
+
+    def is_active(self) -> bool:
+        return True
+
+    def is_enabled(self) -> bool:
+        return True
+
+    def disable_daemon(self) -> CommandResult:
+        return CommandResult(("systemctl", "disable", "docker.service"), 0, "", "")
+
+    def stop_daemon(self) -> CommandResult:
+        return CommandResult(("systemctl", "stop", "docker.service"), 0, "", "")
+
+    def list_container_ids(self) -> set[str]:
+        return {str(item.get("id", "ab" * 32)) for item in self.containers.values()}
 
     def container_labels(self, name: str) -> dict[str, str]:
         container = self.containers.get(name)
@@ -204,6 +226,11 @@ class FakeDaemon:
 
     def stop_container(self, name: str, timeout: int = 120) -> CommandResult:
         container = self.containers.get(name)
+        if container is None:
+            container = next(
+                (item for item in self.containers.values() if item.get("id") == name),
+                None,
+            )
         if container is not None:
             container["running"] = False
         return CommandResult(("docker", "stop", name), 0, "", "")
@@ -708,6 +735,9 @@ def test_reclaim_plan_does_not_list_forward_container_as_dependency(
     dependency_items = [item for item in plan.items if item.startswith("依赖容器")]
     assert dependency_items
     assert all("demo-fwd-8080" not in item for item in dependency_items)
+    dependencies = wired._dependency_containers(daemon, wired.get("demo"))
+    assert "user-dep" in dependencies
+    assert "demo-fwd-8080" not in dependencies
     assert any("转发容器 demo-fwd-8080" in item for item in plan.items)
 
 

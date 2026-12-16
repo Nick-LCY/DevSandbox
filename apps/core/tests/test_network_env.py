@@ -66,7 +66,7 @@ class FakeDaemon:
         return True
 
     def network_exists(self, name: str) -> bool:
-        return name in self.networks
+        return name in self.networks or name == "shared-net"
 
     def create_network(self, name: str) -> CommandResult:
         self.networks.append(name)
@@ -94,6 +94,15 @@ class FakeDaemon:
     def container_id(self, name: str) -> str | None:
         return "ca" * 32 if self.container_exists(name) else None
 
+    def container_labels(self, name: str) -> dict[str, str]:
+        return {}
+
+    def list_container_ids(self) -> set[str]:
+        return {"ca" * 32} if self.container else set()
+
+    def is_enabled(self) -> bool:
+        return True
+
     # --- 探测类（签名对齐真守护进程，见 daemon.py）---
     def container_running(self, name: str) -> bool:
         """容器是否在运行（假实现：未登记的容器一律「不在运行」）。"""
@@ -103,7 +112,7 @@ class FakeDaemon:
         """网络上的容器名（假实现：返回登记的容器名列表；探测失败才返回 ``None``）。"""
         return list(self.network_containers)
 
-    def can_access_path(self, path: str | Path) -> bool:
+    def can_access_path(self, path: str | Path, read_only: bool = False) -> bool:
         """宿主路径对沙箱用户是否可读可穿过（假实现：一律可访问）。"""
         return True
 
@@ -126,6 +135,9 @@ class FakeUserSpace:
     def lookup_user(self, name: str) -> SystemUser | None:
         return self.user
 
+    def read_subid_entries(self, user_name: str) -> dict[str, tuple[int, int]]:
+        return {}
+
     def allocate_subid_range(self, user_name: str) -> SubIdRange:
         return SubIdRange(start=165536, length=65536)
 
@@ -136,6 +148,22 @@ class FakeUserSpace:
         return self.user.home / ".config/systemd/user/docker.service"
 
     def enable_linger(self, user_name: str) -> bool:
+        return True
+
+    def linger_state(self, user_name: str) -> bool | None:
+        return False
+
+    def disable_linger(self, user_name: str) -> bool:
+        return True
+
+    def user_exists(self, name: str) -> bool:
+        return self.user.created
+
+    def remove_user(self, user: SystemUser, remove_home: bool = True) -> bool:
+        self.user = SystemUser(user.name, user.uid, user.gid, user.home, created=False)
+        return True
+
+    def remove_subid_range(self, user_name: str, expected=None) -> bool:
         return True
 
 

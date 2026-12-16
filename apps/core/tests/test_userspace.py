@@ -39,6 +39,86 @@ def test_pick_free_range_never_overlaps() -> None:
         assert not (start < other_start + other_length and other_start < start + 65536)
 
 
+def test_allocate_subid_preserves_useradd_mappings(tmp_path: Path, monkeypatch) -> None:
+    from sandbox_platform.config import PlatformConfig
+    from sandbox_platform.userspace import SUBGID_FILE, SUBUID_FILE
+
+    uid_file, gid_file = tmp_path / "subuid", tmp_path / "subgid"
+    uid_file.write_text("sandbox-demo:700000:65536\n", encoding="utf-8")
+    gid_file.write_text("sandbox-demo:700000:65536\n", encoding="utf-8")
+    monkeypatch.setattr("sandbox_platform.userspace.SUBUID_FILE", uid_file)
+    monkeypatch.setattr("sandbox_platform.userspace.SUBGID_FILE", gid_file)
+    config = PlatformConfig(home=tmp_path / "platform")
+    manager = UserSpaceManager(config)
+
+    allocated = manager.allocate_subid_range("sandbox-demo")
+
+    assert allocated.start == 700000
+    assert uid_file.read_text(encoding="utf-8") == "sandbox-demo:700000:65536\n"
+    assert gid_file.read_text(encoding="utf-8") == "sandbox-demo:700000:65536\n"
+
+
+def test_allocate_subid_rejects_inconsistent_useradd_mappings(tmp_path: Path, monkeypatch) -> None:
+    from sandbox_platform.config import PlatformConfig
+
+    uid_file, gid_file = tmp_path / "subuid", tmp_path / "subgid"
+    uid_file.write_text("sandbox-demo:700000:65536\n", encoding="utf-8")
+    gid_file.write_text("sandbox-demo:800000:65536\n", encoding="utf-8")
+    monkeypatch.setattr("sandbox_platform.userspace.SUBUID_FILE", uid_file)
+    monkeypatch.setattr("sandbox_platform.userspace.SUBGID_FILE", gid_file)
+    manager = UserSpaceManager(PlatformConfig(home=tmp_path / "platform"))
+
+    from sandbox_platform.errors import SandboxError
+
+    with pytest.raises(SandboxError, match="不一致"):
+        manager.allocate_subid_range("sandbox-demo")
+
+    assert uid_file.read_text(encoding="utf-8") == "sandbox-demo:700000:65536\n"
+    assert gid_file.read_text(encoding="utf-8") == "sandbox-demo:800000:65536\n"
+
+
+def test_remove_subid_range_preserves_other_user_mappings(tmp_path: Path, monkeypatch) -> None:
+    from sandbox_platform.config import PlatformConfig
+
+    uid_file, gid_file = tmp_path / "subuid", tmp_path / "subgid"
+    uid_file.write_text(
+        "sandbox-demo:700000:65536\nsandbox-demo:900000:65536\nother:800000:65536\n",
+        encoding="utf-8",
+    )
+    gid_file.write_text(
+        "sandbox-demo:700000:65536\nsandbox-demo:900000:65536\nother:800000:65536\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("sandbox_platform.userspace.SUBUID_FILE", uid_file)
+    monkeypatch.setattr("sandbox_platform.userspace.SUBGID_FILE", gid_file)
+    manager = UserSpaceManager(PlatformConfig(home=tmp_path / "platform"))
+
+    assert manager.remove_subid_range("sandbox-demo", expected=(700000, 65536))
+    assert uid_file.read_text(encoding="utf-8") == "sandbox-demo:900000:65536\nother:800000:65536\n"
+    assert gid_file.read_text(encoding="utf-8") == "sandbox-demo:900000:65536\nother:800000:65536\n"
+
+
+def test_user_unit_path_validation_rejects_symlinked_home_child(tmp_path: Path) -> None:
+    import os
+
+    from sandbox_platform.errors import SandboxError
+
+    home = tmp_path / "home"
+    home.mkdir()
+    external = tmp_path / "external"
+    external.mkdir()
+    (home / ".config").symlink_to(external, target_is_directory=True)
+    user = SystemUser("sandbox-demo", os.getuid(), os.getgid(), home)
+    manager = UserSpaceManager()
+
+    with pytest.raises(SandboxError, match="符号链接"):
+        manager._validate_user_dirs(
+            user,
+            (home, home / ".config", home / ".config" / "systemd"),
+            allow_missing=True,
+        )
+
+
 def test_render_unit_contains_required_settings() -> None:
     """用户单元含 Delegate=yes 与 --rootless。"""
     manager = UserSpaceManager()

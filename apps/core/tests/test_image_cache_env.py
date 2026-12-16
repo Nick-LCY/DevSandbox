@@ -103,13 +103,22 @@ class FakeDaemon:
     def container_id(self, name: str) -> str | None:
         return self.current_id if self.container_exists(name) else None
 
+    def container_labels(self, name: str) -> dict[str, str]:
+        return {}
+
+    def list_container_ids(self) -> set[str]:
+        return {self.current_id} if self.current_id else set()
+
+    def is_enabled(self) -> bool:
+        return True
+
     def container_running(self, name: str) -> bool:
         return self.container_exists(name) and self.running
 
     def containers_on_network(self, network: str) -> list[str] | None:
         return list(self.network_containers)
 
-    def can_access_path(self, path: str | Path) -> bool:
+    def can_access_path(self, path: str | Path, read_only: bool = False) -> bool:
         return True
 
     def run_container(self, **kwargs) -> CommandResult:
@@ -134,6 +143,9 @@ class FakeUserSpace:
     def lookup_user(self, name: str) -> SystemUser | None:
         return self.user
 
+    def read_subid_entries(self, user_name: str) -> dict[str, tuple[int, int]]:
+        return {}
+
     def allocate_subid_range(self, user_name: str) -> SubIdRange:
         return SubIdRange(start=165536, length=65536)
 
@@ -144,6 +156,22 @@ class FakeUserSpace:
         return self.user.home / ".config/systemd/user/docker.service"
 
     def enable_linger(self, user_name: str) -> bool:
+        return True
+
+    def linger_state(self, user_name: str) -> bool | None:
+        return False
+
+    def disable_linger(self, user_name: str) -> bool:
+        return True
+
+    def user_exists(self, name: str) -> bool:
+        return self.user.created
+
+    def remove_user(self, user: SystemUser, remove_home: bool = True) -> bool:
+        self.user = SystemUser(user.name, user.uid, user.gid, user.home, created=False)
+        return True
+
+    def remove_subid_range(self, user_name: str, expected=None) -> bool:
         return True
 
 

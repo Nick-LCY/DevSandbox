@@ -239,6 +239,17 @@ class FakeDaemon:
     def container_exists(self, name: str) -> bool:
         return name in self.containers
 
+    def inspect_container_state(self, name: str) -> tuple[str, bool] | None:
+        if name not in self.containers:
+            return None
+        return ("ab" * 32, True)
+
+    def container_labels(self, name: str) -> dict[str, str]:
+        return {}
+
+    def list_container_ids(self) -> set[str]:
+        return {"ab" * 32} if self.containers else set()
+
     def container_names_by_label(self, label: str) -> list[str]:
         """按标签过滤列容器名。
 
@@ -297,6 +308,9 @@ class FakeUserSpace:
             return None
         return SystemUser(name=name, uid=4242, gid=4242, home=Path("/nonexistent/home"))
 
+    def read_subid_entries(self, user_name: str) -> dict[str, tuple[int, int]]:
+        return {}
+
     def remove_user(self, user: SystemUser, remove_home: bool = True) -> bool:
         self.calls.append(f"remove_user:{user.name}")
         self.removed_users.append(user)
@@ -313,10 +327,7 @@ class FakeUserSpace:
     def linger_state(self, user_name: str) -> bool | None:
         return False
 
-    def read_subid_entries(self, user_name: str) -> dict[str, tuple[int, int]]:
-        return {}
-
-    def remove_subid_range(self, user_name: str) -> bool:
+    def remove_subid_range(self, user_name: str, expected=None) -> bool:
         self.calls.append(f"remove_subid_range:{user_name}")
         return False
 
@@ -325,7 +336,7 @@ def _patch_delete(service: SandboxService, daemon: FakeDaemon, userspace: FakeUs
     """把删除路径依赖的宿主交互换成假实现。"""
     service.userspace = userspace  # type: ignore[assignment]
     service._daemon_for_user = lambda user: daemon  # type: ignore[method-assign]
-    service._remove_unit_files = lambda unit_path: True  # type: ignore[method-assign]
+    service._remove_unit_files = lambda unit_path, user: True  # type: ignore[method-assign]
 
 
 def test_delete_does_not_remove_user_specified_network(service: SandboxService) -> None:
@@ -399,6 +410,12 @@ def test_rollback_keeps_preexisting_user(service: SandboxService, monkeypatch) -
     calls: list[str] = []
 
     class Userspace:
+        def lookup_user(self, name: str) -> SystemUser | None:
+            return SystemUser(name=name, uid=1001, gid=1001, home=Path("/home/x"))
+
+        def read_subid_entries(self, name: str) -> dict[str, tuple[int, int]]:
+            return {}
+
         def ensure_user(self, name: str) -> SystemUser:
             calls.append(f"ensure_user:{name}")
             return SystemUser(name=name, uid=1001, gid=1001, home=Path("/home/x"), created=False)
@@ -428,6 +445,12 @@ def test_rollback_removes_newly_created_user(service: SandboxService, monkeypatc
     calls: list[str] = []
 
     class Userspace:
+        def lookup_user(self, name: str) -> SystemUser | None:
+            return None
+
+        def read_subid_entries(self, name: str) -> dict[str, tuple[int, int]]:
+            return {}
+
         def ensure_user(self, name: str) -> SystemUser:
             calls.append(f"ensure_user:{name}")
             return SystemUser(name=name, uid=1001, gid=1001, home=Path("/home/x"), created=True)

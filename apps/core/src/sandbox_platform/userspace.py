@@ -15,7 +15,7 @@ import fcntl
 import logging
 import os
 import shutil
-import tempfile
+import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -257,19 +257,21 @@ class UserSpaceManager:
                     continue
                 if fields[0] != user_name:
                     continue
+                if key in entries:
+                    raise SandboxError(f"用户 {user_name} 在 {key} 中有多个子 ID 段，拒绝自动管理")
                 try:
                     entries[key] = (int(fields[1]), int(fields[2]))
                 except ValueError:
                     continue
         return entries
 
-    def all_allocated_ranges(self) -> list[tuple[int, int]]:
-        """列出 ``/etc/subuid`` 与 ``/etc/subgid`` 中所有已占用区间。"""
+    def all_allocated_ranges(self, *, exclude_user: str | None = None) -> list[tuple[int, int]]:
+        """列出所有已用区间，可在核验既有账户时排除其自身条目。"""
         ranges: list[tuple[int, int]] = []
         for path in (SUBUID_FILE, SUBGID_FILE):
             for line in self._read_text(path).splitlines():
                 fields = line.strip().split(":")
-                if len(fields) != 3:
+                if len(fields) != 3 or fields[0] == exclude_user:
                     continue
                 try:
                     ranges.append((int(fields[1]), int(fields[2])))
@@ -282,8 +284,12 @@ class UserSpaceManager:
 
         已存在合规登记时沿用原段，保证同一沙箱反复启停使用同一段。
         """
-        self.config.lock_root.mkdir(parents=True, exist_ok=True)
-        lock_path = self.config.lock_root / "subid.lock"
+        lock_path = getattr(self.config, "host_lock_path", None) if getattr(self.config, "instance_id", "") else None
+        if not lock_path:
+            self.config.lock_root.mkdir(parents=True, exist_ok=True)
+            lock_path = self.config.lock_root / "subid.lock"
+        lock_path = Path(lock_path)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
         with open(lock_path, "a+") as lock_file:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
             try:
@@ -293,22 +299,31 @@ class UserSpaceManager:
 
     def _allocate_subid_range_locked(self, user_name: str) -> SubIdRange:
         entries = self.read_subid_entries(user_name)
-        existing = entries.get("subuid")
-        if existing is not None:
-            start, length = existing
-            if start >= self.config.subid_base and length >= self.config.subid_length:
-                if entries.get("subgid") != existing:
-                    self._write_subid_entry(SUBGID_FILE, user_name, start, length)
-                logger.info("沿用已有子 ID 段：%s:%d", user_name, length)
-                return SubIdRange(start=start, length=length)
+        uid_entry, gid_entry = entries.get("subuid"), entries.get("subgid")
+        # useradd may allocate both mappings automatically. Preserve that allocation
+        # when it is valid; never repair one side by overwriting another owner's row.
+        if uid_entry is not None or gid_entry is not None:
+            if uid_entry != gid_entry:
+                raise SandboxError(f"用户 {user_name} 的子 UID/GID 映射不一致，拒绝覆盖")
+            assert uid_entry is not None
+            start, length = uid_entry
+            if start < self.config.subid_base or length < self.config.subid_length:
+                raise SandboxError(f"用户 {user_name} 已有子 ID 段不符合配置，拒绝覆盖")
+            if any(start < other_start + other_length and other_start < start + length
+                   for other_start, other_length in self.all_allocated_ranges(exclude_user=user_name)):
+                raise SandboxError(f"用户 {user_name} 的子 ID 段与其他账户重叠，拒绝使用")
+            return SubIdRange(start=start, length=length)
 
-        occupied = [
-            item for item in self.all_allocated_ranges() if item != existing
-        ]
+        occupied = self.all_allocated_ranges()
         start = pick_free_range(occupied, self.config.subid_base, self.config.subid_length)
         length = self.config.subid_length
         self._write_subid_entry(SUBUID_FILE, user_name, start, length)
-        self._write_subid_entry(SUBGID_FILE, user_name, start, length)
+        try:
+            self._write_subid_entry(SUBGID_FILE, user_name, start, length)
+        except Exception:
+            # Undo only our newly inserted UID row; leave concurrent/old rows alone.
+            self._remove_subid_entry(SUBUID_FILE, user_name, (start, length))
+            raise
         logger.info("登记子 ID 段：%s %d:%d", user_name, start, length)
         return SubIdRange(start=start, length=length)
 
@@ -326,39 +341,126 @@ class UserSpaceManager:
             return
         run(self.privilege.wrap(["tee", str(path)]), stdin_text=content, check=True)
 
-    def remove_subid_range(self, user_name: str) -> bool:
-        """回收某用户在子 UID/GID 文件中的登记段。
+    def remove_subid_range(
+        self, user_name: str, expected: tuple[int, int] | None = None
+    ) -> bool:
+        """回收子 ID 映射，可限定为本次平台登记的精确区间。
 
-        与分配路径共用 ``subid.lock``：读—改—写整段都在临界区内，
-        避免与并发分配交叉导致刚分配的段被覆盖丢失。
+        分配与回收使用同一把宿主级锁，保持跨实例读—改—写原子性。
         """
-        self.config.lock_root.mkdir(parents=True, exist_ok=True)
-        lock_path = self.config.lock_root / "subid.lock"
+        lock_path = getattr(self.config, "host_lock_path", None) if getattr(self.config, "instance_id", "") else None
+        if not lock_path:
+            self.config.lock_root.mkdir(parents=True, exist_ok=True)
+            lock_path = self.config.lock_root / "subid.lock"
+        lock_path = Path(lock_path)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
         with open(lock_path, "a+") as lock_file:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
             try:
-                return self._remove_subid_range_locked(user_name)
+                return self._remove_subid_range_locked(user_name, expected)
             finally:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
-    def _remove_subid_range_locked(self, user_name: str) -> bool:
-        """临界区内的回收实现（调用方必须已持有子 ID 段锁）。"""
+    def validate_subid_range(self, user_name: str, expected: tuple[int, int]) -> bool:
+        """验证待回收段；缺失返回 False，不匹配则拒绝任何账号清理。"""
+        entries: list[list[tuple[int, int]]] = []
+        for path in (SUBUID_FILE, SUBGID_FILE):
+            current: list[tuple[int, int]] = []
+            for line in self._read_text(path).splitlines():
+                fields = line.strip().split(":")
+                if len(fields) != 3 or fields[0] != user_name:
+                    continue
+                try:
+                    current.append((int(fields[1]), int(fields[2])))
+                except ValueError:
+                    continue
+            entries.append(current)
+        if not entries[0] and not entries[1]:
+            return False
+        if entries[0].count(expected) != 1 or entries[1].count(expected) != 1:
+            raise SandboxError(f"用户 {user_name} 的子 UID/GID 映射与可信区间不一致")
+        return True
+
+    def has_subid_range(self, user_name: str, expected: tuple[int, int]) -> bool:
+        """检查精确段是否各在 subuid 与 subgid 中登记一次。"""
+        found: list[int] = []
+        for path in (SUBUID_FILE, SUBGID_FILE):
+            count = 0
+            for line in self._read_text(path).splitlines():
+                fields = line.strip().split(":")
+                if len(fields) != 3 or fields[0] != user_name:
+                    continue
+                try:
+                    count += (int(fields[1]), int(fields[2])) == expected
+                except ValueError:
+                    continue
+            found.append(count)
+        return found == [1, 1]
+
+    def _remove_subid_entry(self, path: Path, user_name: str, expected: tuple[int, int]) -> bool:
+        content = self._read_text(path)
+        retained: list[str] = []
+        removed = False
+        for line in content.splitlines():
+            fields = line.strip().split(":")
+            if len(fields) == 3 and fields[0] == user_name:
+                try:
+                    value = (int(fields[1]), int(fields[2]))
+                except ValueError:
+                    value = None
+                if value == expected:
+                    removed = True
+                    continue
+            retained.append(line)
+        if removed:
+            self._write_text(path, ("\n".join(retained).rstrip("\n") + "\n") if retained else "")
+        return removed
+
+    def _remove_subid_range_locked(
+        self, user_name: str, expected: tuple[int, int] | None = None
+    ) -> bool:
+        """临界区内回收；expected 存在时保留用户的其他区间。"""
+        if expected is not None:
+            occurrences = []
+            for path in (SUBUID_FILE, SUBGID_FILE):
+                matching: list[tuple[int, int]] = []
+                for line in self._read_text(path).splitlines():
+                    fields = line.strip().split(":")
+                    if len(fields) == 3 and fields[0] == user_name:
+                        try:
+                            matching.append((int(fields[1]), int(fields[2])))
+                        except ValueError:
+                            continue
+                occurrences.append(matching)
+            if not occurrences[0] and not occurrences[1]:
+                return False
+            if occurrences[0].count(expected) != 1 or occurrences[1].count(expected) != 1:
+                raise SandboxError(f"用户 {user_name} 的子 UID/GID 映射与待回收区间不一致")
         removed = False
         for path in (SUBUID_FILE, SUBGID_FILE):
             content = self._read_text(path)
-            lines = [
-                line
-                for line in content.splitlines()
-                if line.strip() and not line.strip().startswith(f"{user_name}:")
-            ]
-            if len(lines) == len([x for x in content.splitlines() if x.strip()]):
+            lines: list[str] = []
+            path_removed = False
+            for line in content.splitlines():
+                fields = line.strip().split(":")
+                if len(fields) != 3 or fields[0] != user_name:
+                    if line.strip():
+                        lines.append(line)
+                    continue
+                if expected is not None:
+                    try:
+                        exact = (int(fields[1]), int(fields[2])) == expected
+                    except ValueError:
+                        exact = False
+                    if not exact:
+                        lines.append(line)
+                        continue
+                path_removed = True
+            if not path_removed:
                 continue
             removed = True
             new_content = ("\n".join(lines) + "\n") if lines else ""
-            if not self.privilege.enabled:
-                path.write_text(new_content, encoding="utf-8")
-            else:
-                run(self.privilege.wrap(["tee", str(path)]), stdin_text=new_content, check=True)
+            self._write_text(path, new_content)
         return removed
 
     # ---------------------------------------------------------------- systemd 单元
@@ -434,43 +536,75 @@ class UserSpaceManager:
         unit_dir = self.unit_dir(user)
         unit_path = self.unit_path(user)
         content = self.render_unit(user)
-        self.config.temp_root.mkdir(parents=True, exist_ok=True)
-        handle = tempfile.NamedTemporaryFile(  # noqa: SIM115 - 临时文件需 install 到用户目录
-            "w", encoding="utf-8", dir=self.config.temp_root, prefix="unit-", suffix=".service",
-            delete=False,
+        self._validate_user_dirs(user, (user.home, user.home / ".config", user.home / ".config" / "systemd", unit_dir), allow_missing=True)
+        if unit_path.exists() or unit_path.is_symlink():
+            info = unit_path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != user.uid or info.st_mode & 0o022:
+                raise SandboxError(f"已有 systemd 单元路径不安全，拒绝接管：{unit_path}")
+            try:
+                if unit_path.read_text(encoding="utf-8") == content:
+                    return unit_path
+            except OSError as exc:
+                raise SandboxError(f"无法核验已有 systemd 单元，拒绝覆盖：{unit_path}") from exc
+            raise SandboxError(f"systemd 用户单元已存在且内容不匹配，拒绝覆盖：{unit_path}")
+        prefix = self.privilege.user_prefix(user.name, user.uid, user.gid)
+        run(
+            [*prefix, "/usr/bin/install", "-d", "-m", "0755",
+             str(user.home / ".config"), str(user.home / ".config" / "systemd"), str(unit_dir)],
+            check=True,
         )
-        with handle:
-            handle.write(content)
-        temp_path = Path(handle.name)
+        temporary = run(
+            [*prefix, "/usr/bin/mktemp", str(user.home / ".sandbox-platform-unit.XXXXXX")],
+            check=True,
+        )
+        temp_path = Path(temporary.stdout.strip())
+        if temp_path.parent != user.home or not temp_path.name.startswith(".sandbox-platform-unit."):
+            raise SandboxError("用户级临时 systemd 单元路径无效")
         try:
-            run(
-                self.privilege.wrap(
-                    [
-                        "install",
-                        "-d",
-                        "-o",
-                        user.name,
-                        "-g",
-                        user.name,
-                        "-m",
-                        "0755",
-                        str(user.home / ".config"),
-                        str(user.home / ".config" / "systemd"),
-                        str(unit_dir),
-                    ]
-                ),
-                check=True,
-            )
-            run(
-                self.privilege.wrap(
-                    ["install", "-o", user.name, "-g", user.name, "-m", "0644", str(temp_path), str(unit_path)]
-                ),
-                check=True,
-            )
+            run([*prefix, "/usr/bin/tee", str(temp_path)], stdin_text=content, check=True)
+            run([*prefix, "/usr/bin/chmod", "0644", str(temp_path)], check=True)
+            run([*prefix, "/usr/bin/install", "-m", "0644", str(temp_path), str(unit_path)], check=True)
         finally:
-            temp_path.unlink(missing_ok=True)
+            run([*prefix, "/usr/bin/rm", "-f", "--", str(temp_path)], check=False)
         logger.info("已写入用户级单元：%s", unit_path)
         return unit_path
+
+    def _validate_user_dirs(
+        self, user: SystemUser, paths: tuple[Path, ...], *, allow_missing: bool
+    ) -> None:
+        for path in paths:
+            for candidate in reversed((*path.parents, path)):
+                try:
+                    info = candidate.lstat()
+                except FileNotFoundError:
+                    if allow_missing:
+                        continue
+                    raise SandboxError(f"用户目录不存在：{candidate}") from None
+                if not stat.S_ISDIR(info.st_mode):
+                    raise SandboxError(f"拒绝穿越非目录或符号链接路径：{candidate}")
+                if candidate == user.home or candidate.is_relative_to(user.home):
+                    if info.st_uid != user.uid:
+                        raise SandboxError(f"拒绝使用非沙箱用户所有的家目录子路径：{candidate}")
+
+    def remove_docker_unit(self, user: SystemUser) -> bool:
+        """以沙箱账号自身权限删除单元文件与 enable 软链。"""
+        unit_path = self.unit_path(user)
+        wants_path = unit_path.parent / "default.target.wants" / unit_path.name
+        self._validate_user_dirs(
+            user,
+            (user.home, user.home / ".config", user.home / ".config" / "systemd",
+             unit_path.parent, wants_path.parent),
+            allow_missing=True,
+        )
+        prefix = self.privilege.user_prefix(user.name, user.uid, user.gid)
+        for path in (unit_path, wants_path):
+            if not path.exists() and not path.is_symlink():
+                continue
+            parent_info = path.parent.lstat()
+            if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != user.uid:
+                return False
+            run([*prefix, "/usr/bin/rm", "-f", "--", str(path)], check=True)
+        return True
 
     # ---------------------------------------------------------------- linger 与回收
     def enable_linger(self, user_name: str) -> bool:
