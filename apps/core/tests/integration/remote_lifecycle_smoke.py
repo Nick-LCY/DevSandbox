@@ -35,6 +35,7 @@ platform module is monkeypatched.
 from __future__ import annotations
 
 import io
+import os
 import shlex
 import subprocess
 import sys
@@ -571,6 +572,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
 
 CORE = "/opt/sandbox-platform/41001/core"
 HELPER = "/opt/sandbox-platform/41001/bin/sandbox-helper"
@@ -691,6 +693,51 @@ payload = stream.process.stdout.read()
 stream.process.wait(timeout=30)
 check(payload == b"remote-transfer-payload\n", "io.stream.exec 字节流经跨进程 RPC 完整取回")
 
+pty = daemon.exec_pty_shell(
+    metadata.container_name,
+    session_id="remote-pty-smoke",
+    cols=80,
+    rows=24,
+    shell="bash",
+)
+try:
+    pty.resize(132, 43)
+    command = b"stty size; echo PTY_DONE\n"
+    view = memoryview(command)
+    deadline = time.monotonic() + 5
+    while view and time.monotonic() < deadline:
+        count = pty.write(view)
+        if count:
+            view = view[count:]
+        else:
+            time.sleep(0.01)
+    if view:
+        raise AssertionError("PTY input timed out")
+    received = bytearray()
+    marker = b"PTY_DONE"
+    deadline = time.monotonic() + 10
+    while marker not in received and time.monotonic() < deadline:
+        try:
+            block = pty.read(65536)
+        except BlockingIOError:
+            block = b""
+        if block:
+            received.extend(block)
+        elif pty.poll() is not None:
+            break
+        else:
+            time.sleep(0.01)
+    output = bytes(received)
+    if b"43 132" not in output or marker not in output:
+        raise AssertionError(f"PTY resize/data mismatch: {output[-512:]!r}")
+    check(True, "真实 sudo root helper PTY shell 收发并读取 resize 后的终端尺寸")
+finally:
+    pty.close()
+    if pty.wait(timeout=5) is None:
+        pty.terminate()
+        pty.wait(timeout=5)
+check(pty.poll() is not None, "远程 PTY shell 关闭后 helper 与宿主 exec 进程均已回收")
+
 deleted = service.delete("rpc-smoke")
 check(deleted.existed is True, "delete 经跨进程 RPC 报告沙箱存在并被回收")
 check(bool(deleted.removed), "delete 回执列出回收项")
@@ -770,7 +817,7 @@ from sandbox_platform import instance
 
 
 def command(argv, *, check=True, **kwargs):
-    result = subprocess.run(argv, text=True, capture_output=True, check=False, **kwargs)
+    result = subprocess.run(argv, text=True, capture_output=True, check=False, timeout=75, **kwargs)
     if check and result.returncode:
         raise RuntimeError(f"{argv!r} failed ({result.returncode}): {result.stderr.strip()}")
     return result
@@ -905,16 +952,29 @@ def main() -> int:
         print("cannot locate apps/core source tree", file=sys.stderr)
         return 2
     command = (
-        "set -eu; export DEBIAN_FRONTEND=noninteractive; "
-        "apt-get update -qq >/dev/null </dev/null; "
-        "apt-get install -y -qq --no-install-recommends python3 sudo passwd util-linux procps ca-certificates >/dev/null </dev/null; "
-        f"REMOTE_LIFECYCLE_SMOKE=1 python3 -c {shlex.quote(BOOTSTRAP)}"
+        "timeout 80s sh -c " + shlex.quote(
+            "set -eu; export DEBIAN_FRONTEND=noninteractive; "
+            "apt-get update -qq >/dev/null </dev/null; "
+            "apt-get install -y -qq --no-install-recommends python3 sudo passwd util-linux procps ca-certificates >/dev/null </dev/null; "
+            f"REMOTE_LIFECYCLE_SMOKE=1 python3 -c {shlex.quote(BOOTSTRAP)}"
+        )
     )
-    result = subprocess.run(
-        ["docker", "run", "--rm", "-i", "--entrypoint", "/bin/sh", IMAGE, "-c", command],
-        input=source_archive(), check=False,
-    )
-    return result.returncode
+    container_name = f"remote-lifecycle-smoke-{os.getpid()}"
+    try:
+        result = subprocess.run(
+            ["docker", "run", "--name", container_name, "--rm", "-i", "--entrypoint", "/bin/sh", IMAGE, "-c", command],
+            input=source_archive(), check=False, timeout=110,
+        )
+        return result.returncode
+    except subprocess.TimeoutExpired:
+        print("remote lifecycle smoke exceeded its 110 second host limit", file=sys.stderr)
+        return 124
+    finally:
+        subprocess.run(
+            ["docker", "rm", "--force", container_name],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            check=False, timeout=10,
+        )
 
 
 if __name__ == "__main__":

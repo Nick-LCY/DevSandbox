@@ -162,6 +162,35 @@ while True:
     assert process.poll() == 0
 
 
+def test_remote_pty_drains_helper_stderr_without_blocking_stdout():
+    helper = r'''import sys
+sys.stdin.buffer.readline()
+sys.stderr.buffer.write(b"x" * (1024 * 1024))
+sys.stderr.buffer.flush()
+sys.stdout.buffer.write(b"PTY_READY")
+sys.stdout.buffer.flush()
+sys.stdin.buffer.read()
+'''
+
+    class Client:
+        argv = [sys.executable, "-c", helper]
+
+    process = _spawn(Client(), "io.stream.pty", {"name": "demo"})
+    pty = _RemotePty(_RemoteProcess(process))
+    try:
+        received = bytearray()
+        deadline = time.monotonic() + 5
+        while b"PTY_READY" not in received and time.monotonic() < deadline:
+            try:
+                received.extend(pty.read(65536))
+            except BlockingIOError:
+                time.sleep(0.01)
+        assert b"PTY_READY" in received
+    finally:
+        pty.close()
+    assert process.wait(timeout=5) == 0
+
+
 def test_helper_pty_bridge_parses_data_resize_and_eof_frames():
     class Pty:
         def __init__(self):

@@ -78,11 +78,26 @@ class _RemotePty:
         self._writer = threading.Thread(target=self._write_remote, daemon=True)
         self._reader.start()
         self._writer.start()
+        self._stderr_reader = threading.Thread(target=self._drain_stderr, daemon=True)
+        self._stderr_reader.start()
 
     def _read_remote(self) -> None:
+        stream = self._process.stdout
         try:
-            while self._process.stdout is not None:
-                data = self._process.stdout.read(65536)
+            if stream is None:
+                return
+            fd = stream.fileno()
+            os.set_blocking(fd, False)
+            while True:
+                readable, _, _ = select.select([fd], [], [], 0.2)
+                if not readable:
+                    if self._process.poll() is not None:
+                        break
+                    continue
+                try:
+                    data = os.read(fd, 65536)
+                except BlockingIOError:
+                    continue
                 if not data:
                     break
                 self._peer.sendall(data)
@@ -94,6 +109,28 @@ class _RemotePty:
             except OSError:
                 pass
             self._peer.close()
+
+    def _drain_stderr(self) -> None:
+        """Drain helper diagnostics so a full stderr pipe cannot stall PTY RPC."""
+        stream = self._process.stderr
+        if stream is None:
+            return
+        try:
+            fd = stream.fileno()
+            os.set_blocking(fd, False)
+            while True:
+                readable, _, _ = select.select([fd], [], [], 0.2)
+                if not readable:
+                    if self._process.poll() is not None:
+                        break
+                    continue
+                try:
+                    if not os.read(fd, 65536):
+                        break
+                except BlockingIOError:
+                    continue
+        except (OSError, ValueError):
+            pass
 
     def _write_remote(self) -> None:
         try:
@@ -185,8 +222,13 @@ class _RemotePty:
             self._process.terminate()
         self._reader.join(timeout=1)
         self._writer.join(timeout=1)
+        self._stderr_reader.join(timeout=1)
         if self._process.poll() is None:
             self._process.kill()
+            try:
+                self._process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
         for stream in (self._process.stdin, self._process.stdout, self._process.stderr):
             if stream is not None:
                 try:
