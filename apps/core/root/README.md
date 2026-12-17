@@ -28,6 +28,12 @@ The service account UID may differ from the deployer UID. For example, service
 account `sandbox-console-2201` may use the helper installed under deployer UID
 `1001`; the root-owned instance registration binds those identities.
 
+The helper resets its working directory to `/` before it dispatches any
+operation. `sudo` hands over the caller's working directory, and the console
+service account usually sits in its own private `0700` directory that the
+deployer cannot enter; without the reset the deployer-side probes fail with a
+non-zero exit code and the injection source is misreported as missing.
+
 ## Sudoers example
 
 Edit `sudoers-sandbox-helper.example` for the dedicated service account and UID,

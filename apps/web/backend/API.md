@@ -98,7 +98,7 @@
 | 家目录拒绝 | `reject_sandbox_user_home(path: str \| Path, scope: SandboxHomeScope) -> None` | 注入源落在**任何**沙箱用户家目录内时拒绝（含本次目标沙箱自己的家目录） |
 | 暂存目录 | `staging_root(home: str \| Path) -> Path` | 暂存目录：`<沙箱用户家目录>/.sandbox-files` |
 | 副本路径 | `staged_path(home: str \| Path, index: int, host_path: str \| Path) -> Path` | 单个副本：`<暂存目录>/<序号>-<原件名>`（原件名取不到时兜底为 `file`） |
-| 宿主探测 | `probe_host_path(privilege: Privilege, path: str, *, extra_forbidden: Iterable[str \| Path] = (), home_scope: SandboxHomeScope \| None = None) -> str` | 特权探测宿主路径：返回 `f`（普通文件）或 `d`（目录）；先 `find -printf %y` 判类型（悬空符号链接判「符号链接」而非「不存在」），命令失败才报不存在；路径是符号链接、目录里有符号链接、目录里有 FIFO / 设备 / 套接字，一律报错；末尾再按 `readlink -f` 解析出的**真实路径**复核一遍受限范围 |
+| 宿主探测 | `probe_host_path(privilege: Privilege, path: str, *, extra_forbidden: Iterable[str \| Path] = (), home_scope: SandboxHomeScope \| None = None) -> str` | 特权探测宿主路径：返回 `f`（普通文件）或 `d`（目录）；先 `find -printf %y` 判类型（悬空符号链接判「符号链接」而非「不存在」）；**探测命令失败按三类分开报**（确实不存在 / 对部署者不可访问 / 探测命令失败），判定只看退出码、不解析报错文案；路径是符号链接、目录里有符号链接、目录里有 FIFO / 设备 / 套接字，一律报错；末尾再按 `readlink -f` 解析出的**真实路径**复核一遍受限范围 |
 | 副本准备 | `stage_file_copies(specs: list[FileSpec], *, user: SystemUser, privilege: Privilege, extra_forbidden: Iterable[str \| Path] = (), home_scope: SandboxHomeScope \| None = None) -> list[MountSpec]` | 清掉既有暂存目录 → 建暂存目录 → 逐条**复探类型后**复制 → 改属主（uid / gid 数值）→ 目录 0700 → 文件 0600；任一步失败先删暂存目录再抛原异常 |
 
 `FileSpec` 字段：`host_path: str`、`container_path: str`。
@@ -303,7 +303,7 @@
 |---|---|---|
 | `ForwardRecord` | `id`、`sandbox`、`container_port`、`state`、`host_pid`、`created_at`、`updated_at` | 单条转发记录；**无 `host_port`**。`state` 取 `running` / `stopped`。`host_pid` 是建这条记录的**服务进程号**（跨实例清理保护用） |
 | `ForwardOpResult` | `removed`、`failed` | 转发操作结果（回收清单式）：`removed` 是确实处理掉的条目，`failed` 是尝试过但没成功的条目（带原因，如实上报） |
-| `BytePump` | `process`、`forward_id` | 字节泵进程句柄：一条 TCP 连接对应一个 exec 进程；`close()` **立即回收**该进程（按**进程组**回收，不留僵尸 exec 进程与孤儿孙进程）；是**上下文管理器**（`with` 退出即回收，异常路径也回收） |
+| `BytePump` | `process`、`forward_id`、`pid` | 字节泵进程句柄：一条 TCP 连接对应一个 exec 进程；构造时**校验子进程句柄的接口**（缺成员当场报清缺哪个，不吞异常）；`close()` **立即回收**该进程（按**进程组**回收，不留僵尸 exec 进程与孤儿孙进程）；`close_stdin()` **只关写入侧**，读取侧仍可读（上传收尾用它，让容器内的 `cat` 收到干净 EOF 后再 `mv`）；是**上下文管理器**（`with` 退出即回收，异常路径也回收） |
 
 ### `PortForwardManager`
 
