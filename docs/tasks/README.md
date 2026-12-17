@@ -133,7 +133,7 @@ status: todo        # todo | doing | done | blocked
 - [[tasks/base-image-publish/README.md|基础镜像公开发布任务集]] — **01~03 全部 done，任务集已收口**：Docker Hub 命名统一、本地六个历史 tag retag、CI-only 多架构发布工作流、版本校验与文档收口已完成；首次真实发布已于 **2026-12-10** 完成，Actions run `48478336821` 成功，Docker Hub 当前只有 `0.4.2` tag、`latest` 不存在；全轮留档见 [[tasks/base-image-publish/RESULTS.md|RESULTS.md]]。
 - [[tasks/file-preview-extension/README.md|文件预览扩展任务集]] — 图片与 PDF 预览、Obsidian 内嵌图片鉴权修复，见 [[tasks/file-preview-extension/RESULTS.md|初轮 01～08 留档]]。[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|PDF 连续滚动、双端工具栏与旋转]] 与初轮功能均已随 `v0.6.0` 发布。**01～08 全部 `done`（2026-12-14）**。Windows 桌面壳与 Android 手机打开图片和 PDF 预览通过，iOS 未验证。前端门禁通过，未跑 Playwright。
 - [[tasks/start-reuse-container/README.md|沙箱启动复用已有主容器任务集]] — **01 `done`（2026-12-14）**。停止再启动保留容器 ID 和未挂载文件，见 [[tasks/start-reuse-container/RESULTS.md|事故与定向验收留档]]。[[architecture/decisions/0030-沙箱启动复用已有主容器.md|ADR 0030]] 取代此前镜像缓存清单、文件窗格任务中关于重启重新注入环境变量的约定。[[tasks/start-reuse-container/02-documentation.md|02 模块文档同步]] `done`，三份说明均已更新。
-- [[tasks/instance-isolation/README.md|同宿主多实例隔离与控制台权限任务集]] — **真实双实例宿主核心验收已通过**（真实 Linux 宿主，两个部署者账号各自独立低权限服务与受限 sudo helper，两个真实 Rootless Docker 实例，代理/缓存/CA 分离）；宿主验收暴露的 3 项产品缺陷已由 `9acea4c`、`bef0ed6` 修复并复验通过；留档见 [[tasks/instance-isolation/RESULTS.md|RESULTS]]。安装、升级回退、卸载器与重启物理宿主未覆盖。
+- [[tasks/instance-isolation/README.md|同宿主多实例隔离与控制台权限任务集]] — **真实双实例宿主核心验收已通过**（真实 Linux 宿主，两个部署者账号各自独立低权限服务与受限 sudo helper，两个真实 Rootless Docker 实例，代理/缓存/CA 分离）；宿主验收暴露的 3 项产品缺陷已由 `9acea4c`、`bef0ed6` 修复并复验通过；四类越权创建实测均返回 400 并回滚干净；留档见 [[tasks/instance-isolation/RESULTS.md|RESULTS]]。安装、升级回退、卸载器与重启物理宿主未覆盖。
 
 ## 看板
 当前版本、已知风险、活跃需求、规划与待办见 [[current-state.md|当前状态]]，由人维护。任务状态与历史交付记录见各任务集。
