@@ -51,6 +51,21 @@ def _verify_launcher(deployer_uid: int) -> None:
         cursor = os.path.dirname(cursor)
 
 
+def _reset_working_directory() -> None:
+    """把进程工作目录固定为 ``/``（不继承调用方的私有目录）。
+
+    root helper 由 ``sudo`` 拉起，**继承调用方的工作目录**：控制台服务账号的
+    工作目录是它自己的私有目录（0700），部署者进不去。helper 里所有
+    「以部署者身份执行」的探测命令（``find`` / ``readlink``）因此也带着这个
+    工作目录；``find`` 收尾时要回到初始工作目录，部署者对该目录没有进入
+    权限 ⇒ 退出码非 0 ⇒ 注入源探测被误判成「路径不存在」（P4-DEF-01）。
+
+    ``/`` 对所有身份都可进入，且不泄露任何路径信息。helper 内的操作一律用
+    绝对路径，切目录不影响任何行为。
+    """
+    os.chdir("/")
+
+
 def _error_payload(exc: BaseException) -> dict[str, object]:
     result: dict[str, object] = {"type": type(exc).__name__, "message": str(exc)}
     for attr in ("step", "reason", "hold_lock", "writer_token", "spool_root", "returncode", "stdout", "stderr"):
@@ -75,6 +90,8 @@ def main() -> int:
     try:
         if os.geteuid() != 0:
             raise PermissionError("helper must run as root")
+        # 工作目录不继承调用方的私有目录（见 _reset_working_directory）
+        _reset_working_directory()
         raw_uid = os.environ.get("SUDO_UID", "")
         if not raw_uid.isascii() or not raw_uid.isdecimal() or len(raw_uid) > 10:
             raise PermissionError("missing or invalid SUDO_UID")

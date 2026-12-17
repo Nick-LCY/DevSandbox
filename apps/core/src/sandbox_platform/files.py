@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from .command import run
+from .command import CommandResult, run
 from .errors import ValidationError
 from .mounts import (
     MountSpec,
@@ -361,6 +361,72 @@ def staged_path(home: str | Path, index: int, host_path: str | Path) -> Path:
 
 
 # ---------------------------------------------------------------- 宿主探测
+#: 宿主路径探测失败的原因分类。
+#:
+#: 三类分开是必须的：「探测命令失败」不等于「路径不存在」——把两者混成同一句
+#: 报错，会让真实故障（探测命令跑不起来、路径对部署者不可达）被说成
+#: 「路径不存在」，既误导用户，也把故障排查带偏（P4-DEF-01 就是这样被掩盖的）。
+PROBE_MISSING = "missing"
+#: 路径在部署者够不着的地方（父目录不可穿过）。
+PROBE_INACCESSIBLE = "inaccessible"
+#: 判不出来：探测命令本身失败。
+PROBE_FAILED = "failed"
+
+
+def _test_flag(
+    privilege: Privilege,
+    flag: str,
+    path: str,
+    *,
+    deployer_uid: int | None = None,
+) -> bool | None:
+    """以部署者身份跑一条 ``test`` 判定：``True`` 成立 / ``False`` 不成立 / ``None`` 判不出来。
+
+    退出码口径与 :func:`_home_dir_exists` 一致：**0 = 成立**、
+    **1 = 不成立**、**≥2 = 判不出来**（命令本身失败、``sudo`` 拒绝等）。
+    """
+    result = run(
+        _deployer_argv(privilege, deployer_uid, ["test", flag, path]),
+        check=False,
+    )
+    if result.ok:
+        return True
+    if result.returncode == 1:
+        return False
+    return None
+
+
+def _probe_failure_reason(
+    privilege: Privilege, path: str, *, deployer_uid: int | None = None
+) -> str:
+    """探测命令失败后判定失败原因（只用退出码，不解析报错文案）。
+
+    - 路径**存在**（``test -e`` 成立）⇒ 探测命令本身失败（:data:`PROBE_FAILED`）；
+    - 父目录**可穿过**（``test -x`` 成立）⇒ 路径确实不在其中
+      （:data:`PROBE_MISSING`）；
+    - 父目录**在但穿不过**（``test -d`` 成立、``test -x`` 不成立）⇒ 路径对
+      部署者不可达（:data:`PROBE_INACCESSIBLE`）；
+    - 父目录**不在** ⇒ 路径也不在（:data:`PROBE_MISSING`）。
+    """
+    if _test_flag(privilege, "-e", path, deployer_uid=deployer_uid) is True:
+        return PROBE_FAILED
+    parent = str(Path(path).parent)
+    if _test_flag(privilege, "-x", parent, deployer_uid=deployer_uid) is True:
+        return PROBE_MISSING
+    if _test_flag(privilege, "-d", parent, deployer_uid=deployer_uid) is True:
+        return PROBE_INACCESSIBLE
+    return PROBE_MISSING
+
+
+def _probe_detail(result: CommandResult) -> str:
+    """探测失败的简短原因（退出码 + 首行报错），不带上完整命令输出。"""
+    stderr = result.stderr.strip().splitlines()
+    head = stderr[0].strip()[:120] if stderr else ""
+    if head:
+        return f"退出码 {result.returncode}：{head}"
+    return f"退出码 {result.returncode}"
+
+
 def probe_host_path(
     privilege: Privilege,
     path: str,
@@ -372,8 +438,10 @@ def probe_host_path(
     """探测宿主路径的类型：``f``（普通文件）或 ``d``（目录）。
 
     先用 ``find -printf %y`` 判类型（悬空符号链接也判得出「符号链接」，
-    不误报成「不存在」），命令失败才报不存在。符号链接一律拒绝：
-    跟随会带出非预期内容，复制链接本身又会留下一条断链。
+    不误报成「不存在」），命令失败才报失败——但**失败不等于不存在**：
+    命令跑不起来、路径对部署者不可达，都会被区分成各自的报错，不再一律
+    说成「注入的宿主路径不存在」。符号链接一律拒绝：跟随会带出非预期内容，
+    复制链接本身又会留下一条断链。
 
     末尾再做一次**真实路径复核**：``readlink -f`` 解析出符号链接指向的实际
     位置，对真实路径重跑一遍敏感清单与家目录范围校验。词法归一化管不到
@@ -392,7 +460,23 @@ def probe_host_path(
         ),
         check=False,
     )
-    output = kind.stdout.strip() if kind.ok else ""
+    output = kind.stdout.strip()
+    if not kind.ok:
+        # 探测命令失败：分清「确实不存在」「够不着」「命令本身失败」三类，
+        # 不能一律说成「路径不存在」——那句话会把真实故障掩盖掉（P4-DEF-01）
+        reason = _probe_failure_reason(privilege, path, deployer_uid=identity)
+        if reason == PROBE_MISSING:
+            raise ValidationError(
+                f"注入的宿主路径不存在（平台不会代为创建）：{path}"
+            )
+        if reason == PROBE_INACCESSIBLE:
+            raise ValidationError(
+                f"注入的宿主路径对部署者不可访问（拒绝注入）：{path}"
+            )
+        raise ValidationError(
+            f"无法探测注入的宿主路径（探测命令失败，拒绝注入）：{path}"
+            f"（{_probe_detail(kind)}）"
+        )
     if output == "l":
         raise ValidationError(
             f"注入的宿主路径是符号链接，文件注入不支持符号链接：{path}"
@@ -405,7 +489,9 @@ def probe_host_path(
     elif output:
         raise ValidationError(f"注入的宿主路径不是普通文件或目录：{path}")
     else:
-        raise ValidationError(f"注入的宿主路径不存在（平台不会代为创建）：{path}")
+        raise ValidationError(
+            f"无法探测注入的宿主路径类型（探测命令没有产出结果，拒绝注入）：{path}"
+        )
     _reject_resolved_restricted(privilege, path, extra_forbidden, home_scope, identity)
     return detected
 
@@ -542,9 +628,20 @@ def probe_refresh_source(
         check=False,
     )
     if not kind.ok:
+        # 与创建路径同档分类：探测失败分「不存在」「够不着」「命令失败」，
+        # 不把命令失败说成「路径不存在」
+        reason = _probe_failure_reason(
+            privilege, normalized, deployer_uid=identity
+        )
+        if reason == PROBE_MISSING:
+            raise ValidationError(f"注入的宿主路径不存在（拒绝刷新）：{normalized}")
+        if reason == PROBE_INACCESSIBLE:
+            raise ValidationError(
+                f"注入的宿主路径对部署者不可访问（拒绝刷新）：{normalized}"
+            )
         raise ValidationError(
             f"无法探测注入的宿主路径类型（拒绝刷新）：{normalized}"
-            f"（探测未成功：{kind.output.strip() or kind.returncode}）"
+            f"（探测未成功：{_probe_detail(kind)}）"
         )
     detected = kind.stdout.strip()
     if detected == "l":

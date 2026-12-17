@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -419,3 +420,124 @@ def test_symlinked_segment_to_allowed_target_passes(tmp_path: Path) -> None:
 
     kind = probe_host_path(Privilege(enabled=False), str(link / "file.txt"))
     assert kind == "f"
+
+
+# ---------------------------------------------------------------- 探测失败的分类
+def _install_fake_probe(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    find_returncode: int = 1,
+    find_stdout: str = "",
+    find_stderr: str = "find: Permission denied",
+    test_flags: dict[str, int] | None = None,
+) -> None:
+    """接管宿主探测命令：``find`` 的结果与 ``test`` 判定都可编排。
+
+    ``test_flags`` 的键是判定标志（``e`` / ``x`` / ``d``），值是退出码：
+    0 = 成立、1 = 不成立、≥2 = 判不出来。
+    """
+    from sandbox_platform import files as files_module
+    from sandbox_platform.command import CommandResult
+
+    flags = test_flags or {}
+
+    def fake_run(argv, **kwargs):
+        args = [str(item) for item in argv]
+        if args[:1] == ["find"]:
+            return CommandResult(
+                tuple(args), find_returncode, find_stdout, find_stderr
+            )
+        if args[:1] == ["getent"]:
+            return CommandResult(tuple(args), 0, "", "")
+        if args[:2] == ["test", "-e"]:
+            code = flags.get("e", 1)
+        elif args[:2] == ["test", "-x"]:
+            code = flags.get("x", 1)
+        elif args[:2] == ["test", "-d"]:
+            code = flags.get("d", 1)
+        else:
+            raise AssertionError(f"意外的探测命令：{args}")
+        return CommandResult(tuple(args), code, "", "")
+
+    monkeypatch.setattr(files_module, "run", fake_run)
+
+
+def test_probe_command_failure_is_not_reported_as_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """探测命令失败**不等于**「路径不存在」（P4-DEF-01 的分类修正）。
+
+    路径确实在（``test -e`` 成立），只是探测命令本身没成功——这时必须说
+    「探测失败」，不能说「不存在」，否则真实故障会被掩盖掉。
+    """
+    _install_fake_probe(monkeypatch, test_flags={"e": 0})
+    target = tmp_path / "source.txt"
+
+    with pytest.raises(ValidationError) as excinfo:
+        probe_host_path(
+            Privilege(enabled=False),
+            str(target),
+            deployer_uid=os.getuid(),
+        )
+    message = str(excinfo.value)
+    assert "无法探测注入的宿主路径" in message
+    assert "探测命令失败" in message
+    assert "不存在" not in message
+
+
+def test_probe_failure_on_absent_path_reports_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """路径确实不在（父目录可穿过）时，仍然报「路径不存在」。"""
+    _install_fake_probe(monkeypatch, test_flags={"e": 1, "x": 0})
+    target = tmp_path / "absent.txt"
+
+    with pytest.raises(ValidationError) as excinfo:
+        probe_host_path(
+            Privilege(enabled=False),
+            str(target),
+            deployer_uid=os.getuid(),
+        )
+    message = str(excinfo.value)
+    assert "注入的宿主路径不存在（平台不会代为创建）" in message
+
+
+def test_probe_failure_on_unreachable_path_reports_inaccessible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """父目录对部署者不可穿过时，报「不可访问」而不是「不存在」。"""
+    _install_fake_probe(monkeypatch, test_flags={"e": 1, "x": 1, "d": 0})
+    target = tmp_path / "private" / "source.txt"
+
+    with pytest.raises(ValidationError) as excinfo:
+        probe_host_path(
+            Privilege(enabled=False),
+            str(target),
+            deployer_uid=os.getuid(),
+        )
+    message = str(excinfo.value)
+    assert "对部署者不可访问" in message
+    assert "不存在" not in message
+
+
+def test_refresh_probe_failure_is_classified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """刷新路径的探测失败同样分类，且措辞落在「拒绝刷新」上。"""
+    from sandbox_platform.files import probe_refresh_source
+
+    _install_fake_probe(monkeypatch, test_flags={"e": 0})
+    target = tmp_path / "source.txt"
+
+    with pytest.raises(ValidationError) as excinfo:
+        probe_refresh_source(
+            Privilege(enabled=False),
+            str(target),
+            home_scope=SandboxHomeScope(
+                user_prefix="sandbox", deployer_uid=os.getuid()
+            ),
+        )
+    message = str(excinfo.value)
+    assert "无法探测注入的宿主路径类型" in message
+    assert "拒绝刷新" in message
+    assert "不存在" not in message

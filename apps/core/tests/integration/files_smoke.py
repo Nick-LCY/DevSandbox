@@ -263,6 +263,73 @@ else:
     raise AssertionError("read-only sandbox account accepted a writable direct mount")
 assert mount_file.stat().st_uid == sandbox_uid and stat.S_IMODE(mount_file.stat().st_mode) == 0o400
 print("PASS: direct mount read/write allowance and write denial follow actual sandbox UID; host owner/mode unchanged")
+
+# P4-DEF-01 regression: the console service account works in its own private
+# directory (0700). The deployer cannot traverse into it, so a find running as
+# the deployer cannot restore the initial working directory when it exits =>
+# non-zero exit code => the injection source probe was misreported as "the host
+# path does not exist". The helper entry resets the working directory to /, and
+# the probe failure classification keeps "the command failed" apart from "the
+# path does not exist".
+service_uid = 21002
+command(["useradd", "--uid", str(service_uid), "--create-home", "--shell", "/usr/sbin/nologin", "files-service"])
+service = pwd.getpwuid(service_uid)
+service_cwd = pathlib.Path("/tmp/files-smoke-service-cwd")
+service_cwd.mkdir(mode=0o700)
+os.chown(service_cwd, service_uid, service.pw_gid)
+service_cwd.chmod(0o700)
+cwd_source = root / "private-cwd-source.txt"
+cwd_source.write_text("private cwd content\n", encoding="utf-8")
+os.chown(cwd_source, deployer_uid, deployer.pw_gid)
+cwd_source.chmod(0o600)
+
+from sandbox_platform._root_helper import _reset_working_directory
+
+os.chdir(service_cwd)
+try:
+    # Without the working directory reset: the deployer-identity probe fails,
+    # and the failure must not be reported as "the path does not exist".
+    try:
+        probe_host_path(privilege, str(cwd_source), home_scope=scope, deployer_uid=deployer_uid)
+    except ValidationError as exc:
+        cwd_message = str(exc)
+        assert "不存在" not in cwd_message, cwd_message
+        assert "无法探测注入的宿主路径" in cwd_message, cwd_message
+        print("PASS: a failing injection source probe in a private working directory is not misreported as 'path does not exist'")
+    else:
+        raise AssertionError("the deployer-identity probe unexpectedly succeeded inside a working directory it cannot traverse")
+    # With the production helper entry behaviour: the working directory is /,
+    # and the very same probe succeeds.
+    _reset_working_directory()
+    assert os.getcwd() == "/", os.getcwd()
+    assert probe_host_path(privilege, str(cwd_source), home_scope=scope, deployer_uid=deployer_uid) == "f"
+    staged_cwd = stage_file_copies_detailed(
+        [FileSpec(str(cwd_source), "/run/private-cwd.txt")], user=sandbox_user,
+        privilege=privilege, home_scope=scope, deployer_uid=deployer_uid,
+    )[0]
+    assert pathlib.Path(staged_cwd.mount.host_path).read_text(encoding="utf-8") == "private cwd content\n"
+    print("PASS: the helper entry resets the working directory to /, and the deployer-identity injection source probe and copy then succeed")
+finally:
+    os.chdir("/")
+
+# A source the deployer cannot reach at all (its parent directory is private
+# to another account) is rejected as unreachable, not as "does not exist".
+locked_dir = root / "locked"
+locked_dir.mkdir(mode=0o700)
+os.chown(locked_dir, service_uid, service.pw_gid)
+locked_source = locked_dir / "locked.txt"
+locked_source.write_text("locked content\n", encoding="utf-8")
+os.chown(locked_source, service_uid, service.pw_gid)
+locked_source.chmod(0o600)
+try:
+    probe_host_path(privilege, str(locked_source), home_scope=scope, deployer_uid=deployer_uid)
+except ValidationError as exc:
+    locked_message = str(exc)
+    assert "不存在" not in locked_message, locked_message
+    assert "不可访问" in locked_message, locked_message
+    print("PASS: an injection source the deployer cannot traverse is reported as unreachable, not as 'does not exist'")
+else:
+    raise AssertionError("injection accepted a source the deployer cannot traverse")
 print("ISOLATION: ordinary ubuntu:24.04 container; no host mounts, privileged flag, Docker socket, namespace sharing, or host account/file operations")
 '''
 
