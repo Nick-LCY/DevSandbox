@@ -786,17 +786,6 @@ def _write_all(pump: BytePump, chunk: bytes) -> int:
     return total
 
 
-def _close_stdin(process: "subprocess.Popen[bytes]") -> None:
-    """关掉 exec 的 stdin（让容器内的 ``cat`` 看到 EOF，进而执行 ``mv``）。"""
-    stream = process.stdin
-    if stream is None:
-        return
-    try:
-        stream.close()
-    except OSError:  # pragma: no cover - 管道已断（失败路径上正常）
-        pass
-
-
 def _wait_exit(process: "subprocess.Popen[bytes]", timeout: float) -> int:
     """等 exec 进程退出，返回退出码。"""
     returncode = process.wait(timeout=timeout)
@@ -930,8 +919,9 @@ class FileTransferManager:
                 if not chunk:
                     continue
                 written += _write_all(pump, chunk)
-            # 关 stdin：容器内的 cat 读到 EOF 结束，随后 mv 执行
-            _close_stdin(process)
+            # 关 stdin（**半关闭**：写入侧关掉，读取侧留着）：容器内的 cat 读到
+            # EOF 结束，随后 mv 执行
+            pump.close_stdin()
             returncode = _wait_exit(process, UPLOAD_FINISH_TIMEOUT)
         except BaseException as exc:  # noqa: BLE001 - 统一收口成 TransferError
             failure = exc

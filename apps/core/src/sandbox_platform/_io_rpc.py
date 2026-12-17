@@ -22,7 +22,17 @@ from .metadata import SandboxMetadata
 
 
 class _RemoteProcess:
-    """本地 helper 子进程，暴露 UserDaemon.spawn_stream 使用的流接口。"""
+    """本地 helper 子进程，暴露 UserDaemon.spawn_stream 使用的流接口。
+
+    **接口必须与 ``subprocess.Popen`` 的字节泵子集完全一致**（见
+    :data:`sandbox_platform.forwarding.STREAM_PROCESS_MEMBERS`）：
+    ``pid`` / ``stdin`` / ``stdout`` / ``stderr`` / ``poll()`` /
+    ``wait(timeout)`` / ``terminate()`` / ``kill()``。
+
+    **为什么强调 ``pid``**：字节泵构造时就要取进程组号（按组回收子进程），
+    少一个 ``pid`` 就会在**构造时**抛 ``AttributeError``——文件传输四个端点全
+    500、转发隧道直接断（真实双实例验收复现过，见 P2-DEF-01）。
+    """
 
     def __init__(self, process: subprocess.Popen[bytes]) -> None:
         self.process = process
@@ -31,12 +41,43 @@ class _RemoteProcess:
             process.stdout,
             process.stderr,
         )
+        #: 写入侧是否已**半关闭**（见 :meth:`close_stdin`）
+        self.stdin_closed = False
+
+    @property
+    def pid(self) -> int:
+        """helper 子进程的进程号（字节泵据此取进程组、按组回收）。"""
+        return self.process.pid
+
+    @property
+    def returncode(self) -> int | None:
+        """退出码（还没退出就是 ``None``；与 ``Popen.returncode`` 同语义）。"""
+        return self.process.returncode
 
     def poll(self) -> int | None:
         return self.process.poll()
 
     def wait(self, timeout: float | None = None) -> int:
         return self.process.wait(timeout=timeout)
+
+    def close_stdin(self) -> None:
+        """**半关闭**：只关写入侧（stdin）；读取侧（stdout）继续可读。
+
+        只读类流（``cat`` / 探测 / 列目录）用得上：客户端不会再往这条通道写
+        字节，**写侧先关**能让 helper 侧立即看到 EOF（helper 不用再等 stdin
+        超时，字节流能马上收尾）。
+        """
+        if self.stdin_closed:
+            return
+        self.stdin_closed = True
+        stream = self.process.stdin
+        if stream is None:
+            return
+        try:
+            stream.close()
+        except OSError:
+            # 管道已断：半关闭的**意图**已经达成
+            pass
 
     def terminate(self) -> None:
         if self.process.poll() is not None:
@@ -288,9 +329,15 @@ class RemoteDaemon:
 
     def spawn_stream(self, argv: list[str] | tuple[str, ...]) -> _RemoteProcess:
         details = _validate_stream_argv(list(argv))
-        return _RemoteProcess(
+        remote = _RemoteProcess(
             _spawn(self.client, "io.stream.exec", {"name": self.name, **details})
         )
+        if details["kind"] != "upload":
+            # **半关闭**：只读类流（``cat`` / 探测 / 列目录）客户端不会再往这条
+            # 通道写字节，写侧先关 ⇒ helper 侧立即看到 EOF，字节流马上收尾
+            # （否则 helper 那边会白等 stdin 超时）。
+            remote.close_stdin()
+        return remote
 
     def exec_pty_shell(
         self,
@@ -761,6 +808,21 @@ def dispatch_stream(
     return _bridge_process(daemon.spawn_stream(argv), source, sink, error_sink)
 
 
+def _read_available(stream: Any, size: int) -> bytes:
+    """读一段字节，**不等满缓冲**。
+
+    ``BufferedReader.read(n)`` 会一直等到 n 字节或 EOF 才返回：流式协议里
+    （转发隧道、PTY 帧、文件上传）一次读不到 n 字节是**常态**，等满就把整条
+    链路卡死（隧道表现为「连上了但永远没数据」）。
+
+    有 ``read1`` 就用它（**一次底层读**，有多少给多少）；没有就退回 ``read``。
+    """
+    read1 = getattr(stream, "read1", None)
+    if read1 is not None:
+        return read1(size)
+    return stream.read(size)
+
+
 def _bridge_process(process: Any, source: Any, sink: Any, error_sink: Any) -> int:
     """三路独立搬运完整处理短写，并在异常时停止、关闭和回收子进程。"""
     failures: list[BaseException] = []
@@ -777,7 +839,7 @@ def _bridge_process(process: Any, source: Any, sink: Any, error_sink: Any) -> in
     def copy_input() -> None:
         try:
             while True:
-                block = source.read(65536)
+                block = _read_available(source, 65536)
                 if not block:
                     break
                 write_all(process.stdin, block)
@@ -798,7 +860,7 @@ def _bridge_process(process: Any, source: Any, sink: Any, error_sink: Any) -> in
             return
         try:
             while True:
-                block = src.read(65536)
+                block = _read_available(src, 65536)
                 if not block:
                     break
                 write_all(dst, block)

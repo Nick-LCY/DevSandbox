@@ -72,6 +72,64 @@ FORWARD_STATE_STOPPED = "stopped"
 FORWARD_ID_LENGTH = 12
 FORWARD_ID_PATTERN = re.compile(r"[0-9a-f]{8,32}")
 
+# ---------------------------------------------------------------- 子进程接口契约
+#: 字节泵依赖的子进程句柄接口（``subprocess.Popen`` 的最小子集）。
+#:
+#: **为什么显式定契约**：字节泵既跑在本地 ``subprocess.Popen`` 上，也跑在
+#: 实例部署的「受限 root helper」适配器上（``_io_rpc._RemoteProcess``）。两边
+#: 的接口必须**完全一致**：少一个成员，字节泵就在**构造时**抛
+#: ``AttributeError``——真实双实例验收里就因为适配器缺 ``pid``，文件传输四个
+#: 端点全 500、转发隧道直接断。适配器补齐 + 这里显式校验，两头都堵。
+#:
+#: **成员清单的含义**：
+#:
+#: - ``pid``：取进程组号（按组回收）、日志定位；
+#: - ``stdin`` / ``stdout`` / ``stderr``：三条字节通道（``stderr`` 还要能被
+#:   排空线程持续读走）；
+#: - ``poll()``：取退出码（没退就是 ``None``）；
+#: - ``wait(timeout)``：等退出码（超时抛 ``subprocess.TimeoutExpired``）；
+#: - ``terminate()`` / ``kill()``：取消与强杀。
+STREAM_PROCESS_MEMBERS: tuple[str, ...] = (
+    "pid",
+    "stdin",
+    "stdout",
+    "stderr",
+    "poll",
+    "wait",
+    "terminate",
+    "kill",
+)
+
+
+def ensure_stream_process(process: Any) -> int:
+    """校验子进程句柄满足字节泵的接口契约；返回进程号。
+
+    **不吞异常**：接口不全是**适配器的编程错误**，必须当场炸出来并说清缺哪个
+    成员——不能延后到某次字节读写上，变成看不懂的 ``AttributeError``
+    （真实双实例验收里就是这么定位不到根因的）。
+
+    校验通过 ⇒ 返回进程号（正整数）。
+    """
+    missing = [
+        name for name in STREAM_PROCESS_MEMBERS if not hasattr(process, name)
+    ]
+    if missing:
+        raise TypeError(
+            "字节泵的子进程句柄缺少必需接口："
+            + "、".join(missing)
+            + f"（{type(process).__name__}）"
+        )
+    for name in ("poll", "wait", "terminate", "kill"):
+        if not callable(getattr(process, name)):
+            raise TypeError(
+                f"字节泵的子进程句柄成员不可调用：{name}（{type(process).__name__}）"
+            )
+    pid = getattr(process, "pid")
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        raise TypeError(f"字节泵的子进程句柄 pid 非法：{pid!r}")
+    return pid
+
+
 # ---------------------------------------------------------------- 字节泵 stderr
 # exec 的失败原因（镜像拉不到、容器起不来等）**只在 stderr 里**。
 # stderr 管道缓冲有限（通常 64KB）：**没人排空时写满就把子进程卡死**——
@@ -233,6 +291,11 @@ class BytePump:
         self.process = process
         self.forward_id = forward_id
         self._closed = False
+        # 写入侧是否已**半关闭**（见 :meth:`close_stdin`）
+        self._stdin_closed = bool(getattr(process, "stdin_closed", False))
+        # **进程号与接口先校验**：适配器缺成员时当场报清楚（见
+        # :func:`ensure_stream_process`），不留到字节读写时才炸
+        self.pid = ensure_stream_process(process)
         # 进程组号在建进程时就记下：字节泵退出后进程号会被系统复用，
         # 到回收时再取可能拿到别人的进程组
         self._pgid = self._current_pgid()
@@ -245,7 +308,7 @@ class BytePump:
     def _current_pgid(self) -> int | None:
         """取当前进程组号（取不到返回 ``None``）。"""
         try:
-            return os.getpgid(self.process.pid)
+            return os.getpgid(self.pid)
         except OSError:
             return None
 
@@ -258,7 +321,7 @@ class BytePump:
         thread = threading.Thread(
             target=self._drain_stderr,
             args=(stream,),
-            name=f"byte-pump-stderr-{self.process.pid}",
+            name=f"byte-pump-stderr-{self.pid}",
             daemon=True,
         )
         self._stderr_thread = thread
@@ -338,10 +401,35 @@ class BytePump:
 
     # ---------------------------------------------------------------- 读写
     def write(self, data: bytes) -> int:
-        """往字节泵写字节，返回实际写入长度。"""
-        if self._closed or self.process.stdin is None:
+        """往字节泵写字节，返回实际写入长度。
+
+        **半关闭之后**（:meth:`close_stdin`）一律返回 0：写入侧已经关了，
+        再写就是「写不动」，调用方据此收敛。
+        """
+        if self._closed or self._stdin_closed or self.process.stdin is None:
             return 0
         return self.process.stdin.write(data)
+
+    def close_stdin(self) -> None:
+        """**半关闭**：只关写入侧（stdin）；读取侧（stdout）继续可用。
+
+        上传收尾用它：关掉 stdin ⇒ 容器内的 ``cat`` 收到**干净 EOF** ⇒ 写完
+        并执行 ``mv``。**不能用** :meth:`close`（那会把 stdout 一起关掉，
+        读侧就断了）。
+
+        幂等；关完之后 :meth:`write` 一律返回 0。
+        """
+        if self._stdin_closed:
+            return
+        self._stdin_closed = True
+        stream = self.process.stdin
+        if stream is None:
+            return
+        try:
+            stream.close()
+        except OSError:
+            # 管道已断（失败路径上正常）：半关闭的**意图**已经达成
+            pass
 
     def read(self, size: int = 65536) -> bytes:
         """从字节泵读字节；对端关闭后返回空字节。"""
@@ -368,9 +456,10 @@ class BytePump:
         if self._closed:
             return
         self._closed = True
-        for stream in (self.process.stdin, self.process.stdout):
-            if stream is None:
-                continue
+        # 写入侧先**半关闭**（幂等），再关读取侧
+        self.close_stdin()
+        stream = self.process.stdout
+        if stream is not None:
             try:
                 stream.close()
             except OSError:
@@ -410,7 +499,7 @@ class BytePump:
         try:
             self.process.wait(timeout=3)
         except subprocess.TimeoutExpired:  # pragma: no cover - 强杀后仍不退出
-            logger.warning("字节泵进程 %s 未能退出", self.process.pid)
+            logger.warning("字节泵进程 %s 未能退出", self.pid)
 
     @staticmethod
     def _signal_group(pgid: int, sig: int) -> None:
