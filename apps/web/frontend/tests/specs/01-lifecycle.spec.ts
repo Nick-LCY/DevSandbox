@@ -128,17 +128,17 @@ test.describe('网页控制台全流程', () => {
         Math.abs(wideBox.width - 400),
         `删除确认弹窗宽度应为 400px，实测 ${wideBox.width}px`,
       ).toBeLessThanOrEqual(2);
-      // 窄屏（< 640px）不套断点变体：按视口留边（calc(100% - 3rem)）。
+      // 窄屏进入真实移动工作台：桌面删除弹窗卸载，移动布局正常显示。
+      // 删除目标仍保留；恢复桌面视口后再继续原有的取消与确认流程。
       await page.setViewportSize({ width: 600, height: 900 });
-      await waitDialogSettled(page, 'page-sandbox-detail-delete-dialog');
-      const narrowBox = (await dialog.boundingBox())!;
-      expect(
-        Math.abs(narrowBox.width - (600 - 48)),
-        `窄屏下删除确认弹窗应为视口留边 552px，实测 ${narrowBox.width}px`,
-      ).toBeLessThanOrEqual(2);
+      await expect(page.getByTestId('mobile-workbench-shell')).toBeVisible();
+      await expect(page.getByTestId('page-layout-sidebar')).toHaveCount(0);
+      await expect(page.getByTestId('page-sandbox-detail-delete-dialog')).toHaveCount(0);
       if (originViewport) {
         await page.setViewportSize(originViewport);
       }
+      await expect(dialog).toBeVisible();
+      await waitDialogSettled(page, 'page-sandbox-detail-delete-dialog');
 
       // 取消一次：一个删除请求都不该发出去
       await page.getByTestId('page-sandbox-detail-delete-cancel-button').click();

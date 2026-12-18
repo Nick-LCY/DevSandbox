@@ -73,7 +73,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 
 import {
   createSandbox,
@@ -383,6 +383,12 @@ async function openFilePaneAtWorkspace(page: Page): Promise<void> {
   await openFilePane(page);
   // 起手目录来自 fallback 链（会话 pwd → 沙箱 workdir → `/`）：先等它落定再断言列表。
   await expectPaneAt(page, ['workspace']);
+}
+
+async function waitListIdle(pending: Set<Request>): Promise<void> {
+  await expect
+    .poll(() => pending.size, { timeout: 20_000, message: '列目录请求迟迟未结束' })
+    .toBe(0);
 }
 
 /**
@@ -787,9 +793,21 @@ test.describe('运行期文件传输', () => {
     // （请求只在发出时触发，响应只在其回来时触发）。
     const listRequests: string[] = [];
     const listResponses: string[] = [];
+    const pendingListRequests = new Set<Request>();
     page.on('request', (request) => {
       if (request.url().includes('/files/list')) {
         listRequests.push(request.url());
+        pendingListRequests.add(request);
+      }
+    });
+    page.on('requestfinished', (request) => {
+      if (request.url().includes('/files/list')) {
+        pendingListRequests.delete(request);
+      }
+    });
+    page.on('requestfailed', (request) => {
+      if (request.url().includes('/files/list')) {
+        pendingListRequests.delete(request);
       }
     });
     page.on('response', (response) => {
@@ -803,7 +821,9 @@ test.describe('运行期文件传输', () => {
     await expect(crumbs(page)).toHaveCount(1);
     await expect(crumbs(page).first()).toHaveAttribute('aria-current', 'page');
     await expect(fileRow(page, 'workspace')).toHaveCount(1, { timeout: 60_000 });
-    // 列表已经渲染出来 ⇒ 第一轮列目录的**响应**已经回来（基线取响应数）。
+    // 列表已渲染后，等本轮列目录请求都完成，再取请求与响应基线。
+    // 这样上一轮慢响应不会落在基线之后，被误算成静态 crumb 的新请求。
+    await waitListIdle(pendingListRequests);
     const beforeReload = listResponses.length;
     const beforeReloadRequests = listRequests.length;
     expect(beforeReload, '点根 crumb 没有跑出列目录响应').toBeGreaterThan(0);

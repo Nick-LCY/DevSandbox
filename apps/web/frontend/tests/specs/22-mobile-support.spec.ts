@@ -180,6 +180,15 @@ test.describe('手机端支持主验收', () => {
     await expect(page.getByTestId('page-sandbox-detail-obsidian-onboarding')).toBeVisible();
     await page.getByTestId('page-sandbox-detail-obsidian-root-input').fill('/tmp');
     await page.getByTestId('page-sandbox-detail-obsidian-root-open-button').click();
+    // **手机端打开 vault 后仍停在「预览」视图**：文件树只在「文件树」视图里渲染
+    // （ObsidianWorkspace.tsx：mobileView === 'tree' 才渲染树，默认为 'preview'）。
+    // 所以先把视图切到「文件树」，再断言树可见 —— 断言本身一个字不改，
+    // 改的只是**先切视图再断言**的顺序。
+    await expect(page.getByTestId('page-mobile-workspace-tabs-secondary')).toBeEnabled();
+    await expect(page.getByTestId('page-sandbox-detail-obsidian-preview')).toBeVisible();
+    await expect(page.getByTestId('page-sandbox-detail-obsidian-vault-tree')).toHaveCount(0);
+    await page.getByTestId('page-mobile-workspace-tabs-secondary').click();
+    await expect(page).toHaveURL(new RegExp(`#\/sandboxes\/${SANDBOX_NAME}\/obsidian\/tree$`));
     await expect(page.getByTestId('page-sandbox-detail-obsidian-vault-tree')).toBeVisible();
     const mobileMarkdown = page.locator(
       '[data-testid="page-sandbox-detail-obsidian-tree-file"][data-path="/tmp/c2-mobile.md"]',

@@ -303,8 +303,14 @@ test.describe('控制台终端语音输入', () => {
 
     await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
     await page.mouse.down();
-    await page.waitForTimeout(180);
+    // **按住时长必须过最短录音时长**（400ms，见 src/lib/audio-capture.ts）：
+    // 不到这个时长松手，录音会被判为「太短」而**不发转写请求**
+    // （历史假红：按压约 200ms，等转写请求 15 秒超时，期望 1 / 实际 0）。
+    // 这里分两段等：先按住到超过最短时长，再在按住状态下拖动，
+    // 既满足最短时长，也保证「拖拽期间仍在录音」。
+    await page.waitForTimeout(450);
     await page.mouse.move(box!.x + box!.width / 2 + 20, box!.y + box!.height / 2);
+    await page.waitForTimeout(250);
     await page.mouse.up();
     await waitForSttRequest();
     await expectTerminalText(page, sessionId, 'AFTER_DRAG');
