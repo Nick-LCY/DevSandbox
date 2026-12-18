@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import shutil
 import subprocess
@@ -14,6 +15,68 @@ from sandbox_platform import PlatformConfig, SandboxService
 
 # 测试专用的镜像代理端口（与生产实例 3128 隔离）
 TEST_PROXY_PORT = 33128
+
+# 宿主级用例的标记名：这类用例会真的动宿主（建删系统用户、子 ID 段、
+# systemd 用户服务、Docker 容器），只能在隔离宿主上显式点名执行。
+ROOT_MARKER = "root"
+
+
+def _select_root_in_positive_context(node: ast.AST, negated: bool = False) -> bool:
+    """表达式里 ``root`` 是否出现在肯定语境（不在 ``not`` 之下）。"""
+    if isinstance(node, ast.Name):
+        return node.id == ROOT_MARKER and not negated
+    if isinstance(node, ast.Call):
+        func = node.func
+        return (
+            isinstance(func, ast.Name)
+            and func.id == ROOT_MARKER
+            and not negated
+        )
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return _select_root_in_positive_context(node.operand, not negated)
+    if isinstance(node, ast.BoolOp):
+        return any(_select_root_in_positive_context(v, negated) for v in node.values)
+    return False
+
+
+def _root_marker_explicitly_selected(config: pytest.Config) -> bool:
+    """命令行上的标记表达式是否显式点名了 ``root`` 标记。
+
+    ``apps/core/pyproject.toml`` 里的 ``addopts = "-m 'not root'"`` 只在 pytest
+    找到那份 ini 时才生效：rootdir 落空（例如在 ``apps/`` 目录下不带测试路径
+    直接跑 pytest）时整条筛选会失效，root 用例就会真的动宿主。所以这里不看
+    rootdir，只看有效的 ``-m`` 表达式是否在肯定语境里显式点名 ``root``：
+
+    - ``-m root`` / ``-m 'root or slow'``：显式点名，放行；
+    - ``-m 'not root'`` / ``-m 'not slow'`` / 没有 ``-m``：未显式点名，挡住。
+    """
+    expr = config.getoption("markexpr", None)
+    if not expr:
+        return False
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError:
+        return False
+    return _select_root_in_positive_context(tree.body)
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """未显式点名 ``root`` 时，把 root 标记用例一律挡住。
+
+    挡住而不是只靠 ini 里的 ``-m 'not root'``：ini 筛选依赖 rootdir 落点，
+    rootdir 一旦落空就会整条失效（历史事故：误跑 root 套件，在宿主上建了
+    21 个系统用户与子 ID 段）。这里在收集阶段兜底，保证 rootdir 无论落在
+    哪里都不会意外执行宿主级用例；显式执行方式不变：``-m root``。
+    """
+    if _root_marker_explicitly_selected(config):
+        return
+    for item in items:
+        if item.get_closest_marker(ROOT_MARKER) is not None:
+            item.add_marker(
+                pytest.mark.skip(
+                    reason=f"{ROOT_MARKER} 标记用例需显式 `-m {ROOT_MARKER}` 选择，未放行"
+                )
+            )
 
 
 def _passwordless_sudo_available() -> bool:

@@ -94,12 +94,24 @@ class ImageManager:
     def _host_docker(
         self, args: list[str], *, timeout: int | None = None
     ) -> CommandResult:
-        """在部署者权限下访问宿主 Docker；生产实例不借服务身份读取 root 镜像库。"""
+        """访问宿主 Docker。
+
+        **生产实例的宿主 Docker 访问只经受限 root helper**（操作白名单把关）。
+        helper 进程本身已经是 root：此时**不再降权到部署者**——部署者按设计
+        不在 docker 组（加入 docker 组等于交出 root），降权后必然连不上
+        ``/var/run/docker.sock``，镜像枚举与宿主导出注入会直接失败。
+
+        非 root 上下文（本地开发、命令行走部署者身份）保持原口径：按部署者
+        UID 执行，不借服务身份枚举宿主 root Docker 中的其他私有镜像。
+        """
         uid = self.config.deployer_uid
         if uid is None:
             return run(
                 self.privilege.wrap(["docker", *args]), check=False, timeout=timeout
             )
+        if os.geteuid() == 0:
+            # 已在受限 root helper 内：宿主 Docker 由 helper 的操作白名单把关。
+            return run(["docker", *args], check=False, timeout=timeout)
         try:
             account = pwd.getpwuid(uid)
         except KeyError as exc:

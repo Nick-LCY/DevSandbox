@@ -16,6 +16,10 @@ class ConfigError(SandboxError):
     """平台配置非法（环境变量取值不合法等）。"""
 
 
+class PortUnavailableError(ConfigError):
+    """请求的端口不可用（被其它实例占用或不可绑定）。"""
+
+
 class ValidationError(SandboxError):
     """用户输入非法（沙箱名、挂载声明、镜像名等）。"""
 

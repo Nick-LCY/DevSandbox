@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import fcntl
 import grp
+import ipaddress
 import json
 import os
 import pwd
@@ -19,8 +20,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Iterator
 
-from .config import PlatformConfig
-from .errors import ConfigError
+from .config import DEFAULT_PROXY_ADDRESS, MAX_PORT, MIN_PORT, PlatformConfig
+from .errors import ConfigError, PortUnavailableError
 
 DEFAULT_HOST_STATE = Path("/var/lib/sandbox-platform-host")
 REGISTRY_DIRNAME = "registry"
@@ -28,6 +29,9 @@ PUBLIC_DIRNAME = "public"
 ANCHOR_NAME = ".sandbox-platform-instance.json"
 HIGH_PRIVILEGE_GROUPS = frozenset({"docker", "sudo", "wheel", "adm", "lxd", "libvirt"})
 SYSTEM_SOCKET_PATHS = (Path("/var/run/docker.sock"), Path("/run/docker.sock"))
+
+#: 控制台的默认监听地址：端口可用性探测按这个地址绑定。
+DEFAULT_CONSOLE_HOST = "0.0.0.0"
 
 
 def _require_root() -> None:
@@ -206,13 +210,42 @@ def _verify_account_binding_group(name: str, deployer: pwd.struct_passwd, servic
         raise ConfigError("部署者与服务账号没有唯一、显式的实例世代组成员关系")
 
 
-def _port_available(port: int) -> bool:
-    if not 1 <= port <= 65535:
+def _resolve_bind_address(host: str) -> tuple[int, str]:
+    """把监听地址解析成 (地址族, 绑定地址)。
+
+    IPv6 地址用 ``AF_INET6`` 绑定；非法地址退回回环 IPv4：探测必须落到
+    具体地址上，不能给用户「端口可用」的虚假承诺。
+    """
+    text = str(host or "").strip()
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1]
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return socket.AF_INET, "127.0.0.1"
+    if address.version == 6:
+        return socket.AF_INET6, address.compressed
+    return socket.AF_INET, address.compressed
+
+
+def _port_available(port: int, host: str = DEFAULT_CONSOLE_HOST) -> bool:
+    """端口可用性探测：按实际监听地址绑定，IPv4 / IPv6 都支持。
+
+    端口上下限与 :meth:`PlatformConfig.validate` 一致（1~65535）。
+
+    探测必须按控制台**实际**绑定的地址来：绑 ``0.0.0.0`` 与绑 ``127.0.0.1``
+    的可用性并不等价，只探测回环会把「端口可用」的结论变成虚假承诺 ——
+    控制台随后绑定失败，安装的健康检查会一直超时。
+    """
+    if isinstance(port, bool) or not isinstance(port, int):
         return False
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if not MIN_PORT <= port <= MAX_PORT:
+        return False
+    family, address = _resolve_bind_address(host)
+    sock = socket.socket(family, socket.SOCK_STREAM)
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(("127.0.0.1", port))
+        sock.bind((address, port))
         return True
     except OSError:
         return False
@@ -220,14 +253,14 @@ def _port_available(port: int) -> bool:
         sock.close()
 
 
-def _reserve_port(preferred: int, occupied: set[int]) -> int:
+def _reserve_port(preferred: int, occupied: set[int], host: str = DEFAULT_CONSOLE_HOST) -> int:
     candidates = [preferred, *range(1024, 65536)]
     seen: set[int] = set()
     for port in candidates:
         if port in seen or port in occupied:
             continue
         seen.add(port)
-        if _port_available(port):
+        if _port_available(port, host):
             return port
     raise ConfigError("宿主没有可用的控制台/代理端口")
 
@@ -261,6 +294,9 @@ def _config_from_public(value: dict[str, object]) -> PlatformConfig:
     data = value.get("config")
     if not isinstance(data, dict):
         raise ConfigError("公开实例配置缺少 config 对象")
+    missing = set(PlatformConfig.__dataclass_fields__) - data.keys()
+    if missing:
+        raise ConfigError(f"公开实例配置缺少字段：{', '.join(sorted(missing))}")
     try:
         return PlatformConfig(
             **{
@@ -283,9 +319,14 @@ def register_instance(
     host_state: Path | str | None = None,
     console_port: int = 28642,
     proxy_port: int = 3128,
+    console_host: str = DEFAULT_CONSOLE_HOST,
     **config_overrides: object,
 ) -> PlatformConfig:
-    """root 显式注册一个新实例；目录或 UID 已存在时拒绝接管。"""
+    """root 显式注册一个新实例；目录或 UID 已存在时拒绝接管。
+
+    ``console_host`` 是控制台实际绑定的监听地址：端口可用性按它判定，
+    避免把「回环上可用」的端口当成可用端口发给使用者。
+    """
     _require_root()
     if deployer_uid == 0 or service_uid == 0:
         raise ConfigError("部署者与控制台服务都必须使用非 root UID")
@@ -316,9 +357,11 @@ def register_instance(
                     occupied.add(int(record[key]))
                 except (KeyError, TypeError, ValueError):
                     raise ConfigError("宿主私有实例注册表含无效端口") from None
-        selected_console = _reserve_port(console_port, occupied)
+        selected_console = _reserve_port(console_port, occupied, console_host)
         occupied.add(selected_console)
-        selected_proxy = _reserve_port(proxy_port, occupied)
+        selected_proxy = _reserve_port(
+            proxy_port, occupied, str(config_overrides.get("proxy_address") or DEFAULT_PROXY_ADDRESS)
+        )
         instance_id = secrets.token_hex(15)
         account_prefix = instance_id[:20]
         if any(
@@ -418,17 +461,11 @@ def _verify_binding(config: PlatformConfig, service_uid: int, binding_group: str
         raise ConfigError("实例 service_home 归属、权限或类型无效")
 
 
-def load_instance(service_uid: int) -> PlatformConfig:
-    """root 读取私有注册，并核对服务账户、家目录与 root 身份锚点。"""
-    _require_root()
-    state = DEFAULT_HOST_STATE
-    matches: list[dict[str, object]] = []
-    for record in _records(state):
-        if record.get("service_uid") == service_uid:
-            matches.append(record)
-    if len(matches) != 1:
-        raise ConfigError(f"服务 UID 没有唯一实例绑定：{service_uid}")
-    record = matches[0]
+def _load_bound_instance(record: dict[str, object], state: Path) -> PlatformConfig:
+    """按私有注册记录读取并校验实例绑定。"""
+    service_uid = record.get("service_uid")
+    if isinstance(service_uid, bool) or not isinstance(service_uid, int):
+        raise ConfigError("实例私有注册缺少有效服务 UID")
     config_path = state / PUBLIC_DIRNAME / f"{service_uid}.json"
     config = _config_from_public(_json_file(config_path, private=False))
     config.validate()
@@ -452,6 +489,172 @@ def load_instance(service_uid: int) -> PlatformConfig:
     _verify_binding(config, service_uid, binding_group)
     _check_service_privileges(service_uid, _account(service_uid, "服务"))
     return config
+
+
+def load_instance(service_uid: int) -> PlatformConfig:
+    """root 读取私有注册，并核对服务账户、家目录与 root 身份锚点。"""
+    _require_root()
+    state = DEFAULT_HOST_STATE
+    matches: list[dict[str, object]] = []
+    for record in _records(state):
+        if record.get("service_uid") == service_uid:
+            matches.append(record)
+    if len(matches) != 1:
+        raise ConfigError(f"服务 UID 没有唯一实例绑定：{service_uid}")
+    return _load_bound_instance(matches[0], state)
+
+
+def instance_for_deployer(deployer_uid: int) -> PlatformConfig:
+    """root 按部署者 UID 读取唯一实例绑定。
+
+    安装器只知道自己属于哪个部署者，按部署者定位实例是生命周期管理的
+    唯一入口；归属不明或存在多个绑定时一律拒绝。
+    """
+    _require_root()
+    if isinstance(deployer_uid, bool) or not isinstance(deployer_uid, int) or deployer_uid <= 0:
+        raise ConfigError(f"部署者 UID 非法：{deployer_uid}")
+    state = DEFAULT_HOST_STATE
+    matches: list[dict[str, object]] = []
+    for record in _records(state):
+        if record.get("deployer_uid") == deployer_uid:
+            matches.append(record)
+    if len(matches) != 1:
+        raise ConfigError(f"部署者 UID 没有唯一实例绑定：{deployer_uid}")
+    return _load_bound_instance(matches[0], state)
+
+
+def update_console_port(deployer_uid: int, console_port: int, *, host: str = DEFAULT_CONSOLE_HOST) -> PlatformConfig:
+    """root 更新已注册实例的控制台端口，并保持私有注册与公开描述一致。
+
+    端口被其它实例占用或按实际监听地址不可绑定时拒绝；成功与否都以文件
+    为准，重启后继续使用同一端口。两个文件（私有注册 + 公开描述）是一份
+    注册：任一写入或写入后的校验失败，都把**已写入**的文件恢复原状，并
+    如实报告回滚结果，不留下两份文件互相矛盾的状态。
+    """
+    _require_root()
+    if isinstance(console_port, bool) or not isinstance(console_port, int):
+        raise ConfigError(f"控制台端口非法：{console_port}")
+    if not MIN_PORT <= console_port <= MAX_PORT:
+        raise ConfigError(f"控制台端口非法：{console_port}（应为 {MIN_PORT}~{MAX_PORT}）")
+    state = DEFAULT_HOST_STATE
+    with _host_lock(state):
+        records = _records(state)
+        matches = [record for record in records if record.get("deployer_uid") == deployer_uid]
+        if len(matches) != 1:
+            raise ConfigError(f"部署者 UID 没有唯一实例绑定：{deployer_uid}")
+        record = matches[0]
+        if record.get("console_port") == console_port:
+            return _load_bound_instance(record, state)
+        occupied: set[int] = set()
+        for other in records:
+            if other is record:
+                continue
+            for key in ("console_port", "proxy_port"):
+                try:
+                    occupied.add(int(other[key]))
+                except (KeyError, TypeError, ValueError):
+                    raise ConfigError("宿主私有实例注册表含无效端口") from None
+        if console_port in occupied:
+            raise PortUnavailableError(f"控制台端口已被其它实例占用：{console_port}")
+        if not _port_available(console_port, host):
+            raise PortUnavailableError(f"控制台端口不可用：{console_port}（监听地址 {host}）")
+        instance_id = record.get("instance_id")
+        service_uid = record.get("service_uid")
+        if not isinstance(instance_id, str) or not isinstance(service_uid, int):
+            raise ConfigError("实例私有注册缺少有效标识")
+        registry_path = state / REGISTRY_DIRNAME / f"{instance_id}.json"
+        public_path = state / PUBLIC_DIRNAME / f"{service_uid}.json"
+        public = _json_file(public_path, private=False)
+        config = public.get("config")
+        if not isinstance(config, dict):
+            raise ConfigError("公开实例配置缺少 config 对象")
+        old_record = dict(record)
+        old_public = dict(public)
+        new_record = {**record, "console_port": console_port}
+        new_public = {**public, "config": {**config, "console_port": console_port}}
+        # 只登记真正写入成功的文件：回滚时按相反顺序恢复这些文件，
+        # 没写过的文件保持原样，不做无谓改写。
+        written: list[tuple[Path, dict[str, object], int]] = []
+        try:
+            _write_json(registry_path, new_record, 0o600)
+            written.append((registry_path, old_record, 0o600))
+            _write_json(public_path, new_public, 0o644)
+            written.append((public_path, old_public, 0o644))
+            return _load_bound_instance(new_record, state)
+        except BaseException as exc:
+            restore_errors: list[str] = []
+            for path, previous, mode in reversed(written):
+                try:
+                    _write_json(path, previous, mode)
+                except Exception as restore_exc:
+                    restore_errors.append(f"{path.name}：{restore_exc}")
+            if restore_errors:
+                raise ConfigError(
+                    f"控制台端口切换失败且回滚不完整：{exc}；回滚失败：{'；'.join(restore_errors)}"
+                ) from exc
+            raise
+
+
+def release_instance(deployer_uid: int, *, remove_home: bool = False) -> None:
+    """root 撤销一次实例注册（安装失败回滚用）。
+
+    默认保留数据目录：数据归使用者，回滚只撤销本次建立的注册与账号世代组。
+    ``remove_home=True`` 用于「本次注册后立刻失败」的场景，此时数据目录是
+    本次新建的空目录。
+    """
+    _require_root()
+    if isinstance(deployer_uid, bool) or not isinstance(deployer_uid, int) or deployer_uid <= 0:
+        raise ConfigError(f"部署者 UID 非法：{deployer_uid}")
+    state = DEFAULT_HOST_STATE
+    with _host_lock(state):
+        records = _records(state)
+        matches = [record for record in records if record.get("deployer_uid") == deployer_uid]
+        if len(matches) != 1:
+            raise ConfigError(f"部署者 UID 没有唯一实例绑定：{deployer_uid}")
+        record = matches[0]
+        instance_id = record.get("instance_id")
+        service_uid = record.get("service_uid")
+        if not isinstance(instance_id, str) or not isinstance(service_uid, int):
+            raise ConfigError("实例私有注册缺少有效标识")
+        registry_path = state / REGISTRY_DIRNAME / f"{instance_id}.json"
+        public_path = state / PUBLIC_DIRNAME / f"{service_uid}.json"
+        binding_group = record.get("account_binding_group")
+        if not isinstance(binding_group, str) or not binding_group:
+            raise ConfigError("实例私有注册缺少账号世代绑定组")
+        if remove_home:
+            # Resolve the home from the complete public binding and validate its
+            # marker, service account home, and every trusted ancestor before any
+            # destructive operation. This also supports explicitly configured roots.
+            config = _load_bound_instance(record, state)
+            home = config.home
+            if not home.is_absolute() or home == Path("/") or home == Path(""):
+                raise ConfigError("拒绝删除无效实例数据根")
+            if home != Path(str(record.get("home", ""))):
+                raise ConfigError("实例私有注册缺少有效数据根")
+            expected_children = {home / ANCHOR_NAME, config.service_home}
+            try:
+                children = set(home.iterdir())
+                service_children = tuple(config.service_home.iterdir())
+            except OSError as exc:
+                raise ConfigError(f"无法验证本次创建的空实例数据根：{exc}") from exc
+            if children != expected_children or service_children:
+                raise ConfigError("实例数据根含有非本次注册创建的数据，拒绝删除")
+            import shutil
+
+            shutil.rmtree(home)
+        else:
+            raw_home = record.get("home")
+            if not isinstance(raw_home, str) or not raw_home:
+                raise ConfigError("实例私有注册缺少有效数据根")
+            home = Path(raw_home)
+        for path in (public_path, registry_path, home / ANCHOR_NAME):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+        deployer = _account(int(record["deployer_uid"]), "部署者")
+        service = _account(service_uid, "服务")
+        _remove_account_binding_group(binding_group, deployer, service)
 
 
 def service_config() -> PlatformConfig:

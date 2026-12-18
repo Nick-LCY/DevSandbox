@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from sandbox_platform import ConfigError, PlatformConfig
+from sandbox_platform import ConfigError, PlatformConfig, PortUnavailableError
 from sandbox_platform import instance
 
 
@@ -41,7 +41,7 @@ def test_bound_config_paths_and_proxy_name(tmp_path: Path) -> None:
 
 
 def test_reserve_port_skips_conflicts_and_persists_selection(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(instance, "_port_available", lambda port: port == 28644)
+    monkeypatch.setattr(instance, "_port_available", lambda port, host="0.0.0.0": port == 28644)
     assert instance._reserve_port(28642, {28642, 28643}) == 28644
 
 
@@ -100,7 +100,7 @@ def test_concurrent_registration_keeps_distinct_persisted_ports(
     original_fstat = instance.os.fstat
     monkeypatch.setattr(instance.os, "fstat", fake_fstat)
     monkeypatch.setattr(instance.os, "chown", lambda *args: None)
-    monkeypatch.setattr(instance, "_port_available", lambda port: port in {28642, 28643, 3128, 3129})
+    monkeypatch.setattr(instance, "_port_available", lambda port, host="0.0.0.0": port in {28642, 28643, 3128, 3129})
 
     def owner_checked_json(path: Path, value: dict[str, object], mode: int) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -164,7 +164,7 @@ def test_registration_failure_removes_marker_and_partial_instance(
     monkeypatch.setattr(instance, "_ensure_root_parent_chain", lambda path: Path(path).mkdir(parents=True, exist_ok=True))
     monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", state)
     monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
-    monkeypatch.setattr(instance, "_port_available", lambda port: True)
+    monkeypatch.setattr(instance, "_port_available", lambda port, host="0.0.0.0": True)
     monkeypatch.setattr(instance.os, "chown", lambda *args: None)
 
     def fail_private_record(path: Path, value: dict[str, object], mode: int) -> None:
@@ -223,7 +223,7 @@ def test_instance_anchor_and_service_home_are_not_preclaimed(
     monkeypatch.setattr(instance, "_ensure_root_parent_chain", lambda path: Path(path).mkdir(parents=True, exist_ok=True))
     monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", tmp_path / "state")
     monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
-    monkeypatch.setattr(instance, "_port_available", lambda port: True)
+    monkeypatch.setattr(instance, "_port_available", lambda port, host="0.0.0.0": True)
     monkeypatch.setattr(instance.os, "chown", lambda *args: None)
 
     def owner_checked_json(path: Path, value: dict[str, object], mode: int) -> None:
@@ -256,7 +256,7 @@ def test_existing_home_cannot_be_claimed(monkeypatch: pytest.MonkeyPatch, tmp_pa
     monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", tmp_path / "state")
 
     monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
-    monkeypatch.setattr(instance, "_port_available", lambda port: True)
+    monkeypatch.setattr(instance, "_port_available", lambda port, host="0.0.0.0": True)
     with pytest.raises(ConfigError, match="拒绝接管"):
         instance.register_instance(
             deployer_uid=1200,
@@ -264,3 +264,455 @@ def test_existing_home_cannot_be_claimed(monkeypatch: pytest.MonkeyPatch, tmp_pa
             home=home,
             host_state=tmp_path / "state",
         )
+
+
+def _binding_record(**overrides: object) -> dict[str, object]:
+    record = {
+        "format": 1,
+        "instance_id": "a" * 30,
+        "deployer_uid": 1200,
+        "service_uid": 1300,
+        "home": "/var/lib/sandbox-platform/1200",
+        "service_home": "/var/lib/sandbox-platform/1200/console",
+        "account_binding_group": "spb" + "b" * 29,
+        "console_port": 28642,
+        "proxy_port": 3128,
+    }
+    record.update(overrides)
+    return record
+
+
+def test_instance_for_deployer_requires_unique_binding(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "_records", lambda state: [_binding_record()])
+    monkeypatch.setattr(instance, "_load_bound_instance", lambda record, state: record)
+    assert instance.instance_for_deployer(1200)["console_port"] == 28642
+    with pytest.raises(ConfigError, match="唯一实例绑定"):
+        instance.instance_for_deployer(9999)
+
+
+def test_update_console_port_persists_to_registry_and_public(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = tmp_path / "state"
+    record = _binding_record()
+    writes: list[tuple[Path, dict[str, object], int]] = []
+    public = {
+        "format": 1,
+        "config": {"console_port": 28642, "instance_id": "a" * 30},
+        "account_binding_group": record["account_binding_group"],
+    }
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", state)
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_records", lambda _state: [record])
+    monkeypatch.setattr(instance, "_port_available", lambda port, host="0.0.0.0": True)
+    monkeypatch.setattr(instance, "_json_file", lambda path, private: public)
+    monkeypatch.setattr(instance, "_load_bound_instance", lambda record, _state: record)
+    monkeypatch.setattr(
+        instance,
+        "_write_json",
+        lambda path, value, mode: writes.append((Path(path), dict(value), mode)),
+    )
+
+    instance.update_console_port(1200, 28650)
+
+    registry_write = [item for item in writes if item[0].parent.name == instance.REGISTRY_DIRNAME]
+    public_write = [item for item in writes if item[0].parent.name == instance.PUBLIC_DIRNAME]
+    assert registry_write and registry_write[0][1]["console_port"] == 28650
+    assert public_write and public_write[0][1]["config"]["console_port"] == 28650
+
+
+def test_update_console_port_rolls_back_private_record_if_public_write_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = tmp_path / "state"
+    record = _binding_record()
+    public = {
+        "format": 1,
+        "config": {"console_port": 28642, "instance_id": "a" * 30},
+        "account_binding_group": record["account_binding_group"],
+    }
+    files: dict[Path, dict[str, object]] = {
+        state / instance.REGISTRY_DIRNAME / f"{record['instance_id']}.json": dict(record),
+        state / instance.PUBLIC_DIRNAME / f"{record['service_uid']}.json": dict(public),
+    }
+    fail_public_once = True
+
+    def write_json(path: Path, value: dict[str, object], mode: int) -> None:
+        nonlocal fail_public_once
+        path = Path(path)
+        if path.parent.name == instance.PUBLIC_DIRNAME and fail_public_once:
+            fail_public_once = False
+            raise OSError("public write failed")
+        files[path] = dict(value)
+
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", state)
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_records", lambda _state: [record])
+    monkeypatch.setattr(instance, "_port_available", lambda port, host="0.0.0.0": True)
+    monkeypatch.setattr(instance, "_json_file", lambda path, private: public)
+    monkeypatch.setattr(instance, "_load_bound_instance", lambda bound, _state: bound)
+    monkeypatch.setattr(instance, "_write_json", write_json)
+
+    with pytest.raises(OSError, match="public write failed"):
+        instance.update_console_port(1200, 28650)
+
+    registry_path = state / instance.REGISTRY_DIRNAME / f"{record['instance_id']}.json"
+    assert files[registry_path]["console_port"] == 28642
+
+
+def test_update_console_port_rejects_unavailable_and_occupied_ports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    record = _binding_record()
+    other = _binding_record(
+        instance_id="c" * 30, deployer_uid=1201, service_uid=1301, console_port=28660, proxy_port=3129
+    )
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", tmp_path / "state")
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_records", lambda _state: [record, other])
+    monkeypatch.setattr(instance, "_port_available", lambda port, host="0.0.0.0": True)
+    with pytest.raises(PortUnavailableError, match="其它实例占用"):
+        instance.update_console_port(1200, 28660)
+    monkeypatch.setattr(instance, "_port_available", lambda port, host="0.0.0.0": False)
+    with pytest.raises(PortUnavailableError, match="不可用"):
+        instance.update_console_port(1200, 28661)
+    # 端口不可用是 ConfigError 的子类：既有调用方的捕获口径不变。
+    assert issubclass(PortUnavailableError, ConfigError)
+
+
+def _free_port() -> int:
+    """取一个当前空闲的端口。"""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _local_ipv4_address() -> str | None:
+    """取本机的一个非回环 IPv4 地址（取不到时返回 None）。"""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.connect(("192.0.2.1", 9))  # TEST-NET-1：不发包，只定路由
+        except OSError:
+            return None
+        address = sock.getsockname()[0]
+    return None if address.startswith("127.") else str(address)
+
+
+def test_port_available_probes_the_actual_bind_address() -> None:
+    """端口探测按实际监听地址绑定，不只看回环。
+
+    端口只在回环上可用、在控制台真实绑定的地址上已被占用时，探测必须判为
+    不可用：否则就是给使用者「端口可用」的虚假承诺。
+    """
+    address = _local_ipv4_address()
+    if address is None:  # pragma: no cover - 宿主没有非回环地址时跳过
+        pytest.skip("宿主没有可用的非回环 IPv4 地址")
+    port = _free_port()
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind((address, port))
+    listener.listen(1)
+    try:
+        assert instance._port_available(port, "127.0.0.1") is True
+        assert instance._port_available(port, "0.0.0.0") is False
+    finally:
+        listener.close()
+
+
+def test_port_available_supports_ipv6_and_keeps_core_port_bounds() -> None:
+    """IPv6 监听地址同样支持；端口上下限与 core.validate 一致。"""
+    assert instance._resolve_bind_address("::1") == (socket.AF_INET6, "::1")
+    assert instance._resolve_bind_address("[::1]") == (socket.AF_INET6, "::1")
+    assert instance._resolve_bind_address("0.0.0.0") == (socket.AF_INET, "0.0.0.0")
+    assert instance._port_available(0, "0.0.0.0") is False
+    assert instance._port_available(65536, "0.0.0.0") is False
+    if not socket.has_ipv6:  # pragma: no cover - 宿主没有 IPv6 时跳过
+        pytest.skip("宿主不支持 IPv6")
+    port = _free_port()
+    assert instance._port_available(port, "::1") is True
+    listener = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("::1", port))
+    listener.listen(1)
+    try:
+        assert instance._port_available(port, "::1") is False
+    finally:
+        listener.close()
+
+
+def test_register_instance_probes_ports_on_the_real_bind_addresses(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """注册实例时：控制台端口按控制台监听地址探测，代理端口按代理地址探测。"""
+    probes: list[tuple[int, str]] = []
+
+    def fake_port_available(port: int, host: str = "0.0.0.0") -> bool:
+        probes.append((int(port), host))
+        return True
+
+    account = SimpleNamespace(pw_uid=1300, pw_name="svc", pw_gid=1300, pw_dir=str(tmp_path / "instance" / "console"))
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "_account", lambda uid, role: account)
+    monkeypatch.setattr(instance, "_check_service_privileges", lambda uid, account: None)
+    monkeypatch.setattr(instance, "_create_account_binding_group", lambda name, deployer, service: None)
+    monkeypatch.setattr(instance, "_secure_directory", lambda path, mode: Path(path).mkdir(parents=True, exist_ok=True))
+    monkeypatch.setattr(instance, "_ensure_root_parent_chain", lambda path: Path(path).mkdir(parents=True, exist_ok=True))
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", tmp_path / "state")
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_port_available", fake_port_available)
+    monkeypatch.setattr(instance.os, "chown", lambda *args: None)
+
+    def owner_checked_json(path: Path, value: dict[str, object], mode: int) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value), encoding="utf-8")
+        path.chmod(mode)
+
+    monkeypatch.setattr(instance, "_write_json", owner_checked_json)
+
+    instance.register_instance(
+        deployer_uid=1200,
+        service_uid=1300,
+        home=tmp_path / "instance",
+        host_state=tmp_path / "state",
+        console_host="127.0.0.1",
+    )
+
+    assert (28642, "127.0.0.1") in probes
+    assert (3128, "127.0.0.1") in probes
+
+
+def test_update_console_port_probes_the_requested_bind_address(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """切换端口时按调用方给的实际监听地址判定可用性。"""
+    record = _binding_record()
+    public = {
+        "format": 1,
+        "config": {"console_port": 28642, "instance_id": "a" * 30},
+        "account_binding_group": record["account_binding_group"],
+    }
+    probes: list[tuple[int, str]] = []
+
+    def fake_port_available(port: int, host: str = "0.0.0.0") -> bool:
+        probes.append((int(port), host))
+        return True
+
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", tmp_path / "state")
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_records", lambda _state: [record])
+    monkeypatch.setattr(instance, "_port_available", fake_port_available)
+    monkeypatch.setattr(instance, "_json_file", lambda path, private: public)
+    monkeypatch.setattr(instance, "_load_bound_instance", lambda bound, _state: bound)
+    monkeypatch.setattr(instance, "_write_json", lambda path, value, mode: None)
+
+    instance.update_console_port(1200, 28650, host="::1")
+
+    assert (28650, "::1") in probes
+
+
+def test_update_console_port_restores_both_files_when_binding_check_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """写入成功但绑定校验失败：两个文件都要恢复原状，不留互相矛盾的状态。"""
+    state = tmp_path / "state"
+    record = _binding_record()
+    public = {
+        "format": 1,
+        "config": {"console_port": 28642, "instance_id": "a" * 30},
+        "account_binding_group": record["account_binding_group"],
+    }
+    files: dict[Path, dict[str, object]] = {
+        state / instance.REGISTRY_DIRNAME / f"{record['instance_id']}.json": dict(record),
+        state / instance.PUBLIC_DIRNAME / f"{record['service_uid']}.json": dict(public),
+    }
+
+    def write_json(path: Path, value: dict[str, object], mode: int) -> None:
+        files[Path(path)] = dict(value)
+
+    def load_bound(bound: dict[str, object], _state: Path) -> dict[str, object]:
+        raise ConfigError("绑定校验失败")
+
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", state)
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_records", lambda _state: [record])
+    monkeypatch.setattr(instance, "_port_available", lambda port, host="0.0.0.0": True)
+    monkeypatch.setattr(instance, "_json_file", lambda path, private: public)
+    monkeypatch.setattr(instance, "_load_bound_instance", load_bound)
+    monkeypatch.setattr(instance, "_write_json", write_json)
+
+    with pytest.raises(ConfigError, match="绑定校验失败"):
+        instance.update_console_port(1200, 28650)
+
+    registry_path = state / instance.REGISTRY_DIRNAME / f"{record['instance_id']}.json"
+    public_path = state / instance.PUBLIC_DIRNAME / f"{record['service_uid']}.json"
+    assert files[registry_path]["console_port"] == 28642
+    assert files[public_path]["config"]["console_port"] == 28642
+
+
+def test_update_console_port_reports_incomplete_rollback_without_hiding_cause(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """回滚也失败时要如实报告，但不掩盖原始失败原因。"""
+    state = tmp_path / "state"
+    record = _binding_record()
+    public = {
+        "format": 1,
+        "config": {"console_port": 28642, "instance_id": "a" * 30},
+        "account_binding_group": record["account_binding_group"],
+    }
+
+    def write_json(path: Path, value: dict[str, object], mode: int) -> None:
+        name = Path(path).parent.name
+        if name == instance.REGISTRY_DIRNAME and not registry_written:
+            registry_written.append(True)
+            return
+        raise OSError("磁盘只读")
+
+    registry_written: list[bool] = []
+
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", state)
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_records", lambda _state: [record])
+    monkeypatch.setattr(instance, "_port_available", lambda port, host="0.0.0.0": True)
+    monkeypatch.setattr(instance, "_json_file", lambda path, private: public)
+    monkeypatch.setattr(instance, "_load_bound_instance", lambda bound, _state: bound)
+    monkeypatch.setattr(instance, "_write_json", write_json)
+
+    with pytest.raises(ConfigError) as error:
+        instance.update_console_port(1200, 28650)
+
+    assert "磁盘只读" in str(error.value)
+    assert "回滚不完整" in str(error.value)
+
+
+def test_release_instance_removes_binding_and_keeps_data_by_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = tmp_path / "state"
+    home = tmp_path / "instance"
+    (home / "console").mkdir(parents=True)
+    (home / instance.ANCHOR_NAME).write_text("{}", encoding="utf-8")
+    record = _binding_record(home=str(home), service_home=str(home / "console"))
+    registry = state / instance.REGISTRY_DIRNAME / f"{record['instance_id']}.json"
+    public = state / instance.PUBLIC_DIRNAME / f"{record['service_uid']}.json"
+    registry.parent.mkdir(parents=True)
+    public.parent.mkdir(parents=True)
+    registry.write_text("{}", encoding="utf-8")
+    public.write_text("{}", encoding="utf-8")
+    removed_groups: list[str] = []
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", state)
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_records", lambda _state: [record])
+    monkeypatch.setattr(instance, "_account", lambda uid, role: SimpleNamespace(pw_name=f"{role}-{uid}"))
+    monkeypatch.setattr(
+        instance, "_remove_account_binding_group", lambda name, deployer, service: removed_groups.append(name)
+    )
+
+    instance.release_instance(1200)
+
+    assert not registry.exists()
+    assert not public.exists()
+    assert not (home / instance.ANCHOR_NAME).exists()
+    assert home.is_dir()
+    assert removed_groups == [record["account_binding_group"]]
+
+
+def test_release_instance_can_remove_new_empty_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    home = tmp_path / "instance"
+    home.mkdir()
+    (home / "console").mkdir()
+    (home / instance.ANCHOR_NAME).write_text("{}", encoding="utf-8")
+    record = _binding_record(home=str(home), service_home=str(home / "console"))
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", state)
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_records", lambda _state: [record])
+    monkeypatch.setattr(instance, "_account", lambda uid, role: SimpleNamespace(pw_name=f"{role}-{uid}"))
+    monkeypatch.setattr(instance, "_remove_account_binding_group", lambda name, deployer, service: None)
+    monkeypatch.setattr(
+        instance,
+        "_load_bound_instance",
+        lambda _record, _state: SimpleNamespace(home=home, service_home=home / "console"),
+    )
+
+    instance.release_instance(1200, remove_home=True)
+
+    assert not home.exists()
+
+
+def test_release_instance_refuses_unexpected_data_in_rollback_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = tmp_path / "state"
+    home = tmp_path / "instance"
+    service_home = home / "console"
+    service_home.mkdir(parents=True)
+    (home / instance.ANCHOR_NAME).write_text("{}", encoding="utf-8")
+    (service_home / "user-data").write_text("preserve", encoding="utf-8")
+    record = _binding_record(home=str(home), service_home=str(service_home))
+    registry = state / instance.REGISTRY_DIRNAME / f"{record['instance_id']}.json"
+    public = state / instance.PUBLIC_DIRNAME / f"{record['service_uid']}.json"
+    registry.parent.mkdir(parents=True)
+    public.parent.mkdir(parents=True)
+    registry.write_text("{}", encoding="utf-8")
+    public.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", state)
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_records", lambda _state: [record])
+    monkeypatch.setattr(instance, "_load_bound_instance", lambda _record, _state: SimpleNamespace(home=home, service_home=service_home))
+
+    with pytest.raises(ConfigError, match="拒绝删除"):
+        instance.release_instance(1200, remove_home=True)
+
+    assert (service_home / "user-data").read_text(encoding="utf-8") == "preserve"
+    assert registry.exists() and public.exists()
+
+
+def test_release_instance_refuses_dangerous_home_without_mutating_registration(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = tmp_path / "state"
+    record = _binding_record(home="/", service_home="/console")
+    registry = state / instance.REGISTRY_DIRNAME / f"{record['instance_id']}.json"
+    public = state / instance.PUBLIC_DIRNAME / f"{record['service_uid']}.json"
+    registry.parent.mkdir(parents=True)
+    public.parent.mkdir(parents=True)
+    registry.write_text("{}", encoding="utf-8")
+    public.write_text("{}", encoding="utf-8")
+    removed_groups: list[str] = []
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", state)
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_records", lambda _state: [record])
+    monkeypatch.setattr(instance, "_load_bound_instance", lambda _record, _state: SimpleNamespace(home=Path("/")))
+    monkeypatch.setattr(instance, "_remove_account_binding_group", lambda *args: removed_groups.append("removed"))
+
+    with pytest.raises(ConfigError, match="拒绝删除"):
+        instance.release_instance(1200, remove_home=True)
+
+    assert registry.exists() and public.exists()
+    assert removed_groups == []
+
+
+def test_release_instance_refuses_missing_home_binding(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    record = _binding_record()
+    record.pop("home")
+    monkeypatch.setattr(instance, "_require_root", lambda: None)
+    monkeypatch.setattr(instance, "DEFAULT_HOST_STATE", tmp_path / "state")
+    monkeypatch.setattr(instance, "_host_lock", lambda _state: nullcontext())
+    monkeypatch.setattr(instance, "_records", lambda _state: [record])
+    monkeypatch.setattr(instance, "_load_bound_instance", lambda *_args: (_ for _ in ()).throw(ConfigError("缺少绑定字段")))
+    with pytest.raises(ConfigError, match="缺少绑定字段"):
+        instance.release_instance(1200, remove_home=True)

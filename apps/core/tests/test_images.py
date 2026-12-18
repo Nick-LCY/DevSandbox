@@ -289,3 +289,24 @@ def test_injection_tar_name_does_not_collide(manager: ImageManager, monkeypatch)
     assert saved[0].name.startswith("inject-")
     assert saved[0].name.endswith(".tar")
     assert saved[0].name == f"inject-{image_digest('a/b:1')}.tar"
+
+
+def test_host_docker_stays_root_inside_restricted_helper(manager: ImageManager, monkeypatch) -> None:
+    """受限 root helper 内（已是 root）：直接用宿主 Docker，不再降权到部署者。
+
+    部署者按设计不在 docker 组（加入 docker 组等于交出 root），降权后必然
+    连不上 ``/var/run/docker.sock``：镜像枚举会直接 500。
+    """
+    config = manager.config.with_overrides(instance_id="instance-test", deployer_uid=2345)
+    bound = ImageManager(config)
+    monkeypatch.setattr("sandbox_platform.images.os.geteuid", lambda: 0)
+    calls: list[list[str]] = []
+
+    def fake_run(argv, **kwargs):
+        calls.append([str(item) for item in argv])
+        return CommandResult(tuple(argv), 0, "", "")
+
+    monkeypatch.setattr("sandbox_platform.images.run", fake_run)
+
+    assert bound.host_image_exists("private/app:tag")
+    assert calls == [["docker", "image", "inspect", "private/app:tag"]]
