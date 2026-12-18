@@ -427,12 +427,12 @@ wheels = [
 
 [[package]]
 name = "sandbox-apps"
-version = "0.1.0"
+version = "0.7.0"
 source = { virtual = "." }
 
 [[package]]
 name = "sandbox-console-backend"
-version = "0.1.0"
+version = "0.7.0"
 source = { editable = "web/backend" }
 dependencies = [
     { name = "fastapi" },
@@ -465,7 +465,7 @@ dev = [
 
 [[package]]
 name = "sandbox-platform-core"
-version = "0.1.0"
+version = "0.7.0"
 source = { editable = "core" }
 
 [package.dev-dependencies]

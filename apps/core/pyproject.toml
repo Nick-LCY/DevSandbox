@@ -1,6 +1,6 @@
 [project]
 name = "sandbox-platform-core"
-version = "0.1.0"
+version = "0.7.0"
 description = "沙箱平台控制面核心模块（生命周期编排、用户与子 ID 段管理、镜像与挂载装配、元数据存储）"
 requires-python = ">=3.12"
 # 核心包只用标准库：没有 HTTP 框架、没有事件循环框架，
