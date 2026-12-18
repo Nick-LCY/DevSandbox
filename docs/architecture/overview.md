@@ -32,7 +32,15 @@
 
 控制台通过受限固定 sudo helper 执行获授权的宿主操作，生产 Web 与 CLI 路径均接入该机制。文件注入及刷新按部署者身份读取源文件，模板中的 `~` 指向部署者家目录；用户声明的挂载按沙箱用户在宿主上的实际权限执行。相关目标与验收状态见 [[architecture/decisions/0031-同宿主多实例资源隔离.md|ADR 0031]] 和 [[architecture/decisions/0032-控制台运行权限收紧.md|ADR 0032]]。
 
-真实双实例核心验收已在真实 Linux 宿主上通过（两个部署者账号、两个真实 Rootless Docker 实例），宿主验收暴露的 3 项产品缺陷已修复；四类越权创建在宿主上实测均返回 400 并回滚干净。留档见 [[tasks/instance-isolation/RESULTS.md|双实例验收留档]]。安装、升级、回退、卸载与重启物理宿主未在该轮验证。代理只监听回环，端口与缓存按实例隔离，代理没有本地客户端认证。该功能不兼容旧资源，也不发布。
+真实双实例核心验收已在真实 Linux 宿主上通过（两个部署者账号、两个真实 Rootless Docker 实例），宿主验收暴露的 3 项产品缺陷已修复；四类越权创建在宿主上实测均返回 400 并回滚干净。留档见 [[tasks/instance-isolation/RESULTS.md|双实例验收留档]]。安装、升级、回退、卸载与重启物理宿主未在该轮验证（安装全链路已由 [[tasks/linux-installer/RESULTS.md|Linux 安装器留档]] 在 Ubuntu 24.04.5 隔离 VM 补齐，物理宿主重启仍未验）。代理只监听回环，端口与缓存按实例隔离，代理没有本地客户端认证。该功能不兼容旧资源，也不发布。
+
+## Linux 安装与交付路径
+
+面向外部使用者的 Linux 交付由安装器承担：`install.sh` 是对外入口（参数解析、依赖预检、下载与 `SHA256SUMS` 校验、安全解包），包内 `install.py` 负责生命周期编排（实例注册、版本目录、systemd 单元、受限 helper 授权、令牌、配置与状态、升级 / 回退 / 卸载），`sysops.py` 封装宿主操作。
+
+口径要点：实例身份只取执行 sudo 的部署者 UID（按 UID 分片 `/opt/sandbox-platform/<uid>` 与 `/var/lib/sandbox-platform/<uid>`）；外部依赖（含系统级 uv）只预检不代装；平台自身 Python 依赖由 uv 装入实例虚拟环境；默认目标版本为安装脚本内置的固定版本；令牌只落盘不打印明文；`SHA256SUMS` 覆盖脚本与后端包两个摘要，安装器只强制校验后端包。详见 [[architecture/decisions/0033-Linux安装器采用脚本内置版本与只预检不代装口径.md|ADR 0033]] 与 [[conventions/linux-install-guide.md|Linux 安装与运维指南]]。
+
+该路径已在 Ubuntu 24.04.5 隔离 VM 完成首次安装、配置、预检、升级回退、卸载与重装恢复的实测，**但尚未发版**：真实 `v0.7.0` tag 与 Release 未推送，正式发布仍只有 `v0.6.0`。
 
 ## 运行链路
 

@@ -42,6 +42,7 @@
 | 0030 | [[architecture/decisions/0030-沙箱启动复用已有主容器.md\|沙箱启动复用已有主容器]] | 已接受 |
 | 0031 | [[architecture/decisions/0031-同宿主多实例资源隔离.md\|同宿主多实例资源隔离]] | 已接受 |
 | 0032 | [[architecture/decisions/0032-控制台运行权限收紧.md\|控制台运行权限收紧]] | 已接受 |
+| 0033 | [[architecture/decisions/0033-Linux安装器采用脚本内置版本与只预检不代装口径.md\|Linux 安装器采用脚本内置版本与「只预检不代装」口径]] | 已接受 |
 
 架构决策清单见 [[architecture/decisions/README.md]]。
 

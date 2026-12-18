@@ -2025,3 +2025,55 @@ curl -i -X POST -H 'Authorization: Bearer <令牌>' -H 'Content-Type: applicatio
 # 无令牌 / 错令牌 / 只读缓存令牌 → 401
 # → {"detail": "访问令牌无效或缺失"}
 ```
+
+---
+
+## 19. 安装实例的对外口径（Linux 安装器管理的实例）
+
+面向外部使用者的完整口径见 [[conventions/linux-install-guide.md|Linux 安装与运维指南]]；本章只记**接口层事实**。
+
+### 19.1 实例内的文件位置
+
+| 路径 | 内容 |
+|---|---|
+| `/opt/sandbox-platform/<部署者 UID>/etc/config.json` | 实例配置：监听地址、端口、数据根、当前版本 |
+| `/opt/sandbox-platform/<部署者 UID>/etc/state.json` | 当前版本、已安装版本列表 |
+| `/opt/sandbox-platform/<部署者 UID>/versions/<版本>/` | 各版本的程序与虚拟环境 |
+| `/var/lib/sandbox-platform/<部署者 UID>/console/console-token.json` | 访问令牌（`0600`，属主是本实例服务账号） |
+| `/etc/systemd/system/sandbox-console@<部署者 UID>.service` | 本实例的服务单元 |
+
+令牌路径与 14.1 的口径一致：`<平台数据根>/console-token.json`——安装实例的平台数据根就是 `service_home`（`<数据根>/console`），**令牌文件只有这一个**，没有第二份。
+
+### 19.2 令牌的安全查看方式
+
+安装器**只落盘、不打印明文**，启动日志也只打路径。查看命令（由安装完成摘要给出）：
+
+```bash
+sudo cat /var/lib/sandbox-platform/$(id -u)/console/console-token.json
+```
+
+JSON 的 `token` 字段就是 `Authorization: Bearer <令牌>` 的取值。安装器只交付**初始令牌**，轮换不在安装器职责内（安装实例默认不注入 `SANDBOX_CONSOLE_TOKEN`；要用环境变量注入得自行改服务单元）。
+
+### 19.3 版本核对
+
+`GET /api/health`（**要令牌**，不豁免）返回 `version` / `api_version` / `build`：
+
+```bash
+TOKEN=$(sudo cat /var/lib/sandbox-platform/$(id -u)/console/console-token.json \
+        | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:28642/api/health
+```
+
+`version` 是软件版本（与发布 tag 同版本），`api_version` 是**兼容判定的唯一口径**（只增不改，破坏性改动才加），`build` 是构建短哈希。端口按实例配置（默认 `28642`，被占用时安装器会改用可用端口）。
+
+### 19.4 浏览器混合内容与 CORS 的分工
+
+服务端 CORS 放行任意来源（14.4），**这只解决「跨源能不能读」**。线上 `https://dev.sankabox.com/` GET 实测 200。Chromium 156 从线上页面 fetch 本机私网 IP 字面量 `172.17.0.1` 的临时模拟健康应答器；未连生产后端、未用真实令牌、未做网络拦截。未授权本地网络访问时失败；授予 `local-network-access` 后 CORS 预检与模拟端 401 / 200 响应可读，模拟 WebSocket 握手 101 且收到消息。普通公网 HTTP 被混合内容规则阻止。浏览器策略有差异，不能据此概括所有非回环 HTTP 都会拦，也不能视为真实后端验收；私网服务仍建议 HTTPS 或 SSH。
+
+因此安装实例的对外连接口径是：① 自备 HTTPS 反向代理后用 `https://` 地址；② 在使用者自己的电脑上做 SSH 端口转发（`ssh -N -L 28642:127.0.0.1:28642 deployer@192.0.2.10`），控制台里填回环地址 `http://127.0.0.1:28642`；③ 控制台主机本机回环访问 `http://127.0.0.1:28642`。**平台没有内置隧道**，SSH 转发是使用者本机的一条命令。Windows 桌面客户端的 `http://` 直连路径**尚未在 WebView2 环境下实测**，不保证连通。
+
+安装器**不自动配置 HTTPS**。
+
+### 19.5 权限边界
+
+服务以独立的低权限账号运行，**不进宿主 Docker 组、不访问宿主 Docker 套接字**；宿主 Docker 访问只经固定路径、不接受参数的受限 helper（helper 本身是 root），因此 `GET /api/images` 的镜像枚举与宿主导出注入**不需要服务账号有 Docker 组权限**。宿主操作由 helper 的操作白名单把关。
