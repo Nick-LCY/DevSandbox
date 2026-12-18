@@ -60,6 +60,12 @@ jobs:
       - name: Run desktop Rust tests
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 
+      - name: Inject build metadata
+        shell: pwsh
+        run: |
+          $build = (git rev-parse --short HEAD).Trim()
+          "SANDBOX_BUILD=$build" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       # tauri build invokes the configured beforeBuildCommand, which builds the
       # tested frontend into apps/web/frontend/dist before packaging the installer.
       - name: Build Windows NSIS installer
@@ -116,8 +122,77 @@ jobs:
           path: apps/web/frontend/dist
           if-no-files-found: error
 
+  build-linux-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        # v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Setup uv
+        # v9.0.0
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+        with:
+          version: "0.11.29"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: apps/uv.lock
+
+      - name: Setup Node.js
+        # v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+
+      - name: Inject build metadata
+        run: echo "SANDBOX_BUILD=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Verify release version
+        run: node scripts/verify-release-version.mjs "$GITHUB_REF_NAME"
+
+      - name: Build Linux release assets
+        run: >-
+          uv run --no-project scripts/build-linux-release.py
+          --tag "$GITHUB_REF_NAME"
+          --output release-assets
+          --build-id "$SANDBOX_BUILD"
+
+      - name: Verify Linux release assets
+        run: |
+          test -s release-assets/install.sh
+          test -s release-assets/devsandbox-linux-x86_64.tar.gz
+          test -s release-assets/SHA256SUMS
+          (cd release-assets && sha256sum -c SHA256SUMS)
+
+      # 出包测试：解包后在 runner 专属临时目录按安装器口径安装依赖并导入。
+      - name: Verify packaged workspace and bootstrap tests
+        run: |
+          set -euo pipefail
+          check_dir="$(mktemp -d "${RUNNER_TEMP}/linux-release-check.XXXXXXXX")"
+          pytest_tmp="$(mktemp -d "${RUNNER_TEMP}/linux-bootstrap-pytest.XXXXXXXX")"
+          trap 'rm -rf -- "$pytest_tmp" "$check_dir"' EXIT
+          tar -xzf release-assets/devsandbox-linux-x86_64.tar.gz -C "$check_dir"
+          cd "$check_dir/apps"
+          uv sync --frozen --no-dev --no-editable --all-packages
+          .venv/bin/python -c "import sandbox_platform, sandbox_console"
+          cd "$GITHUB_WORKSPACE"
+          TMPDIR="$pytest_tmp" uv run --no-project --with pytest pytest \
+            scripts/linux/tests \
+            scripts/tests/test_build_linux_release.py \
+            -m 'not root'
+
+      - name: Upload Linux release assets artifact
+        # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-x86_64-release
+          path: release-assets
+          if-no-files-found: error
+
   deploy-worker:
-    needs: build-windows
+    needs: [build-windows, build-linux-release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -181,6 +256,15 @@ jobs:
           name: windows-x64-installer
           path: release-assets
 
+      - name: Download Linux release assets artifact
+        # v4.3.0
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-x86_64-release
+          path: release-assets
+
+      # 一次发布里同时挂上 Windows 安装包与 Linux 三件套
+      # （install.sh / devsandbox-linux-x86_64.tar.gz / SHA256SUMS）。
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -188,6 +272,9 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" \
             "release-assets/DevSandbox-${version}-windows-x64-setup.exe" \
+            "release-assets/install.sh" \
+            "release-assets/devsandbox-linux-x86_64.tar.gz" \
+            "release-assets/SHA256SUMS" \
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \
