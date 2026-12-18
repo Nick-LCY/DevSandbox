@@ -1,0 +1,6 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# 本地测试产物
+.pytest_cache/
