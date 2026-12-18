@@ -423,11 +423,19 @@ class HealthResponse(BaseModel):
     """服务自检。
 
     不回显宿主平台数据根的绝对路径（属敏感信息），只给「数据根是否就绪」。
+
+    **版本三件套**（客户端按这组信息展示与判兼容）：
+
+    - ``version``：软件版本号，与发布 tag 同版本（取核心包的版本号）；
+    - ``api_version``：接口版本，**兼容判定的唯一口径**（不按版本号或构建号猜）；
+    - ``build``：构建短哈希（打包流程注入 ``SANDBOX_BUILD``，开发环境为占位值）。
     """
 
     status: str
     version: str
     data_root_configured: bool
+    api_version: int
+    build: str
 
 
 class AuthTicketResponse(BaseModel):

@@ -325,3 +325,57 @@ describe('引导面板的连接配置', () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 });
+
+describe('引导面板的接口版本兼容判定', () => {
+  /** 填好令牌并提交（走「保存并连接」）。 */
+  async function submitWithToken(): Promise<void> {
+    renderSetup();
+    const token = await screen.findByTestId('page-connection-token-input');
+    fireEvent.change(token, { target: { value: 'sbx_test' } });
+    fireEvent.click(screen.getByTestId('page-connection-submit-button'));
+  }
+
+  it('接口版本对得上：弹成功 toast，配置照常落盘', async () => {
+    mocks.health.mockResolvedValue({
+      version: '0.7.0',
+      api_version: 1,
+      build: 'a1b2c3d',
+    });
+
+    await submitWithToken();
+
+    const toast = await screen.findByTestId('page-toast-item');
+    expect(toast.getAttribute('data-toast-kind')).toBe('success');
+    expect(toast.getAttribute('data-toast-source')).toBe('connection');
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  });
+
+  it('接口版本对不上：明确提示该升级哪一端（不阻断连接）', async () => {
+    mocks.health.mockResolvedValue({
+      version: '0.7.0',
+      api_version: 2,
+      build: 'a1b2c3d',
+    });
+
+    await submitWithToken();
+
+    const toast = await screen.findByTestId('page-toast-item');
+    expect(toast.getAttribute('data-toast-kind')).toBe('error');
+    expect(toast.getAttribute('data-toast-source')).toBe('connection');
+    expect(toast.textContent).toContain('接口版本不兼容');
+    expect(toast.textContent).toContain('服务端为 2');
+    // 不阻断：控制台照常可用，但提示说清了。
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  });
+
+  it('服务端没给接口版本：明确提示兼容性未知，不阻断连接', async () => {
+    mocks.health.mockResolvedValue({ version: '0.1.0' });
+
+    await submitWithToken();
+
+    const toast = await screen.findByTestId('page-toast-item');
+    expect(toast.getAttribute('data-toast-kind')).toBe('info');
+    expect(toast.textContent).toContain('无法确认兼容性');
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  });
+});

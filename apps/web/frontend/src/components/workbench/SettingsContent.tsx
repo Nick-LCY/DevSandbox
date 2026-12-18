@@ -1,5 +1,5 @@
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { api } from '../../api/client';
 import type { ProxyRestartResult, ProxyStatus } from '../../api/types';
@@ -25,6 +25,16 @@ import {
   type VoicePreferences,
 } from '../../lib/voice-preferences';
 import type { TerminalPreferences } from '../../lib/terminal-preferences';
+import {
+  evaluateCompatibility,
+  formatVersionInfo,
+  lastKnownServerVersionInfo,
+  readClientVersionInfo,
+  readServerVersionInfo,
+  subscribeServerVersionInfo,
+  SUPPORTED_API_VERSIONS,
+  type ServerVersionInfo,
+} from '../../lib/version';
 import {
   describeCaOutcome,
   describeCertificate,
@@ -135,6 +145,31 @@ export function SettingsContent({
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  /**
+   * 服务端版本信息（最近一次拿到的；还没拿到时为 null）。
+   *
+   * 连接区的版本展示读它：客户端版本是构建期注入的（恒有），服务端版本与
+   * 接口版本靠健康检查拿——**拿不到就降级展示**（未获取 / 未知），不报错。
+   *
+   * 来源两处：「测试连接」的当场结果（优先）与工作台健康轮询的进程内缓存
+   * （打开设置时就能看到当前后端的版本）。
+   */
+  const [testedServerVersion, setTestedServerVersion] = useState<{
+    backendBaseUrl: string;
+    info: ServerVersionInfo;
+  } | null>(null);
+
+  /**
+   * 工作台健康轮询拿到的服务端版本信息（按后端基址区分）。
+   *
+   * 订阅它：轮询拿到新版本时，版本展示跟着更新（不必重开设置）。切换后端后，
+   * 旧基址对应的缓存不会出现在当前连接区。
+   */
+  const polledServerVersion = useSyncExternalStore(
+    subscribeServerVersionInfo,
+    () => lastKnownServerVersionInfo(normalizeBaseUrl(baseUrl)),
+    () => lastKnownServerVersionInfo(normalizeBaseUrl(baseUrl)),
+  );
   const [voicePreferences, setVoicePreferences] = useState<VoicePreferences>(() =>
     readVoicePreferences(),
   );
@@ -144,6 +179,40 @@ export function SettingsContent({
   const voiceTestRequestRef = useRef(0);
   /** 桌面形态（只有桌面壳里才需要走 CSP 同步那一步）。 */
   const desktop = useMemo(() => isDesktopRuntime(), []);
+
+  /**
+   * 接口版本那一行的文案（兼容结论就在这里）。
+   *
+   * **兼容按接口版本判**：对得上写「兼容」，对不上写「不兼容」并报出客户端
+   * 支持的版本；服务端没给接口版本写「未知」（信息缺失降级展示，不报错）。
+   */
+  const currentServerVersion = useMemo(() => {
+    const backendBaseUrl = normalizeBaseUrl(baseUrl);
+    if (testedServerVersion?.backendBaseUrl === backendBaseUrl) {
+      return testedServerVersion.info;
+    }
+    return polledServerVersion;
+  }, [baseUrl, polledServerVersion, testedServerVersion]);
+
+  const apiVersionLabel = useMemo(() => {
+    const server = currentServerVersion;
+    if (!server) {
+      return '未获取';
+    }
+    const compatibility = evaluateCompatibility(server);
+    if (compatibility.state === 'compatible') {
+      return `${compatibility.apiVersion}（兼容）`;
+    }
+    if (compatibility.state === 'incompatible') {
+      return `${compatibility.apiVersion}（不兼容，客户端支持 ${SUPPORTED_API_VERSIONS.join('、')}）`;
+    }
+    return '未知（服务端未提供）';
+  }, [currentServerVersion]);
+
+  /** 服务端版本那一行的文案（拿不到就写「未获取」，不编内容）。 */
+  const serverVersionLabel = useMemo(() => {
+    return currentServerVersion ? formatVersionInfo(currentServerVersion) : '未获取';
+  }, [currentServerVersion]);
 
   const updateVoicePreferences = useCallback((patch: Partial<VoicePreferences>) => {
     const next = {
@@ -251,8 +320,19 @@ export function SettingsContent({
     setConnectionError('');
     setTesting(true);
     try {
-      await api.health(draftConfig());
-      show('success', '连接成功', { source: 'connection' });
+      const health = await api.health(draftConfig());
+      // 服务端版本与接口版本记下来（连接区的版本展示读它）。
+      const server = readServerVersionInfo(health);
+      setTestedServerVersion({ backendBaseUrl: normalizeBaseUrl(baseUrl), info: server });
+      // 兼容按接口版本判：对不上时明确提示该升级哪一端（**不阻断**：配置照常可用）。
+      const compatibility = evaluateCompatibility(server);
+      if (compatibility.state === 'incompatible') {
+        show('error', `已连接，但${compatibility.message}`, { source: 'connection' });
+      } else if (compatibility.state === 'unknown') {
+        show('info', `已连接，但${compatibility.message}`, { source: 'connection' });
+      } else {
+        show('success', '连接成功', { source: 'connection' });
+      }
     } catch (exc) {
       show(
         'error',
@@ -723,6 +803,33 @@ export function SettingsContent({
                 {connectionError}
               </p>
             )}
+
+            {/*
+              版本区（客户端与服务端）：跟着连接配置放在一块儿。
+
+              客户端版本与构建短哈希是构建期注入的（恒有）；服务端版本、构建
+              短哈希与接口版本靠健康检查拿——**拿不到就降级展示**（未获取 /
+              未知），不报错。兼容按接口版本判，结论写在接口版本那一行。
+            */}
+            <div className="mt-4 border-t border-border pt-3" data-testid="page-settings-version">
+              <div className="grid grid-cols-2 gap-x-6 gap-y-3.5">
+                <Field
+                  label="客户端版本"
+                  value={formatVersionInfo(readClientVersionInfo())}
+                  testId="page-settings-client-version"
+                />
+                <Field
+                  label="服务端版本"
+                  value={serverVersionLabel}
+                  testId="page-settings-server-version"
+                />
+                <Field
+                  label="接口版本"
+                  value={apiVersionLabel}
+                  testId="page-settings-api-version"
+                />
+              </div>
+            </div>
 
               <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
                 <button

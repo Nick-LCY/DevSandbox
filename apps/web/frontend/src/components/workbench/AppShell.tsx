@@ -4,7 +4,17 @@ import type { SandboxSummary } from '../../api/types';
 import { Sidebar } from './Sidebar';
 
 /** 后端健康自检的展示状态。 */
-export type HealthState = 'checking' | 'ok' | 'down';
+export type HealthState =
+  /** 体检中（还没拿到结论）。 */
+  | 'checking'
+  /** 服务正常，且接口版本对得上。 */
+  | 'ok'
+  /** 后端不可达 / 令牌无效。 */
+  | 'down'
+  /** 服务正常，但服务端没给接口版本：无法确认兼容（降级展示，不报错）。 */
+  | 'unknown'
+  /** 接口版本对不上：明确提示该升级哪一端。 */
+  | 'incompatible';
 
 /** 健康自检的展示状态与文案。 */
 export interface HealthView {

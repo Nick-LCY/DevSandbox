@@ -918,8 +918,12 @@ describe('桌面形态的动态 CSP 同步', () => {
 });
 
 describe('健康自检的展示态', () => {
-  it('health 正常：健康态恒 ok，不存在降级分支', async () => {
-    mocks.health.mockResolvedValue({ version: '0.2.0' });
+  it('health 正常：健康态恒 ok，版本与接口版本都在文案里', async () => {
+    mocks.health.mockResolvedValue({
+      version: '0.7.0',
+      api_version: 1,
+      build: 'a1b2c3d',
+    });
     mocks.listSandboxes.mockResolvedValue([]);
 
     renderWorkbench();
@@ -927,10 +931,42 @@ describe('健康自检的展示态', () => {
     // 健康自检通过 → 侧栏健康标识恒为 ok（后端只提供 /api，不再有「前端未挂载」的降级态）。
     const health = await screen.findByTestId('page-layout-health');
     await waitFor(() => expect(health.getAttribute('data-health-state')).toBe('ok'));
-    expect(health.textContent).toContain('服务正常（v0.2.0）');
+    expect(health.textContent).toContain('服务正常（v0.7.0 · 构建 a1b2c3d · 接口 1）');
     // 降级文案一律不出现（没有 degraded 这条分支）。
     expect(document.body.textContent).not.toContain('降级');
     expect(document.body.textContent).not.toContain('未挂载');
+  });
+
+  it('服务端没给接口版本：健康态为 unknown，文案写明「接口版本未知」（不当兼容）', async () => {
+    mocks.health.mockResolvedValue({ version: '0.1.0' });
+    mocks.listSandboxes.mockResolvedValue([]);
+
+    renderWorkbench();
+
+    const health = await screen.findByTestId('page-layout-health');
+    await waitFor(() =>
+      expect(health.getAttribute('data-health-state')).toBe('unknown'),
+    );
+    expect(health.textContent).toContain('服务正常（v0.1.0 · 接口版本未知）');
+  });
+
+  it('接口版本对不上：健康态为 incompatible，文案说清该升级哪一端', async () => {
+    mocks.health.mockResolvedValue({
+      version: '0.7.0',
+      api_version: 2,
+      build: 'a1b2c3d',
+    });
+    mocks.listSandboxes.mockResolvedValue([]);
+
+    renderWorkbench();
+
+    const health = await screen.findByTestId('page-layout-health');
+    await waitFor(() =>
+      expect(health.getAttribute('data-health-state')).toBe('incompatible'),
+    );
+    expect(health.textContent).toContain('接口版本不兼容');
+    expect(health.textContent).toContain('客户端支持接口版本 1');
+    expect(health.textContent).toContain('服务端为 2');
   });
 });
 

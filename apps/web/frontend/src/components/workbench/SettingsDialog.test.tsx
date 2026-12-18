@@ -251,7 +251,9 @@ beforeEach(() => {
   mocks.proxyStatus.mockResolvedValue(makeStatus());
   mocks.cacheImages.mockResolvedValue(makeCachePayload({ images: [] }));
   mocks.listTemplates.mockResolvedValue([]);
-  mocks.health.mockResolvedValue({ version: '0.2.0' });
+  // 健康检查响应按后端契约给全字段（含接口版本）：缺 api_version 会被判成
+  // 「接口版本未知」，连接成功也只给 info 级提示，不弹成功 toast。
+  mocks.health.mockResolvedValue({ version: '0.2.0', api_version: 1 });
 });
 
 describe('代理重启反馈', () => {

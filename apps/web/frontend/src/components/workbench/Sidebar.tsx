@@ -186,7 +186,10 @@ export function Sidebar({
                 ? 'bg-success'
                 : health.state === 'checking'
                   ? 'bg-status-busy animate-status-pulse'
-                  : 'bg-destructive',
+                  : // 接口版本未知：服务是通的，但兼容结论待确认（琥珀）。
+                    health.state === 'unknown'
+                    ? 'bg-status-busy'
+                    : 'bg-destructive',
             )}
           />
           <span

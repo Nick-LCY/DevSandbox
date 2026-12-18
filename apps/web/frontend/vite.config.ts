@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { cp, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -37,6 +38,26 @@ function pdfAssets(): Plugin {
 const backend = process.env.BACKEND_URL ?? 'http://127.0.0.1:8000';
 const voiceProxyTarget = process.env.VOICE_PROXY_TARGET ?? 'http://127.0.0.1:8787';
 
+/**
+ * 客户端版本号：取 `package.json` 的 `version`（发布时与 tag 同版本统一
+ * 更新，这里不另维护一份）。
+ */
+const packageVersion = ((): string => {
+  try {
+    const raw = readFileSync(new URL('./package.json', import.meta.url), 'utf8');
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    return typeof parsed.version === 'string' ? parsed.version.trim() : '';
+  } catch {
+    return '';
+  }
+})();
+
+/**
+ * 客户端构建短哈希：取环境变量 `SANDBOX_BUILD`（与后端同一个变量名，
+ * 打包 / 发布流程注入）；没注入时是开发占位值 `dev`。
+ */
+const clientBuild = process.env.SANDBOX_BUILD?.trim() || 'dev';
+
 export default defineConfig({
   // 相对路径基址：产物里的资源引用是 `./assets/...` 而不是 `/assets/...`。
   //
@@ -48,6 +69,12 @@ export default defineConfig({
   // 开发模式下 Vite 仍按 `/` 提供服务（`base: './'` 只影响构建产物）。
   base: './',
   plugins: [react(), tailwindcss(), pdfAssets()],
+  // 客户端版本号与构建短哈希：构建期注入成字面量（界面展示 + 与服务端的
+  // 接口版本兼容判定都读它们）。取不到时给占位值，不让构建失败。
+  define: {
+    __CONSOLE_VERSION__: JSON.stringify(packageVersion || '0.0.0-dev'),
+    __CONSOLE_BUILD__: JSON.stringify(clientBuild),
+  },
   resolve: {
     // `@/xxx` 一律指向 src/xxx，与 tsconfig 的 paths 保持一致。
     alias: {

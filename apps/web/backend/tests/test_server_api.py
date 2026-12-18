@@ -31,11 +31,13 @@ from sandbox_platform import (
     SandboxMetadata,
     SandboxService,
     ValidationError,
+    __version__ as core_version,
     parse_file_declarations,
     parse_mount_declaration,
 )
 from sandbox_console import create_app
 from sandbox_console.deps import get_service
+from sandbox_console.version_info import API_VERSION, DEFAULT_BUILD
 
 from conftest import auth_headers
 
@@ -727,8 +729,10 @@ def test_delete_sandbox_returns_removed_and_failed(client: TestClient) -> None:
     assert body["plan"]["untouched_note"] == "用户挂载的宿主机目录不受影响"
 
 
-def test_health_endpoint(client: TestClient) -> None:
+def test_health_endpoint(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """服务自检：版本、数据根是否就绪；不回显宿主路径。"""
+    # 构建短哈希：没注入时是开发占位值（测试环境不继承宿主的环境变量）。
+    monkeypatch.delenv("SANDBOX_BUILD", raising=False)
     response = client.get("/api/health")
     assert response.status_code == 200
     body = response.json()
@@ -737,9 +741,22 @@ def test_health_endpoint(client: TestClient) -> None:
     assert "platform_home" not in body
     assert "/var/lib" not in response.text
 
-    # 响应字段集锁死：只给「状态 / 版本 / 数据根是否就绪」三样，
-    # 不多不少（前端按这个形状读，多一个字段就会在前端被当成契约的一部分）。
-    assert set(body) == {"status", "version", "data_root_configured"}
+    # 响应字段集锁死：只给「状态 / 版本 / 数据根是否就绪 / 接口版本 / 构建
+    # 短哈希」五样，不多不少（前端按这个形状读，多一个字段就会在前端被当成
+    # 契约的一部分）。
+    assert set(body) == {
+        "status",
+        "version",
+        "data_root_configured",
+        "api_version",
+        "build",
+    }
+    # 版本号取核心包（单一来源），接口版本是兼容判定的唯一口径。
+    assert body["version"] == core_version
+    assert body["api_version"] == API_VERSION
+    assert isinstance(body["api_version"], int)
+    # 构建短哈希：没注入时是开发占位值（不是空串）。
+    assert body["build"] == DEFAULT_BUILD
 
 
 def test_root_path_returns_404(client: TestClient) -> None:

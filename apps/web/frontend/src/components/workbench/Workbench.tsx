@@ -18,6 +18,12 @@ import { useTerminalPreferences } from '../../lib/terminal-preferences';
 import { useVoicePreferences } from '../../lib/voice-preferences';
 import { nextPollFailure } from '../../lib/poll';
 import {
+  describeServiceVersion,
+  evaluateCompatibility,
+  readServerVersionInfo,
+  recordServerVersionInfo,
+} from '../../lib/version';
+import {
   describeMergedPollFailure,
   mergedPollFailed,
   type MergedPollResult,
@@ -103,6 +109,8 @@ export function Workbench() {
   const saveConnection = useCallback(
     (next: ConnectionConfig) => {
       setInvalidated(false);
+      // 连接切换后不把上一个后端的构建信息留在设置页。
+      recordServerVersionInfo(null);
       setConfig(next);
     },
     [setConfig],
@@ -376,7 +384,22 @@ function WorkbenchView({
       let view: HealthView;
       try {
         const result = await api.health();
-        view = { state: 'ok', text: `服务正常（v${result.version}）` };
+        // 版本与兼容：按接口版本判（不按构建号或发布时间猜）。
+        // - 对得上：服务正常（版本 · 构建 · 接口版本）；
+        // - 服务端没给接口版本（历史后端）：降级展示「接口版本未知」，不报错；
+        // - 接口版本对不上：明确提示该升级哪一端。
+        const server = readServerVersionInfo(result);
+        const compatibility = evaluateCompatibility(server);
+        // 记下服务端版本信息：设置页的版本展示读它（不必为开一次设置再打一次
+        // 健康检查）。
+        recordServerVersionInfo(server, connection.backendBaseUrl);
+        if (compatibility.state === 'incompatible') {
+          view = { state: 'incompatible', text: compatibility.message };
+        } else if (compatibility.state === 'unknown') {
+          view = { state: 'unknown', text: describeServiceVersion(server, compatibility) };
+        } else {
+          view = { state: 'ok', text: describeServiceVersion(server, compatibility) };
+        }
       } catch (exc) {
         if (exc instanceof ConnectionNotConfiguredError) {
           // 配置失效：回引导态（不弹 toast）。

@@ -118,6 +118,19 @@ export interface HealthResponse {
   status: string;
   version: string;
   data_root_configured: boolean;
+  /**
+   * 接口版本（**兼容判定的唯一口径**）。
+   *
+   * **可选**：历史后端（含 0.1.0）没有这个字段——缺失即「未知」，
+   * 前端据此降级展示，不当成兼容。
+   */
+  api_version?: number;
+  /**
+   * 构建短哈希（打包流程注入 `SANDBOX_BUILD`，开发环境是占位值）。
+   *
+   * **可选**：历史后端没有这个字段，缺失时降级展示。
+   */
+  build?: string;
 }
 
 /** 宿主本地镜像项。 */

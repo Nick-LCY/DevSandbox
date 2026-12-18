@@ -2,6 +2,7 @@ import { Loader2, Plug } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '../../api/client';
+import type { HealthResponse } from '../../api/types';
 import {
   clearPendingConnection,
   DEFAULT_BACKEND_BASE_URL,
@@ -15,6 +16,10 @@ import {
   type ConnectionConfig,
 } from '../../lib/connection';
 import { DESKTOP_RELEASES_URL } from '../../lib/desktop-releases';
+import {
+  evaluateCompatibility,
+  readServerVersionInfo,
+} from '../../lib/version';
 import { useToast } from '../Toast';
 import { Input } from '../ui/input';
 
@@ -67,6 +72,29 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
   const verifiedRef = useRef(false);
 
   /**
+   * 体检通过后的反馈：连接成功 + 接口版本兼容结论。
+   *
+   * **兼容按接口版本判**（不按构建号或发布时间猜）：对不上时明确提示该升级
+   * 哪一端，但**不阻断连接**——控制台照常可用，提示说清原因。
+   * 服务端没给接口版本（历史后端）时给出兼容性未知的信息提示，不阻断连接。
+   */
+  const reportConnected = useCallback(
+    (health: HealthResponse) => {
+      const compatibility = evaluateCompatibility(readServerVersionInfo(health));
+      if (compatibility.state === 'incompatible') {
+        show('error', `已连接，但${compatibility.message}`, { source: 'connection' });
+        return;
+      }
+      if (compatibility.state === 'unknown') {
+        show('info', `已连接，但${compatibility.message}`, { source: 'connection' });
+        return;
+      }
+      show('success', '连接成功', { source: 'connection' });
+    },
+    [show],
+  );
+
+  /**
    * 桌面形态：重载回来时体检「待验证配置」。
    *
    * 待验证配置是桌面形态首次保存时写下的草稿：主文档重载前写的，
@@ -85,10 +113,10 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
     setVerifying(true);
     void (async () => {
       try {
-        await api.health(pending);
+        const health = await api.health(pending);
         clearPendingConnection();
         onSave(pending);
-        show('success', '连接成功', { source: 'connection' });
+        reportConnected(health);
       } catch (exc) {
         // 体检没过：配置不落盘、工作台不挂载，错误就地展示。
         clearPendingConnection();
@@ -100,7 +128,7 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
         setVerifying(false);
       }
     })();
-  }, [desktop, onSave, show]);
+  }, [desktop, onSave, reportConnected]);
 
   const save = useCallback(async () => {
     // 基址必填 + 形状合法（通用必填校验，网页形态与桌面形态一个口径）。
@@ -138,8 +166,9 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
         }
       }
       // 体检：通过才保存（后端不可达 / 令牌无效 → 就地红字，不保存、不挂载工作台）。
+      let health: HealthResponse;
       try {
-        await api.health(next);
+        health = await api.health(next);
       } catch (exc) {
         clearPendingConnection();
         setError(describeHealthFailure(exc));
@@ -147,12 +176,12 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
       }
       clearPendingConnection();
       onSave(next);
-      show('success', '连接成功', { source: 'connection' });
+      reportConnected(health);
     } finally {
       savingRef.current = false;
       setBusy(false);
     }
-  }, [baseUrl, desktop, onSave, show, token]);
+  }, [baseUrl, desktop, onSave, reportConnected, token]);
 
   return (
     <div
