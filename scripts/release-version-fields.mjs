@@ -111,14 +111,18 @@ export function replaceTomlSectionVersion(text, section, version) {
 }
 
 function lockPackageBlock(text, packageName) {
+  // Git on Windows may materialize lock files with CRLF regardless of the
+  // committed line endings. Parse one canonical line ending so headers and
+  // values are found consistently on every platform.
+  const normalizedText = text.replace(/\r\n/g, '\n');
   const pattern = /^\[\[package\]\][ \t]*\n/gm;
   let match;
-  while ((match = pattern.exec(text)) !== null) {
+  while ((match = pattern.exec(normalizedText)) !== null) {
     const start = match.index;
-    const rest = text.slice(start + match[0].length);
+    const rest = normalizedText.slice(start + match[0].length);
     const nextHeader = rest.search(/^\[\[?[^\n]*\]\]?[ \t]*$/m);
-    const end = nextHeader === -1 ? text.length : start + match[0].length + nextHeader;
-    const block = text.slice(start, end);
+    const end = nextHeader === -1 ? normalizedText.length : start + match[0].length + nextHeader;
+    const block = normalizedText.slice(start, end);
     const name = block.match(/^name[ \t]*=[ \t]*"([^"]*)"[ \t]*$/m)?.[1];
     if (name === packageName) {
       return { start, end, block };

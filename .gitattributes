@@ -1,0 +1,2 @@
+# Keep dependency lock files stable across Windows and Unix checkouts.
+*.lock text eol=lf
