@@ -1,4 +1,7 @@
-"""宿主级注入副本刷新测试（需要真实 root 权限与免密 sudo）。
+"""宿主级注入副本刷新测试（需要非 root 部署者身份与免密 sudo）。
+
+部署者身份取实际运行 pytest 的账号 UID（``deployer_uid = os.getuid()``），
+不使用 ``None``，也不允许以 UID 0 运行：产品把 root 视为非法部署者。
 
 在**真实的免 root 沙箱**上验刷新通道的硬口径：
 
@@ -11,12 +14,12 @@
   其它注入条目与普通挂载不受影响；
 - 刷新入口的拒绝口径：未知条目 / 停机沙箱 / 类型改变。
 
-镜像一律用平台基础镜像 ``nicklin9907/sandbox-platform-base:0.3.0``（宿主上没有就跳过），
-不依赖任何个人镜像。测试数据全部落在 ``tmp_path``，测试自带清理。
+镜像一律使用测试专用 BusyBox 镜像 ``nicklin9907/sandbox-platform-base:0.3.0``（按 ``tests/README.md`` 构建，缺失时报错），不依赖个人镜像或宿主历史生产镜像。测试数据全部落在 ``tmp_path``，测试自带清理。
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -34,19 +37,30 @@ from sandbox_platform.userspace import SystemUser, UserSpaceManager
 
 pytestmark = pytest.mark.root
 
-#: 平台基础镜像：容器内需要 bash 与基础工具做读写断言
+
+@pytest.fixture
+def service(config) -> SandboxService:
+    """将旧宿主套件绑定到实际运行 pytest 的部署者 UID。"""
+    if os.getuid() == 0:
+        pytest.fail("旧注入套件必须由非 root 部署者运行，不能把 UID 0 当作 deployer_uid")
+    return SandboxService(config.with_overrides(deployer_uid=os.getuid()))
+
+
+#: 测试专用镜像：容器内需要 sh 与基础工具做读写断言
 BASE_IMAGE = "nicklin9907/sandbox-platform-base:0.3.0"
 
 
 def _base_image() -> str:
-    """取平台基础镜像；宿主上没有该镜像就跳过（不依赖个人镜像）。"""
+    """从 VM 测试专用镜像读取；未准备时明确失败，不跳过用例。"""
     inspect = subprocess.run(
         ["docker", "image", "inspect", BASE_IMAGE],
         capture_output=True,
         check=False,
     )
     if inspect.returncode != 0:
-        pytest.skip(f"宿主上没有镜像 {BASE_IMAGE}，跳过宿主级刷新用例")
+        pytest.fail(
+            f"缺少测试镜像 {BASE_IMAGE}；按 tests/README.md 从 busybox:1.37 构建本地测试镜像"
+        )
     return BASE_IMAGE
 
 
