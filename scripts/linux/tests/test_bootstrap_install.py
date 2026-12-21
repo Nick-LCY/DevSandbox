@@ -492,6 +492,50 @@ def test_relative_data_root_is_rejected(sandbox) -> None:
     assert not sandbox.record.exists()
 
 
+@pytest.mark.parametrize("value", ["on", "off"])
+def test_web_ui_option_is_forwarded_to_the_installer(sandbox, value: str) -> None:
+    """网页控制台开关原样传给安装器（不传时安装器自己按默认值处理）。"""
+    archive = build_package(sandbox.root)
+    publish_release(sandbox.releases, "v0.7.0", archive)
+
+    result = sandbox.run(["install", "--web-ui", value])
+
+    assert result.returncode == 0, result.stderr
+    assert sandbox.record_payload()["argv"] == ["install", "--web-ui", value, "--version", "v0.7.0"]
+
+
+def test_web_ui_equals_form_is_forwarded(sandbox) -> None:
+    """--web-ui=off 与空格写法等价。"""
+    archive = build_package(sandbox.root)
+    publish_release(sandbox.releases, "v0.7.0", archive)
+
+    result = sandbox.run(["install", "--web-ui=off"])
+
+    assert result.returncode == 0, result.stderr
+    assert sandbox.record_payload()["argv"] == ["install", "--web-ui", "off", "--version", "v0.7.0"]
+
+
+@pytest.mark.parametrize("value", ["yes", "no", "1", "ON ", "on|off", ""])
+def test_invalid_web_ui_value_is_rejected(sandbox, value: str) -> None:
+    """开关只接受 on / off：其它值一律拒绝，且不触发下载。"""
+    result = sandbox.run(["install", "--web-ui", value])
+
+    assert result.returncode == 2, result.stderr
+    assert "on 或 off" in result.stderr
+    assert not sandbox.record.exists()
+    assert sandbox.server.requested == []
+
+
+def test_web_ui_without_value_is_rejected(sandbox) -> None:
+    """--web-ui 缺参数直接拒绝。"""
+    result = sandbox.run(["install", "--web-ui"])
+
+    assert result.returncode == 2, result.stderr
+    assert "--web-ui 需要参数" in result.stderr
+    assert not sandbox.record.exists()
+    assert sandbox.server.requested == []
+
+
 def test_help_documents_modes_and_defaults(sandbox) -> None:
     """--help 无交互退出，并写明模式与默认值。"""
     result = sandbox.run(["--help"])
@@ -501,6 +545,16 @@ def test_help_documents_modes_and_defaults(sandbox) -> None:
         assert token in result.stdout
     assert "28642" in result.stdout
     assert "0.0.0.0" in result.stdout
+
+
+def test_help_documents_the_web_ui_switch(sandbox) -> None:
+    """--help 写明网页控制台开关与首次默认值。"""
+    result = sandbox.run(["--help"])
+
+    assert result.returncode == 0, result.stderr
+    assert "--web-ui" in result.stdout
+    assert "on|off" in result.stdout
+    assert "默认 on" in result.stdout
 
 
 def test_no_start_option_is_not_supported(sandbox) -> None:

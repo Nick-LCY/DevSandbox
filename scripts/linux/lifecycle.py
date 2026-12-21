@@ -9,9 +9,13 @@
   一律拒绝并给出结论，绝不静默认领。
 - **失败只回滚本次**：本次新建的目录、账号、实例注册、服务单元与 sudoers
   片段都在日志（journal）里登记，出错时按相反顺序撤销。
-- **配置可持久化**：监听地址、端口、数据根写进实例配置；数据根首次确定后
-  拒绝静默迁移；端口冲突交给核心包的 ``register_instance`` 分配并持久化。
+- **配置可持久化**：监听地址、端口、数据根、网页控制台开关写进实例配置；
+  数据根首次确定后拒绝静默迁移；端口冲突交给核心包的 ``register_instance``
+  分配并持久化。
 - **令牌不落日志**：安装器只输出「安全查看令牌」的命令，不输出明文。
+- **网页控制台同端口自托管**：版本目录里放受信只读的静态产物
+  （``versions/<版本>/frontend/dist``）；开关为 on 时服务拿到绝对路径
+  ``SANDBOX_CONSOLE_DIST``，为 off 时该变量不存在，API 行为不变。
 """
 
 from __future__ import annotations
@@ -19,11 +23,13 @@ from __future__ import annotations
 import fcntl
 import importlib
 import inspect
+import ipaddress
 import json
 import os
 import re
 import secrets
 import shutil
+import socket
 import stat
 import sys
 import tempfile
@@ -36,7 +42,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:  # 允许 /usr/bin/python3 -I 直接执行本目录下的模块
     sys.path.insert(0, str(_HERE))
 
-from health import HealthResult, probe  # noqa: E402  同目录模块
+from health import HealthResult, has_sandbox_hosting_meta, probe, probe_index  # noqa: E402  同目录模块
 from sysops import Host, HostError  # noqa: E402  同目录模块
 
 #: 实例程序根目录（按部署者 UID 分片）。
@@ -71,6 +77,14 @@ TOKEN_SECRET_BYTES = 32
 IGNORED_PAYLOAD_NAMES = (".venv", "__pycache__", ".git", ".pytest_cache", ".mypy_cache", ".ruff_cache")
 #: 版本号格式。
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
+#: 网页控制台静态产物在版本目录内的相对路径。
+FRONTEND_DIST_RELPATH = ("frontend", "dist")
+#: 网页控制台开关写入配置用的键名。
+WEB_UI_CONFIG_KEY = "web_ui"
+#: 服务端读取网页控制台产物路径的环境变量。
+CONSOLE_DIST_ENV = "SANDBOX_CONSOLE_DIST"
+#: 通配监听地址（不是可访问地址，摘要里要换成真实 IP）。
+WILDCARD_HOSTS = ("0.0.0.0", "::", "")
 
 
 class InstallError(RuntimeError):
@@ -95,6 +109,86 @@ def normalize_version(value: str) -> str:
     return text
 
 
+def format_host_for_url(host: str) -> str:
+    """URL 里的主机写法：IPv6 字面量必须加方括号。"""
+    return f"[{host}]" if ":" in host else host
+
+
+def local_addresses() -> list[str]:
+    """本机可用于对外访问的地址（不含回环、链路本地与未指定地址）。
+
+    只读探测：不发包、不改任何系统状态。优先用不依赖 DNS 的办法（出站路由
+    选中的地址与 ``/proc/net/if_inet6``），只有一条都没拿到时才查一次主机名
+    解析（那一步可能等 DNS 超时）。
+    """
+    addresses: list[str] = []
+
+    def _add(value: str) -> None:
+        try:
+            parsed = ipaddress.ip_address(str(value).strip())
+        except ValueError:
+            return
+        if parsed.is_loopback or parsed.is_unspecified or parsed.is_link_local:
+            return
+        if parsed.compressed not in addresses:
+            addresses.append(parsed.compressed)
+
+    # 出站路由选中的本机地址（UDP connect 不发包，只看路由结果）。
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe_socket:
+            probe_socket.connect(("192.0.2.1", 9))
+            _add(probe_socket.getsockname()[0])
+    except OSError:
+        pass
+    # 网卡上的 IPv6 地址（内核直接给，不问 DNS）。
+    try:
+        with open("/proc/net/if_inet6", "r", encoding="utf-8") as handle:
+            for line in handle:
+                fields = line.split()
+                if len(fields) < 6:
+                    continue
+                address = fields[0]
+                try:
+                    packed = bytes.fromhex(address)
+                except ValueError:
+                    continue
+                _add(str(ipaddress.IPv6Address(packed)))
+    except (OSError, ValueError):
+        pass
+    if not addresses:
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, type=socket.SOCK_STREAM):
+                _add(str(info[4][0]))
+        except OSError:
+            pass
+    return addresses
+
+
+def access_entry(host: str, port: int) -> tuple[str, list[str]]:
+    """给出可用的访问入口。
+
+    - 通配监听地址（``0.0.0.0`` / ``::``）本身不是可访问地址：换成本机
+      真实地址，并把其它可用地址一并列出；
+    - IPv6 字面量加方括号。
+    """
+    notes: list[str] = []
+    literal = format_host_for_url(host) if host else ""
+    if host in WILDCARD_HOSTS:
+        addresses = local_addresses()
+        if addresses:
+            url = f"http://{format_host_for_url(addresses[0])}:{port}"
+            notes.append(f"监听 {host}:{port}（全部网卡）：请用上面的地址访问本机")
+            others = [f"http://{format_host_for_url(item)}:{port}" for item in addresses[1:]]
+            if others:
+                notes.append("其它可用本机地址：" + "、".join(others))
+            return url, notes
+        notes.append(
+            f"监听 {host}:{port}（全部网卡）：未枚举到本机地址，请用本机实际 IP 访问"
+        )
+        return f"http://{literal}:{port}", notes
+    return f"http://{literal}:{port}", notes
+
+
 @dataclass
 class Options:
     """命令行参数。"""
@@ -103,6 +197,7 @@ class Options:
     host: str | None = None
     port: int | None = None
     data_root: str | None = None
+    web_ui: bool | None = None
     deployer_uid: int | None = None
     install_root: str | None = None
     unit_dir: str | None = None
@@ -126,6 +221,7 @@ class InstanceConfig:
     install_root: str = ""
     version: str = ""
     build: str = ""
+    web_ui: bool = True
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -140,6 +236,7 @@ class InstanceConfig:
             "install_root": self.install_root,
             "version": self.version,
             "build": self.build,
+            WEB_UI_CONFIG_KEY: bool(self.web_ui),
         }
 
     @classmethod
@@ -157,6 +254,8 @@ class InstanceConfig:
                 install_root=str(value.get("install_root") or ""),
                 version=str(value.get("version") or ""),
                 build=str(value.get("build") or ""),
+                # 老配置没有这个键：按「首次安装默认开」处理。
+                web_ui=bool(value.get(WEB_UI_CONFIG_KEY, True)),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise InstallError(f"实例配置字段无效：{exc}") from exc
@@ -262,6 +361,17 @@ def main():
         fail("构建标识不可读：%s" % exc)
         return
     env["SANDBOX_CONSOLE_HOST"] = str(config.get("host") or "127.0.0.1")
+    # 网页控制台静态产物：开关为 on 时把绝对路径交给后端（后端据此同端口
+    # 托管前端）；为 off 时清掉变量，后端保持纯 API 形态。
+    # 产物缺失或不可读由后端自己降级（记可定位日志、API 照常可用），启动器
+    # 不因为产物缺失就把服务拖死。
+    raw_web_ui = config.get("web_ui", None)
+    web_ui = True if raw_web_ui is None else bool(raw_web_ui)
+    dist = version_dir / "frontend" / "dist"
+    if web_ui:
+        env["SANDBOX_CONSOLE_DIST"] = str(dist)
+    else:
+        env.pop("SANDBOX_CONSOLE_DIST", None)
     env.setdefault("PYTHONUNBUFFERED", "1")
     os.execve(str(python), [str(python), "-m", "sandbox_console"], env)
 
@@ -281,12 +391,14 @@ class Installer:
         env: Mapping[str, str] | None = None,
         package_root: Path | None = None,
         health_opener: Callable[..., Any] | None = None,
+        index_opener: Callable[..., Any] | None = None,
     ) -> None:
         self.host = host
         self.options = options or Options()
         self.env = dict(os.environ if env is None else env)
         self.package_root = package_root
         self.health_opener = health_opener
+        self.index_opener = index_opener
         self.journal = Journal()
         self._backups: list[Path] = []
         self._warnings: list[str] = []
@@ -295,6 +407,7 @@ class Installer:
         self._bootstrapped = False
         self._bootstrapped_data_root = ""
         self._endpoint_changed = False
+        self._web_ui_changed = False
         self._resolve_roots()
         self.deployer_uid = self._detect_deployer_uid()
 
@@ -595,6 +708,7 @@ class Installer:
         self._bootstrapped = False
         self._bootstrapped_data_root = ""
         self._endpoint_changed = False
+        self._web_ui_changed = False
         try:
             return self._install()
         except Exception as exc:
@@ -731,6 +845,8 @@ class Installer:
             state.installed_versions.append(version)
         self._snapshot_file(self.state_path, keep_when_resumable=True)
         self._install_payload(package_root, version)
+        self._install_frontend_dist(package_root, version)
+        self._check_frontend_dist(config, version)
         self._install_helper(package_root)
         self._install_management_scripts(package_root)
         self._install_launcher()
@@ -740,6 +856,7 @@ class Installer:
         self._ensure_token(config)
         self._start_service(restart=self._needs_restart(previous_version, version))
         self._health_check(config, version=version, build=build)
+        self._verify_web_ui(config, version=version)
         state.status = "installed"
         self._save_state(state)
         self.journal.commit()
@@ -749,10 +866,12 @@ class Installer:
         """本次安装是否需要重启服务。
 
         监听地址 / 端口变更后**必须**实际重启：``systemctl enable --now`` 对
-        已在运行的单元不会重启，运行中的进程会继续用旧地址对外服务。同版
-        同配置的重复安装不重启：没有必要打断正在跑的会话。
+        已在运行的单元不会重启，运行中的进程会继续用旧地址对外服务。网页
+        控制台开关变更同样要重启：环境变量是启动时注入的，运行中的进程
+        不会自己换掉产物路径。同版同配置的重复安装不重启：没有必要打断
+        正在跑的会话。
         """
-        if self._endpoint_changed:
+        if self._endpoint_changed or self._web_ui_changed:
             return True
         return bool(previous_version) and previous_version != version
 
@@ -809,6 +928,8 @@ class Installer:
             install_root=str(self.install_root),
             version=version,
             build=build,
+            # 首次安装默认开网页控制台；--web-ui off 可以显式关掉。
+            web_ui=True if self.options.web_ui is None else bool(self.options.web_ui),
         )
         self._snapshot_file(self.config_path, keep_when_resumable=True)
         self._save_config(config)
@@ -893,6 +1014,11 @@ class Installer:
                     )
                     config.port = port
                     self._endpoint_changed = True
+        # 网页控制台开关：只在命令行显式给了值时才改；不给就沿用配置里的
+        # 持久化值（升级、回退、重装都要保留开关）。
+        if self.options.web_ui is not None and bool(self.options.web_ui) != bool(config.web_ui):
+            config.web_ui = bool(self.options.web_ui)
+            self._web_ui_changed = True
         config.version = version
         config.build = build
         self._snapshot_file(self.config_path)
@@ -987,6 +1113,96 @@ class Installer:
             self.host.copy_file(package_root / "BUILD", target / "BUILD", 0o644)
         self.host.make_world_readable(target)
         self._sync_python(target)
+
+    # ------------------------------------------------- 网页控制台静态产物
+    def _version_frontend_dist(self, version: str) -> Path:
+        """版本目录里的网页控制台产物路径。"""
+        return self.versions_dir.joinpath(version, *FRONTEND_DIST_RELPATH)
+
+    def _install_frontend_dist(self, package_root: Path, version: str) -> bool:
+        """把网页控制台静态产物放进版本目录（受信只读、拒绝穿透）。
+
+        产物与开关无关：开关只决定服务是否向后端注入产物路径。这样同版本
+        重装改开关时不必重新下载产物，回退到旧版本时那一版也有自己的产物。
+        """
+        target = self._version_frontend_dist(version)
+        if self.host.is_dir(target) and self.host.is_file(target / "index.html"):
+            return True
+        source = package_root.joinpath(*FRONTEND_DIST_RELPATH)
+        if not self.host.is_dir(source):
+            return False
+        if self.host.exists(target):
+            # 残留的半成品目录：登记快照后再重建，回滚时能恢复原状。
+            self._snapshot_path(target)
+            self.host.remove(target)
+        # 父目录只给穿越权限（0755）：产物目录本身在下面落成只读。
+        self.host.mkdir(target.parent, 0o755)
+        try:
+            self.host.copy_readonly_tree(source, target)
+        except HostError as exc:
+            raise InstallError(f"网页控制台产物落地失败：{exc}") from exc
+        return True
+
+    def _check_frontend_dist(self, config: InstanceConfig, version: str) -> None:
+        """核对当前版本的网页控制台产物是否齐备。
+
+        开关为 on 而产物缺失：直接失败——「装了但用不了」不能算安装成功。
+        """
+        dist = self._version_frontend_dist(version)
+        ready = self.host.is_file(dist / "index.html")
+        if config.web_ui and not ready:
+            raise InstallError(
+                f"网页控制台产物缺失：{dist}/index.html 不存在"
+                "（--web-ui on 需要同版本静态产物；可用 --web-ui off 先装成纯 API 形态）"
+            )
+        if not config.web_ui and not ready:
+            self._warnings.append(
+                "安装包内没有网页控制台静态产物：当前是纯 API 形态，--web-ui on 暂时不可用"
+            )
+
+    def _verify_web_ui(self, config: InstanceConfig, *, version: str) -> None:
+        """核对网页控制台入口。
+
+        开启时是硬条件：产物要在、入口要能打开、入口里要有后端插入的托管
+        标记 —— 缺任何一项都不算装好，不许「假成功」。
+
+        关闭时入口应当是 404：根路径仍返回 200 且带托管标记，说明网页控制台
+        仍然被托管（开关没生效），这是硬失败；根路径返回的是后端自己的落地
+        页（没有托管标记）只给提示，不阻断安装。
+        """
+        if config.web_ui:
+            dist = self._version_frontend_dist(version)
+            if not self.host.is_dir(dist):
+                raise InstallError(f"网页控制台产物缺失：{dist}")
+            result = self._probe_console_index(config)
+            if result.status != 200:
+                detail = result.error or "无响应"
+                raise InstallError(f"网页控制台入口不可访问（HTTP {result.status}）：{detail}")
+            if not has_sandbox_hosting_meta(result.body):
+                raise InstallError(
+                    "网页控制台入口缺少后端插入的托管标记"
+                    '（<meta name="sandbox-hosting" content="self">）'
+                )
+            return
+        result = self._probe_console_index(config)
+        if result.status == 200 and has_sandbox_hosting_meta(result.body):
+            raise InstallError("网页控制台已关闭，但控制台根路径仍在托管网页控制台")
+        if result.status == 200:
+            self._warnings.append(
+                "网页控制台已关闭，但控制台根路径仍返回 200（后端自己的落地页）：请确认网页入口确实未暴露"
+            )
+        elif result.status == 0:
+            self._warnings.append(f"无法确认网页控制台入口状态：{result.error or '无响应'}")
+
+    def _probe_console_index(self, config: InstanceConfig):
+        """探测控制台入口：先试根路径，再试 index.html。"""
+        first = probe_index(config.host, config.port, path="/", opener=self.index_opener)
+        if first.status == 200:
+            return first
+        second = probe_index(config.host, config.port, path="/index.html", opener=self.index_opener)
+        if second.status == 200:
+            return second
+        return first
 
     def _sync_python(self, target: Path) -> None:
         """用 uv 同步平台自身依赖（服务端与核心包）。"""
@@ -1331,6 +1547,7 @@ class Installer:
         stream = self._instance_lock()
         self.journal = Journal()
         self._backups = []
+        self._web_ui_changed = False
         try:
             return self._upgrade_locked()
         finally:
@@ -1367,6 +1584,8 @@ class Installer:
         try:
             config = self._adopt(config, version, build)
             self._install_payload(package_root, version)
+            self._install_frontend_dist(package_root, version)
+            self._check_frontend_dist(config, version)
             self._install_helper(package_root)
             self._install_management_scripts(package_root)
             self._install_launcher()
@@ -1375,6 +1594,7 @@ class Installer:
             self._save_state(new_state)
             self._restart_service()
             self._health_check(config, version=version, build=build)
+            self._verify_web_ui(config, version=version)
             new_state.status = "installed"
             self._save_state(new_state)
         except Exception as exc:
@@ -1395,6 +1615,7 @@ class Installer:
         stream = self._instance_lock()
         self.journal = Journal()
         self._backups = []
+        self._web_ui_changed = False
         try:
             return self._rollback_locked()
         finally:
@@ -1426,9 +1647,18 @@ class Installer:
         self._snapshot_file(self.config_path)
         try:
             self._install_helper(target_dir)
+            self._install_rollback_frontend_dist(target)
+            if self.options.web_ui is not None and bool(self.options.web_ui) != bool(config.web_ui):
+                # 开关变了：启动器按配置注入环境变量，必须在重启前落盘。
+                config.web_ui = bool(self.options.web_ui)
+                self._web_ui_changed = True
+            self._check_frontend_dist(config, target)
             self._save_state(new_state)
+            if self._web_ui_changed:
+                self._save_config(config)
             self._restart_service()
             self._health_check(config, version=target, build=build)
+            self._verify_web_ui(config, version=target)
             config.version = target
             config.build = build
             self._save_config(config)
@@ -1451,6 +1681,31 @@ class Installer:
         if self.host.is_file(marker):
             return self.host.read_text(marker).strip()
         return ""
+
+    def _package_version_or_none(self, package_root: Path) -> str | None:
+        """取包内版本号；读不到或格式非法时返回 ``None``。"""
+        marker = package_root / "VERSION"
+        if not self.host.is_file(marker):
+            return None
+        try:
+            return normalize_version(self.host.read_text(marker).strip())
+        except InstallError:
+            return None
+
+    def _install_rollback_frontend_dist(self, target: str) -> None:
+        """回退目标版本的网页控制台产物。
+
+        回退命令下载的就是目标版本的发布包，包里带该版本的静态产物：能对上
+        版本就补进目标版本目录；对不上就不乱拷贝，保留目标版本目录里已有的
+        产物（没有就是没有，由产物核对给出结论）。
+        """
+        try:
+            package_root = self._resolve_package_root()
+        except InstallError:
+            return
+        if self._package_version_or_none(package_root) != target:
+            return
+        self._install_frontend_dist(package_root, target)
 
     # ------------------------------------------------------------------ 卸载
     def uninstall(self) -> dict[str, object]:
@@ -1590,6 +1845,7 @@ class Installer:
         return config
 
     def _summary(self, config: InstanceConfig, state: InstanceState) -> dict[str, object]:
+        url, access_notes = access_entry(config.host, int(config.port))
         return {
             "status": state.status,
             "version": state.current_version,
@@ -1597,7 +1853,11 @@ class Installer:
             "build": config.build,
             "host": config.host,
             "port": config.port,
-            "url": f"http://{config.host}:{config.port}",
+            "url": url,
+            "bind": format_host_for_url(config.host) + f":{config.port}",
+            "web_ui": bool(config.web_ui),
+            "web_ui_url": url if config.web_ui else "",
+            "access_notes": access_notes,
             "data_root": config.data_root,
             "install_root": str(self.install_root),
             "service_account": config.service_name,

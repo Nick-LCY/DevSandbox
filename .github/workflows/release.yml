@@ -17,7 +17,7 @@ jobs:
 
       - name: Setup pnpm
         # v4.1.0
-        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
         with:
           version: 10.32.1
 
@@ -54,7 +54,7 @@ jobs:
         working-directory: apps/web/frontend
 
       - name: Run frontend tests
-        run: pnpm run test
+        run: pnpm exec vitest run --maxWorkers=2
         working-directory: apps/web/frontend
 
       - name: Run desktop Rust tests
@@ -63,7 +63,7 @@ jobs:
       - name: Inject build metadata
         shell: pwsh
         run: |
-          $build = (git rev-parse --short HEAD).Trim()
+          $build = (git rev-parse --short=12 HEAD).Trim()
           "SANDBOX_BUILD=$build" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       # tauri build invokes the configured beforeBuildCommand, which builds the
@@ -123,6 +123,9 @@ jobs:
           if-no-files-found: error
 
   build-linux-release:
+    # 客户端复用 Windows job 已验收上传的同一份前端产物：
+    # 不在 Linux 侧重新构建前端，避免线上出现两份不同的客户端。
+    needs: build-windows
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -147,16 +150,33 @@ jobs:
           node-version: 22
 
       - name: Inject build metadata
-        run: echo "SANDBOX_BUILD=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+        run: echo "SANDBOX_BUILD=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
 
       - name: Verify release version
         run: node scripts/verify-release-version.mjs "$GITHUB_REF_NAME"
+
+      - name: Download verified frontend dist artifact
+        # v4.3.0
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: web-frontend-dist
+          path: frontend-dist
+
+      # 门禁：产物必须是同一版（同版本号 + 同构建短哈希）、引用齐全、
+      # 路径安全、体积合理、无私钥头、带官方语音端点。
+      - name: Verify frontend dist artifact
+        run: >-
+          uv run --no-project scripts/build-linux-release.py
+          --verify-frontend-dist frontend-dist
+          --tag "$GITHUB_REF_NAME"
+          --build-id "$SANDBOX_BUILD"
 
       - name: Build Linux release assets
         run: >-
           uv run --no-project scripts/build-linux-release.py
           --tag "$GITHUB_REF_NAME"
           --output release-assets
+          --frontend-dist frontend-dist
           --build-id "$SANDBOX_BUILD"
 
       - name: Verify Linux release assets
@@ -172,15 +192,42 @@ jobs:
           set -euo pipefail
           check_dir="$(mktemp -d "${RUNNER_TEMP}/linux-release-check.XXXXXXXX")"
           pytest_tmp="$(mktemp -d "${RUNNER_TEMP}/linux-bootstrap-pytest.XXXXXXXX")"
-          trap 'rm -rf -- "$pytest_tmp" "$check_dir"' EXIT
+          # 安装器测试会把临时目录改成只读；先恢复写权限，否则 EXIT trap 返回非零。
+          cleanup() {
+            chmod -R u+rwX -- "$pytest_tmp" "$check_dir" 2>/dev/null || true
+            rm -rf -- "$pytest_tmp" "$check_dir"
+          }
+          trap cleanup EXIT
           tar -xzf release-assets/devsandbox-linux-x86_64.tar.gz -C "$check_dir"
+          # 同版静态页：包内客户端就是这一版构建出来的那份（含官方语音端点）。
+          uv run --no-project scripts/build-linux-release.py \
+            --verify-frontend-dist "$check_dir/frontend/dist" \
+            --tag "$GITHUB_REF_NAME" \
+            --build-id "$SANDBOX_BUILD"
           cd "$check_dir/apps"
           uv sync --frozen --no-dev --no-editable --all-packages
-          .venv/bin/python -c "import sandbox_platform, sandbox_console"
+          # 后端与其运行时依赖（含语音依赖：语音模块连同它的 HTTP 栈）都要能导入。
+          .venv/bin/python - <<'PY'
+          import importlib
+          import pkgutil
+
+          import sandbox_platform
+          import sandbox_console
+
+          names = [
+              module.name
+              for module in pkgutil.walk_packages(
+                  sandbox_console.__path__, sandbox_console.__name__ + "."
+              )
+              if not module.name.endswith(".__main__")
+          ]
+          for name in names:
+              importlib.import_module(name)
+          print(f"backend imports ok: {len(names)} sandbox_console modules")
+          PY
           cd "$GITHUB_WORKSPACE"
           TMPDIR="$pytest_tmp" uv run --no-project --with pytest pytest \
-            scripts/linux/tests \
-            scripts/tests/test_build_linux_release.py \
+            scripts/linux/tests scripts/tests \
             -m 'not root'
 
       - name: Upload Linux release assets artifact
@@ -212,15 +259,30 @@ jobs:
           name: web-frontend-dist
           path: apps/web/frontend/dist
 
+      - name: Setup uv
+        # v9.0.0
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+        with:
+          version: "0.11.29"
+          python-version: "3.12"
+
+      # 门禁：线上客户端用的就是这份已验收产物，不在这里重新合成另一份。
+      # 检查隐藏文件、体积、资源依赖、路径安全与私钥头，并核对它确实是本次
+      # tag 的同版产物（版本号 + 构建短哈希 + 语音端点）。
       - name: Verify downloaded frontend dist
         shell: bash
         run: |
+          set -euo pipefail
           test -s apps/web/frontend/dist/index.html
           test -n "$(find apps/web/frontend/dist -type f -print -quit)"
+          uv run --no-project scripts/build-linux-release.py \
+            --verify-frontend-dist apps/web/frontend/dist \
+            --tag "$GITHUB_REF_NAME" \
+            --build-id "$(git rev-parse --short=12 HEAD)"
 
       - name: Setup pnpm
         # v4.1.0
-        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
         with:
           version: 10.32.1
 

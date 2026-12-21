@@ -244,6 +244,45 @@ def opener_for(payload: dict[str, Any], status: int = 200):
     return _open
 
 
+class FakeIndexResponse:
+    """网页控制台入口的替身响应。"""
+
+    def __init__(self, body: str, status: int = 200) -> None:
+        self.status = status
+        self._body = body.encode("utf-8")
+
+    def read(self, *_args: object) -> bytes:
+        return self._body
+
+    def __enter__(self) -> "FakeIndexResponse":
+        return self
+
+    def __exit__(self, *args: object) -> bool:
+        return False
+
+
+#: 后端插入的托管标记（安装器按属性判定，不按整串字面量）。
+HOSTING_META = '<meta name="sandbox-hosting" content="self">'
+
+
+def index_opener_for(body: str = HOSTING_META, status: int = 200):
+    """入口探测替身：按请求路径返回固定响应。"""
+
+    def _open(request, timeout=None):  # noqa: ANN001 - 与 urllib 同形
+        return FakeIndexResponse(body, status)
+
+    return _open
+
+
+def not_found_index_opener():
+    """入口探测替身：一律 404（网页控制台关闭时的形态）。"""
+
+    def _open(request, timeout=None):  # noqa: ANN001 - 与 urllib 同形
+        return FakeIndexResponse("not found", 404)
+
+    return _open
+
+
 # ------------------------------------------------------------------- 夹具
 def make_package(root: Path, version: str = "0.7.0", build: str = "abc1234") -> Path:
     """构造一个最小的安装包（结构与真实发布物一致）。"""
@@ -260,6 +299,13 @@ def make_package(root: Path, version: str = "0.7.0", build: str = "abc1234") -> 
     (package / "apps" / "web" / "backend" / "pyproject.toml").write_text("[project]\nname='y'\n", encoding="utf-8")
     (package / "scripts" / "linux" / "install.py").write_text("#!/usr/bin/python3 -I\n", encoding="utf-8")
     (package / "scripts" / "linux" / "lifecycle.py").write_text("# module\n", encoding="utf-8")
+    # 网页控制台静态产物：与真实发布包一致（包根 frontend/dist/...）。
+    (package / "frontend" / "dist" / "assets").mkdir(parents=True, exist_ok=True)
+    (package / "frontend" / "dist" / "index.html").write_text(
+        "<!doctype html><html><head>" + HOSTING_META + "</head><body></body></html>\n",
+        encoding="utf-8",
+    )
+    (package / "frontend" / "dist" / "assets" / "app.js").write_text("console.log(1)\n", encoding="utf-8")
     return package
 
 
@@ -288,6 +334,7 @@ def make_installer(
         env={},
         package_root=payload,
         health_opener=opener_for({"status": "ok", "version": "0.7.0", "build": "abc1234"}),
+        index_opener=index_opener_for(),
     )
     installer._core = core  # 替换核心包实例模块，避免触碰真实宿主注册表
     installer.fake_core = core  # type: ignore[attr-defined]

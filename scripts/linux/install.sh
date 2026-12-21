@@ -4,7 +4,8 @@
 #
 # 用法：
 #   sudo bash install.sh [install|upgrade|rollback|uninstall] \
-#       [--version vX.Y.Z] [--host IP] [--port PORT] [--data-root PATH]
+#       [--version vX.Y.Z] [--host IP] [--port PORT] [--data-root PATH] \
+#       [--web-ui on|off]
 #
 # 安全口径（与 docs/prds/linux-installer.md 一致）：
 #   - 安装、升级、回退、卸载由部署者显式 sudo 执行；实例身份只取 sudo 部署者
@@ -86,6 +87,8 @@ usage() {
   --host IP          监听地址，默认 0.0.0.0
   --port PORT        监听端口，默认 28642
   --data-root PATH   数据根目录（绝对路径），默认由安装器按部署者身份决定
+  --web-ui on|off    网页控制台开关：on 随服务同端口自托管，off 只提供 API；
+                     首次安装默认 on，开关写进实例配置并跨升级/回退保留
   -h, --help         显示本帮助并退出
 
 说明:
@@ -186,6 +189,8 @@ VERSION_SET=0
 HOST=""
 PORT=""
 DATA_ROOT=""
+WEB_UI=""
+WEB_UI_SET=0
 ACTION=""
 
 parse_args() {
@@ -230,6 +235,16 @@ parse_args() {
         ;;
       --data-root=*)
         DATA_ROOT="${1#--data-root=}"
+        ;;
+      --web-ui)
+        [ "$#" -ge 2 ] || die "$EXIT_USAGE" "--web-ui 需要参数"
+        WEB_UI="$2"
+        WEB_UI_SET=1
+        shift
+        ;;
+      --web-ui=*)
+        WEB_UI="${1#--web-ui=}"
+        WEB_UI_SET=1
         ;;
       -h | --help)
         usage
@@ -297,6 +312,12 @@ validate_options() {
   fi
   if [ "$MODE" = "rollback" ] && [ "$VERSION_SET" != 1 ]; then
     die "$EXIT_USAGE" "rollback 必须用 --version 指定要回退到的目标版本"
+  fi
+  if [ "$WEB_UI_SET" = 1 ]; then
+    case "$WEB_UI" in
+      on | off) ;;
+      *) die "$EXIT_USAGE" "网页控制台开关只接受 on 或 off: ${WEB_UI}" ;;
+    esac
   fi
 }
 
@@ -713,7 +734,7 @@ main() {
     VERSION="$RELEASE_TAG"
     log "目标版本: ${VERSION}（脚本内置版本）"
   fi
-  if [ "$MODE" = "uninstall" ] && { [ "$VERSION_SET" = 1 ] || [ -n "$HOST" ] || [ -n "$PORT" ] || [ -n "$DATA_ROOT" ]; }; then
+  if [ "$MODE" = "uninstall" ] && { [ "$VERSION_SET" = 1 ] || [ -n "$HOST" ] || [ -n "$PORT" ] || [ -n "$DATA_ROOT" ] || [ "$WEB_UI_SET" = 1 ]; }; then
     warn "uninstall 模式不使用版本与监听参数，已忽略"
   fi
   log "部署者 UID: ${SUDO_UID_VALUE}"
@@ -758,6 +779,7 @@ main() {
   [ -n "$HOST" ] && installer_args+=(--host "$HOST")
   [ -n "$PORT" ] && installer_args+=(--port "$PORT")
   [ -n "$DATA_ROOT" ] && installer_args+=(--data-root "$DATA_ROOT")
+  [ "$WEB_UI_SET" = 1 ] && installer_args+=(--web-ui "$WEB_UI")
   installer_args+=(--version "$VERSION")
 
   run_installer "$package_root" "${installer_args[@]}"

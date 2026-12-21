@@ -6,7 +6,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `install.sh` | 对外入口：参数解析、依赖预检、下载与 `SHA256SUMS` 校验、安全解包，调用包内 `install.py`。以 `sudo bash install.sh [install\|upgrade\|rollback\|uninstall] [--version vX.Y.Z] [--host IP] [--port PORT] [--data-root PATH]` 调用 |
+| `install.sh` | 对外入口：参数解析、依赖预检、下载与 `SHA256SUMS` 校验、安全解包，调用包内 `install.py`。以 `sudo bash install.sh [install\|upgrade\|rollback\|uninstall] [--version vX.Y.Z] [--host IP] [--port PORT] [--data-root PATH] [--web-ui on\|off]` 调用 |
 | `install.py` | 安装器命令行入口（`/usr/bin/python3 -I` 调用）：参数落地到 `Options`，调用 `lifecycle.Installer`，打印安装摘要 |
 | `lifecycle.py` | 生命周期编排：实例注册、版本目录、systemd 单元、sudoers 片段、令牌、配置与状态文件、升级 / 回退 / 卸载 |
 | `sysops.py` | 宿主操作封装（用户、systemd、容器、文件）：受限 helper 调用、路径与属主校验 |
@@ -22,7 +22,9 @@
 - **外部依赖只预检**：Docker、Rootless Docker、uv、systemd 等缺失项附官方链接，不代装；平台自身依赖由 `uv sync` 处理。
 - **参数口径**：`--port` 取值 1–65535（与核心包 `MIN_PORT`/`MAX_PORT` 一致）；服务以非 root 账号运行，低于 1024 的端口实际绑不上。`--host` 收字面 IP。`--data-root` 必须是非根绝对路径，其**父路径链要 root 所有且组/其他用户不可写**（核心包 `register_instance` 的 `_ensure_root_parent_chain` 会校验）。
 - **端口分配**：首次注册由核心包选定端口；端口被占用时回退到 1024–65535 扫描可用端口并持久化，重启后沿用。改端口走 `core.update_console_port`，注册表与 `config.json` 一起更新。
-- **配置持久化**：重跑 `install` 应用 `--host` / `--port` 时写回 `etc/config.json` 并同步更新实例注册表；**不要让使用者手改 `config.json`**，否则两者不一致。`--data-root` 只在首次安装时有效，之后固定，重跑传不同值直接被拒。
+- **同端口网页与纯 API**：从 `v0.7.0` 起，安装默认 `--web-ui on`，同一端口提供网页与 `/api`；`--web-ui off` 仅提供 API。开关写入 `etc/config.json`，重跑 install、upgrade 或 rollback 不带开关时沿用已有值；显式切换会重启服务，升级失败回退会恢复旧值。默认安装的同源页面可先只填本实例令牌，之后可在连接设置改连其它后端。
+- **配置持久化**：重跑 `install` 应用 `--host` / `--port` / `--web-ui` 时写回 `etc/config.json` 并同步更新实例注册表；**不要让使用者手改 `config.json`**，否则两者不一致。`--data-root` 只在首次安装时有效，之后固定，重跑传不同值直接被拒。
+- **语音与安全上下文**：自托管页面从同源 `/api/voice/stt`、`/api/voice/verify` 发请求，由当前实例后端代发至 Cloudflare 官方 API。页面切换到其他后端时语音停用，不发送语音密钥或令牌。语音需 HTTPS 或回环安全上下文；远程访问建议 HTTPS 反代或 SSH 端口转发。官方网页与 Windows 桌面继续使用 Worker。
 - **权限模型**：服务以独立低权限账号运行，不进宿主 Docker 组、不访问宿主 Docker 套接字；宿主 Docker 访问只经固定路径、不接受参数的受限 helper（`bin/sandbox-helper`），helper 本身是 root，因此**镜像枚举与宿主导出注入不需要服务账号有 Docker 组权限**。
 - **卸载保留数据**：停止本实例的沙箱与服务、删除 systemd 单元与 sudoers 片段，保留数据根、版本目录（程序版本）与沙箱账号的 rootless 守护进程数据，重装后可恢复配置、令牌与沙箱数据。
 

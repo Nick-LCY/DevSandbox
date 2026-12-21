@@ -3,12 +3,15 @@
 
 用法（仓库约定）::
 
-    uv run --no-project scripts/build-linux-release.py --tag v0.7.0 --output DIR
+    uv run --no-project scripts/build-linux-release.py \
+        --tag v0.7.0 \
+        --output DIR \
+        --frontend-dist DIR
 
 产出（写入 ``--output`` 目录，固定三个文件）::
 
     install.sh                        # Linux 安装脚本（从 scripts/linux/install.sh 原样复制）
-    devsandbox-linux-x86_64.tar.gz    # Linux 后端包（uv 工作区子集）
+    devsandbox-linux-x86_64.tar.gz    # Linux 后端包（uv 工作区子集 + 同版客户端）
     SHA256SUMS                       # 覆盖上面两个文件
 
 包内布局（无顶层前缀，只有普通文件与目录）::
@@ -24,14 +27,30 @@
     apps/web/backend/pyproject.toml
     apps/web/backend/src/**
     scripts/linux/*.py
+    frontend/dist/index.html   # 同版网页客户端（静态资源整体收录）
+    frontend/dist/assets/**
+
+客户端来源：``--frontend-dist`` 必须**显式**给出一个已经构建好的前端产物目录。
+脚本不构建前端，也不默认使用仓库里的 ``apps/web/frontend/dist``——那个目录
+可能残留着上一次构建的旧产物，混进发布包就是「客户端与后端不同版」。
+
+前端门禁检查入口和被引用资源、相对路径、体积、版本与构建短哈希；CI 由 Windows job 的
+Vite production build 生成产物。门禁不根据压缩排版或可能出现在合法内容中的 token 字符
+猜测产物有效性。
+
+
+只校验前端产物（发布链的门禁用，不产出任何文件）::
+
+    uv run --no-project scripts/build-linux-release.py \
+        --verify-frontend-dist DIR --tag v0.7.0 [--build-id HASH]
 
 白名单之外的文件（测试、缓存、构建产物、node_modules 等）一律不收录；
 ``__pycache__``、``*.pyc``、``.pytest_cache``、``.ruff_cache``、``*.egg-info``
 这类生成文件即使落在白名单目录内也被排除。
 
 版本门禁：构建前逐一核对仓库内的软件版本字段（Python 三份 pyproject、
-uv.lock 工作区条目、安装脚本 RELEASE_TAG），任一与 ``--tag`` 不一致即中止，
-不产出任何文件。
+uv.lock 工作区条目、前端 package.json、安装脚本 RELEASE_TAG），任一与
+``--tag`` 不一致即中止，不产出任何文件。
 """
 
 from __future__ import annotations
@@ -40,7 +59,9 @@ import argparse
 import gzip
 import hashlib
 import io
+import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -113,6 +134,55 @@ UV_LOCK_PACKAGES = (
     "sandbox-platform-core",
 )
 
+# ---------------------------------------------------------------- 前端产物
+
+#: 前端产物在发布包内的目录前缀（包根下是 frontend/dist/...）。
+FRONTEND_PACKAGE_DIR = "frontend/dist"
+
+#: 前端版本来源：前端 package.json 的 version 字段（发布时与 tag 同版本）。
+FRONTEND_VERSION_FILE = "apps/web/frontend/package.json"
+
+#: 前端官方语音端点配置：产物里必须带上这个地址，客户端语音功能才可用。
+FRONTEND_ENV_FILE = "apps/web/frontend/.env.production"
+FRONTEND_VOICE_ENV_KEY = "VITE_VOICE_ENDPOINT"
+
+#: 产物里必须存在的文件（相对产物根）。
+FRONTEND_REQUIRED_FILES = ("index.html",)
+
+#: 产物体积上限：单文件、总量与入口页（防止把不该进包的东西塞进来）。
+FRONTEND_MAX_FILE_BYTES = 64 * 1024 * 1024
+FRONTEND_MAX_TOTAL_BYTES = 256 * 1024 * 1024
+FRONTEND_MAX_INDEX_BYTES = 1024 * 1024
+FRONTEND_MIN_FILE_COUNT = 2
+
+#: 产物里不允许出现的目录名（无关目录）。
+FRONTEND_FORBIDDEN_DIRECTORIES = frozenset(
+    {"node_modules", "__pycache__", ".git", "coverage", ".vite"}
+)
+
+#: 产物里不允许出现的后缀（无关文件 / 源码泄漏）。
+FRONTEND_FORBIDDEN_SUFFIXES = (".map", ".pyc", ".pyo")
+
+#: 私钥头：发布产物里出现即中止（高信号，避免把密钥打进客户端）。
+FRONTEND_PRIVATE_KEY_MARKER = "-----BEGIN "
+
+#: 会被扫描文本内容的文件后缀（版本来源 / 构建短哈希 / 私钥头）。
+FRONTEND_TEXT_SUFFIXES = frozenset(
+    {".js", ".mjs", ".cjs", ".css", ".html", ".json", ".txt", ".svg", ".webmanifest"}
+)
+
+#: html 里引用的资源属性。
+HTML_REFERENCE_PATTERN = re.compile(
+    r"""(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+    re.IGNORECASE,
+)
+
+#: 样式表里引用的资源（url(...)）。
+CSS_URL_PATTERN = re.compile(
+    r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]+))\s*\)""",
+    re.IGNORECASE,
+)
+
 
 class BuildError(RuntimeError):
     """构建期错误：消息面向使用者，直接打印后退出。"""
@@ -179,6 +249,20 @@ def python_constant_version(text: str, constant: str, path_label: str) -> str:
     return match.group(1)
 
 
+def json_version(text: str, path_label: str) -> str:
+    """读取 JSON 文件顶层的 version 字段。"""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise BuildError(f"{path_label} 不是合法 JSON：{error}") from error
+    if not isinstance(data, dict):
+        raise BuildError(f"{path_label} 的顶层不是对象")
+    version = data.get("version")
+    if not isinstance(version, str) or not version.strip():
+        raise BuildError(f"{path_label} 没有 version 字段")
+    return version.strip()
+
+
 def install_script_tag(text: str) -> str:
     """读取安装脚本里唯一的 RELEASE_TAG。"""
     matches = re.findall(r"^RELEASE_TAG=(['\"])(v[^'\"\n]+)\1\s*$", text, re.MULTILINE)
@@ -220,6 +304,16 @@ def verify_versions(source_root: Path, tag: str) -> str:
             raise BuildError(
                 f"版本不一致：apps/uv.lock 的 {package_name} 版本是 {actual}，期望 {version}"
             )
+
+    # 前端客户端版本：与后端同版本发布，必须一起核对。
+    frontend_version = json_version(
+        read_text(source_root / FRONTEND_VERSION_FILE), FRONTEND_VERSION_FILE
+    )
+    if frontend_version != version:
+        raise BuildError(
+            f"版本不一致：{FRONTEND_VERSION_FILE} 的版本是 {frontend_version}，"
+            f"期望 {version}（tag {tag}）"
+        )
 
     script_text = read_text(source_root / INSTALL_SCRIPT_RELATIVE)
     actual_tag = install_script_tag(script_text)
@@ -304,6 +398,260 @@ def check_regular_files(entries: list[tuple[str, Path]]) -> None:
             raise BuildError(f"不接受符号链接：{relative_path}")
         if not absolute.is_file():
             raise BuildError(f"不是普通文件：{relative_path}")
+
+
+# ---------------------------------------------------------------- 前端产物
+
+
+def frontend_voice_endpoint(source_root: Path) -> str | None:
+    """读前端配置的官方语音端点；没有配置就返回 None（跳过该项检查）。"""
+    env_path = source_root / FRONTEND_ENV_FILE
+    if not env_path.is_file():
+        return None
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        if name.strip() != FRONTEND_VOICE_ENV_KEY:
+            continue
+        endpoint = value.strip().strip('"').strip("'")
+        return endpoint or None
+    return None
+
+
+def walk_frontend_files(dist_dir: Path) -> list[Path]:
+    """遍历产物目录里的文件（不跟随符号链接目录），返回文件与符号链接。"""
+    collected: list[Path] = []
+    pending = [dist_dir]
+    while pending:
+        current = pending.pop()
+        for entry in sorted(current.iterdir(), key=lambda item: item.name):
+            if entry.is_symlink():
+                collected.append(entry)
+                continue
+            if entry.is_dir():
+                pending.append(entry)
+                continue
+            if entry.is_file():
+                collected.append(entry)
+    return sorted(collected)
+
+
+def collect_frontend_entries(dist_dir: Path) -> tuple[list[tuple[str, Path]], list[str]]:
+    """收集要打进包的前端产物文件。
+
+    返回 ``(收录, 排除)``：收录是 (相对产物根的路径, 绝对路径) 列表，
+    排除是无关文件（隐藏文件、无关目录、源码映射、空文件）的相对路径。
+
+    正常流程里 :func:`verify_frontend_dist` 已经先拦下这些内容；这里是第二道防线，
+    保证「无关文件不进包」这条规则不依赖门禁的严格程度。
+    """
+    included: list[tuple[str, Path]] = []
+    excluded: list[str] = []
+
+    def walk(current: Path, prefix: str) -> None:
+        for entry in sorted(current.iterdir(), key=lambda item: item.name):
+            relative = f"{prefix}{entry.name}"
+            if entry.is_symlink():
+                excluded.append(relative)
+                continue
+            if entry.is_dir():
+                if entry.name.startswith(".") or entry.name in FRONTEND_FORBIDDEN_DIRECTORIES:
+                    excluded.append(relative + "/")
+                    continue
+                walk(entry, relative + "/")
+                continue
+            if not entry.is_file():
+                excluded.append(relative)
+                continue
+            if entry.name.startswith(".") or entry.suffix.lower() in FRONTEND_FORBIDDEN_SUFFIXES:
+                excluded.append(relative)
+                continue
+            if entry.stat().st_size == 0:
+                excluded.append(relative)
+                continue
+            included.append((relative, entry))
+
+    walk(dist_dir, "")
+    return sorted(included), sorted(excluded)
+
+
+def _frontend_text_files(files: list[tuple[str, Path]]) -> list[tuple[str, Path]]:
+    return [
+        (relative, path)
+        for relative, path in files
+        if path.suffix.lower() in FRONTEND_TEXT_SUFFIXES
+    ]
+
+
+def _find_literal(files: list[tuple[str, Path]], literal: str) -> bool:
+    """在文本产物里搜一个字面量（构建期注入的版本号 / 构建短哈希等）。"""
+    if not literal:
+        return False
+    pattern = re.compile(
+        r"(?<![0-9A-Za-z._])" + re.escape(literal) + r"(?![0-9A-Za-z._])"
+    )
+    for _relative, path in _frontend_text_files(files):
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if pattern.search(text):
+            return True
+    return False
+
+
+def _resolve_reference(base_relative: str, reference: str) -> str | None:
+    """把产物里的相对引用解析成产物内的相对路径；外链 / 锚点返回 None。"""
+    value = reference.strip()
+    if not value or value.startswith("#"):
+        return None
+    if value.startswith("//") or "://" in value or value.startswith("data:"):
+        return None
+    value = value.split("#", 1)[0].split("?", 1)[0]
+    if not value:
+        return None
+    base = posixpath.dirname(base_relative)
+    joined = posixpath.normpath(posixpath.join(base, value))
+    if joined.startswith("/") or joined == ".." or joined.startswith("../"):
+        return None
+    return joined
+
+
+def _check_frontend_dependencies(
+    dist_dir: Path, files: list[tuple[str, Path]]
+) -> None:
+    """产物里被引用的资源必须都在产物内（缺一个就是坏包）。"""
+    known = {relative for relative, _ in files}
+    references: list[tuple[str, str]] = []
+
+    for relative, path in files:
+        if path.suffix.lower() not in {".html", ".css"}:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if path.suffix.lower() == ".html":
+            for match in HTML_REFERENCE_PATTERN.finditer(text):
+                reference = match.group(1) if match.group(1) is not None else match.group(2)
+                references.append((relative, reference or ""))
+        else:
+            for match in CSS_URL_PATTERN.finditer(text):
+                reference = (
+                    match.group(1)
+                    if match.group(1) is not None
+                    else match.group(2) if match.group(2) is not None else match.group(3)
+                )
+                references.append((relative, reference or ""))
+
+    for base_relative, reference in references:
+        resolved = _resolve_reference(base_relative, reference)
+        if resolved is None:
+            continue
+        if resolved not in known:
+            raise BuildError(
+                f"前端产物缺少被引用的文件：{base_relative} → {reference}（解析为 {resolved}）"
+            )
+        if not (dist_dir / resolved).is_file():
+            raise BuildError(f"前端产物缺少被引用的文件：{resolved}")
+
+
+def _check_frontend_private_key(files: list[tuple[str, Path]]) -> None:
+    """产物里不得混入私钥。只认 PEM 头，避免把普通 token 文案误判为泄漏。"""
+    for relative, path in _frontend_text_files(files):
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if FRONTEND_PRIVATE_KEY_MARKER in text:
+            raise BuildError(f"前端产物里出现私钥头：{relative}")
+
+
+def verify_frontend_dist(
+    dist_dir: Path,
+    *,
+    version: str,
+    build_id: str = "",
+    source_root: Path | None = None,
+) -> list[tuple[str, Path]]:
+    """前端产物门禁：完整性 / 版本来源 / 依赖 / 路径 / 体积 / 私钥头 / 语音端点。
+
+    返回 (相对产物根的路径, 绝对路径) 列表（已排序）。
+    """
+    dist_dir = Path(dist_dir)
+    if dist_dir.is_symlink():
+        raise BuildError(f"前端产物目录不能是符号链接：{dist_dir}")
+    if not dist_dir.is_dir():
+        raise BuildError(f"前端产物目录不存在：{dist_dir}")
+
+    files: list[tuple[str, Path]] = []
+    for path in walk_frontend_files(dist_dir):
+        relative = path.relative_to(dist_dir)
+        relative_posix = relative.as_posix()
+        if path.is_symlink():
+            raise BuildError(f"前端产物里不接受符号链接：{relative_posix}")
+        for part in relative.parts:
+            if part.startswith("."):
+                raise BuildError(f"前端产物里出现隐藏文件：{relative_posix}")
+            if part in FRONTEND_FORBIDDEN_DIRECTORIES:
+                raise BuildError(f"前端产物里出现无关目录：{relative_posix}")
+        if relative.suffix.lower() in FRONTEND_FORBIDDEN_SUFFIXES:
+            raise BuildError(f"前端产物里出现无关文件（源码映射等）：{relative_posix}")
+        if any(ord(character) < 32 for character in relative_posix):
+            raise BuildError(f"前端产物里的路径含控制字符：{relative_posix!r}")
+        if path.stat().st_size == 0:
+            raise BuildError(f"前端产物里出现空文件：{relative_posix}")
+        files.append((relative_posix, path))
+
+    known = {relative for relative, _ in files}
+    for required in FRONTEND_REQUIRED_FILES:
+        if required not in known:
+            raise BuildError(f"前端产物缺少必需文件：{required}")
+    if len(files) < FRONTEND_MIN_FILE_COUNT:
+        raise BuildError(f"前端产物文件过少：{len(files)} 个")
+
+    total_bytes = 0
+    for relative, path in files:
+        size = path.stat().st_size
+        if size > FRONTEND_MAX_FILE_BYTES:
+            raise BuildError(f"前端产物单文件过大：{relative}（{size} 字节）")
+        total_bytes += size
+    if total_bytes > FRONTEND_MAX_TOTAL_BYTES:
+        raise BuildError(f"前端产物体积过大：{total_bytes} 字节")
+    index_size = (dist_dir / FRONTEND_REQUIRED_FILES[0]).stat().st_size
+    if index_size == 0:
+        raise BuildError("前端产物的 index.html 是空文件")
+    if index_size > FRONTEND_MAX_INDEX_BYTES:
+        raise BuildError(f"前端产物的 index.html 过大：{index_size} 字节")
+
+    _check_frontend_dependencies(dist_dir, files)
+    _check_frontend_private_key(files)
+
+    # 版本来源：客户端必须与后端同版本、同一次构建。
+    if source_root is not None:
+        frontend_version = json_version(
+            read_text(source_root / FRONTEND_VERSION_FILE), FRONTEND_VERSION_FILE
+        )
+        if frontend_version != version:
+            raise BuildError(
+                f"版本不一致：{FRONTEND_VERSION_FILE} 的版本是 {frontend_version}，期望 {version}"
+            )
+    if not _find_literal(files, version):
+        raise BuildError(
+            f"前端产物里找不到版本号 {version}：这份产物不是这一版构建出来的"
+        )
+    if build_id and build_id != "dev" and not _find_literal(files, build_id):
+        raise BuildError(
+            f"前端产物里找不到构建短哈希 {build_id}：这份产物不是这一次构建出来的"
+        )
+    if source_root is not None:
+        endpoint = frontend_voice_endpoint(source_root)
+        if endpoint and not _find_literal(files, endpoint):
+            raise BuildError(f"前端产物里找不到官方语音端点：{endpoint}（语音依赖缺失）")
+
+    return files
 
 
 # ---------------------------------------------------------------- 归档
@@ -402,6 +750,9 @@ def write_tarball(
 def verify_tarball(output_path: Path, entries: list[tuple[str, Path]], version: str) -> None:
     """自检：包内无顶层前缀，只含普通文件与目录，必需文件齐全。"""
     expected = {relative_path for relative_path, _ in entries} | {"VERSION", "BUILD"}
+    frontend_index = f"{FRONTEND_PACKAGE_DIR}/{FRONTEND_REQUIRED_FILES[0]}"
+    if frontend_index not in expected:
+        raise BuildError(f"包内缺少客户端入口：{frontend_index}")
     with tarfile.open(output_path, mode="r:gz") as archive:
         names = archive.getnames()
         for member in archive.getmembers():
@@ -450,8 +801,18 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         prog="build-linux-release.py",
         description="构建 Linux 发布物（install.sh / devsandbox-linux-x86_64.tar.gz / SHA256SUMS）。",
     )
-    parser.add_argument("--tag", required=True, help="发布 tag，形如 v0.7.0")
-    parser.add_argument("--output", required=True, help="发布目录，产出三个文件")
+    parser.add_argument("--tag", default=None, help="发布 tag，形如 v0.7.0（缺省取环境变量 GITHUB_REF_NAME）")
+    parser.add_argument("--output", default=None, help="发布目录，产出三个文件")
+    parser.add_argument(
+        "--frontend-dist",
+        default=None,
+        help="前端产物目录（必须显式给出：防止误用仓库里残留的旧产物）",
+    )
+    parser.add_argument(
+        "--verify-frontend-dist",
+        default=None,
+        help="只校验前端产物目录（发布链门禁用），不产出任何文件",
+    )
     parser.add_argument(
         "--source-root",
         default=None,
@@ -470,12 +831,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def run(argv: list[str]) -> int:
-    args = parse_args(argv)
-
-    if not TAG_PATTERN.match(args.tag):
-        raise BuildError(f"tag 必须形如 vX.Y.Z：{args.tag}")
-
+def resolve_source_root(args: argparse.Namespace) -> Path:
     source_root = (
         Path(args.source_root).resolve()
         if args.source_root
@@ -483,24 +839,99 @@ def run(argv: list[str]) -> int:
     )
     if not source_root.is_dir():
         raise BuildError(f"源码根目录不存在：{source_root}")
+    return source_root
 
-    version = verify_versions(source_root, args.tag)
-    log(f"版本门禁通过：{args.tag} 与仓库内软件版本字段一致")
+
+def resolve_tag(args: argparse.Namespace) -> str:
+    tag = args.tag or os.environ.get("GITHUB_REF_NAME", "").strip()
+    if not tag:
+        raise BuildError("必须给出 --tag（或设置环境变量 GITHUB_REF_NAME）")
+    if not TAG_PATTERN.match(tag):
+        raise BuildError(f"tag 必须形如 vX.Y.Z：{tag}")
+    return tag
+
+
+def run_verify_frontend_only(args: argparse.Namespace) -> int:
+    """只校验前端产物：发布链的门禁（不构建、不产出文件）。"""
+    tag = resolve_tag(args)
+    source_root = resolve_source_root(args)
+    version = tag[1:]
+    build_id = args.build_id or os.environ.get("SANDBOX_BUILD", "").strip()
+
+    dist_dir = Path(args.verify_frontend_dist).resolve()
+    files = verify_frontend_dist(
+        dist_dir,
+        version=version,
+        build_id=build_id,
+        source_root=source_root,
+    )
+    total_bytes = sum(path.stat().st_size for _relative, path in files)
+    log(
+        f"前端产物门禁通过：{len(files)} 个文件，{total_bytes} 字节，"
+        f"版本 {version}，构建 {build_id or '(未提供)'}"
+    )
+    return 0
+
+
+def run(argv: list[str]) -> int:
+    args = parse_args(argv)
+
+    if args.verify_frontend_dist:
+        return run_verify_frontend_only(args)
+
+    tag = resolve_tag(args)
+    if not args.output:
+        raise BuildError("必须给出 --output（发布目录）")
+    if not args.frontend_dist:
+        raise BuildError(
+            "必须给出 --frontend-dist（前端产物目录）："
+            "客户端必须与后端同版，不能默认使用仓库里残留的旧产物"
+        )
+
+    source_root = resolve_source_root(args)
+
+    version = verify_versions(source_root, tag)
+    log(f"版本门禁通过：{tag} 与仓库内软件版本字段一致")
 
     entries = collect_files(source_root)
     check_regular_files(entries)
     log(f"白名单收集完成：{len(entries)} 个文件")
 
-    if args.check_only:
-        log("check-only 模式：不产出文件")
-        return 0
-
+    dist_dir = Path(args.frontend_dist).resolve()
     build_id = args.build_id
     if build_id is None:
         build_id, timestamp = resolve_build_metadata(source_root)
     else:
         env_epoch = os.environ.get("SOURCE_DATE_EPOCH")
         timestamp = int(env_epoch) if env_epoch else 0
+
+    frontend_files = verify_frontend_dist(
+        dist_dir,
+        version=version,
+        build_id=build_id,
+        source_root=source_root,
+    )
+    frontend_entries, excluded = collect_frontend_entries(dist_dir)
+    if excluded:
+        log(f"前端产物排除 {len(excluded)} 个无关文件：{excluded[:10]}")
+    frontend_entries = [
+        (relative, path)
+        for relative, path in frontend_entries
+        if relative in {name for name, _ in frontend_files}
+    ]
+    entries = entries + [
+        (f"{FRONTEND_PACKAGE_DIR}/{relative}", path) for relative, path in frontend_entries
+    ]
+    check_regular_files(entries)
+    total_bytes = sum(path.stat().st_size for _relative, path in frontend_entries)
+    log(
+        f"客户端收录完成：{len(frontend_entries)} 个文件，{total_bytes} 字节，"
+        f"版本 {version}，构建 {build_id}"
+    )
+
+    if args.check_only:
+        log("check-only 模式：不产出文件")
+        return 0
 
     output_dir = Path(args.output).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)

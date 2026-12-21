@@ -121,6 +121,10 @@ class Host:
     def copy_tree(self, source: Path, target: Path, *, ignore: Iterable[str] = ()) -> None:
         raise NotImplementedError
 
+    def copy_readonly_tree(self, source: Path, target: Path) -> None:
+        """复制静态资源树：只接受普通文件与目录，落盘即只读。"""
+        raise NotImplementedError
+
     def chmod(self, path: Path, mode: int) -> None:
         raise NotImplementedError
 
@@ -284,7 +288,31 @@ class SystemHost:
             path.unlink(missing_ok=True)
             return
         if path.is_dir():
+            # 只读目录（0555）里的文件删不掉：不先补写权限，回滚会把半成品
+            # （比如网页控制台产物）留在原地。
+            self._make_removable(path)
             shutil.rmtree(path, ignore_errors=True)
+            return
+        path.unlink(missing_ok=True)
+
+    def _make_removable(self, path: Path) -> None:
+        """给目录树补上写权限（尽力而为）：只读树删不干净。"""
+        for current, dirnames, _filenames in os.walk(path, topdown=True, followlinks=False):
+            current_path = Path(current)
+            try:
+                mode = stat.S_IMODE(current_path.lstat().st_mode)
+                os.chmod(current_path, mode | 0o700, follow_symlinks=False)
+            except OSError:
+                continue
+            for name in dirnames:
+                item = current_path / name
+                if item.is_symlink():
+                    continue
+                try:
+                    mode = stat.S_IMODE(item.lstat().st_mode)
+                    os.chmod(item, mode | 0o700, follow_symlinks=False)
+                except OSError:
+                    continue
 
     def copy_file(self, source: Path, target: Path, mode: int = 0o644) -> None:
         _validate_write_target(target)
@@ -313,6 +341,57 @@ class SystemHost:
             ignore=shutil.ignore_patterns(*ignore) if ignore else None,
             symlinks=False,
         )
+
+    def copy_readonly_tree(self, source: Path, target: Path) -> None:
+        """复制静态资源树（网页控制台产物）：只读落地，拒绝穿透。
+
+        - **不认符号链接**：静态产物会被服务端直接回给浏览器，任何指向树外
+          的链接都等于把宿主文件内容开放出去；
+        - **不认特殊文件**：设备、FIFO、套接字一律拒绝；
+        - **落盘即只读**：目录 0555、文件 0444，服务账号只能读与穿越，
+          改不动内容；属主沿用创建者（root）。
+        """
+        source = Path(source)
+        target = Path(target)
+        if source.is_symlink() or not source.is_dir():
+            raise HostError(f"静态资源源目录不可信：{source}")
+        if target.exists() or target.is_symlink():
+            self.remove(target)
+        target.mkdir(parents=True, mode=0o755)
+        self._copy_readonly_tree(source, target)
+        os.chmod(target, 0o555, follow_symlinks=False)
+
+    def _copy_readonly_tree(self, source: Path, target: Path) -> None:
+        with os.scandir(source) as entries:
+            for entry in sorted(entries, key=lambda item: item.name):
+                item = Path(entry.path)
+                if entry.is_symlink():
+                    raise HostError(f"静态资源里不接受符号链接：{item}")
+                if entry.is_dir(follow_symlinks=False):
+                    child = target / entry.name
+                    child.mkdir(mode=0o755)
+                    self._copy_readonly_tree(item, child)
+                    os.chmod(child, 0o555, follow_symlinks=False)
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    raise HostError(f"静态资源里不接受特殊文件：{item}")
+                data = item.read_bytes()
+                child_path = target / entry.name
+                descriptor = os.open(
+                    child_path,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o444,
+                )
+                try:
+                    stream = os.fdopen(descriptor, "wb")
+                except BaseException:
+                    os.close(descriptor)
+                    raise
+                with stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(child_path, 0o444, follow_symlinks=False)
 
     def chmod(self, path: Path, mode: int) -> None:
         info = path.lstat()
