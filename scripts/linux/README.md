@@ -17,7 +17,7 @@
 ## 关键口径
 
 - **实例身份只取 `SUDO_UID`**（执行 sudo 的那个普通用户）；直接以 root 跑会被拒绝。实例目录按 UID 分片：`/opt/sandbox-platform/<uid>`。
-- **下载固定到具体 tag**：`https://github.com/Nick-LCY/DevSandbox/releases/download/<tag>/{install.sh,devsandbox-linux-x86_64.tar.gz,SHA256SUMS}`；`RELEASE_TAG` 是安装脚本里唯一的版本行，必须与发布 tag 一致（发布门禁见 `scripts/verify-release-version.mjs`）。
+- **下载固定到具体 tag**：`https://github.com/Nick-LCY/DevSandbox/releases/download/<tag>/{install.sh,devsandbox-linux-x86_64.tar.gz,SHA256SUMS}`；`RELEASE_TAG` 是安装脚本里唯一的版本行，必须与发布 tag 一致（发布门禁见 `scripts/verify-release-version.mjs`）。v0.7.0 已于 2026-12-21 发布（tag `5bb8e77`，Actions run `50783270375`）；其公开 Release 资产可匿名下载。发布与验收细节见 `docs/conventions/release-process.md` 和 `docs/tasks/linux-installer/RESULTS.md`。
 - **校验后再落地**：按同 tag 的 `SHA256SUMS` 校验后端包，不通过即中止且不写入任何实例文件；解包只接受普通文件与目录。`SHA256SUMS` 同时覆盖 `install.sh` 与发布包，但安装器**只强制校验发布包那一行**。
 - **外部依赖只预检**：Docker、Rootless Docker、uv、systemd 等缺失项附官方链接，不代装；平台自身依赖由 `uv sync` 处理。
 - **参数口径**：`--port` 取值 1–65535（与核心包 `MIN_PORT`/`MAX_PORT` 一致）；服务以非 root 账号运行，低于 1024 的端口实际绑不上。`--host` 收字面 IP。`--data-root` 必须是非根绝对路径，其**父路径链要 root 所有且组/其他用户不可写**（核心包 `register_instance` 的 `_ensure_root_parent_chain` 会校验）。

@@ -20,7 +20,7 @@ status: done
 
 ## 进展
 
-统一 dist 与后端注入 meta 已实现并验收；入口 meta、缓存头及自托管入口 Playwright 证据见 [[tasks/linux-installer/RESULTS.md#自托管接入|自托管接入]]。真实 tag / Release 待执行。
+统一 dist 与后端注入 meta 已实现并验收；入口 meta、缓存头及自托管入口 Playwright 证据见 [[tasks/linux-installer/RESULTS.md#自托管接入|自托管接入]]。已随 v0.7.0 发布。
 
 ## 依赖
 

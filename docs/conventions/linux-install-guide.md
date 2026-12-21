@@ -2,7 +2,7 @@
 
 > 面向外部使用者。配套实现见仓库 `scripts/linux/`（安装脚本与安装器），发布口径见 [[conventions/release-process.md|发布流程约定]]。
 >
-> 从 v0.7.0 起 Linux 安装器默认同端口提供网页与 API；该版本尚在准备中，未推送 tag、未创建 Release，安装资产暂不可下载。
+> **v0.7.0 已于 2026-12-21 发布**，Linux 安装资产可从 [GitHub Release](https://github.com/Nick-LCY/DevSandbox/releases/tag/v0.7.0) 下载。安装器默认同端口提供网页与 API。
 
 ## 1. 安装前提
 
@@ -33,12 +33,12 @@ Rootless Docker 工具装好即可，**不需要你自己跑 rootless 守护进�
 
 ## 2. 下载安装脚本
 
-安装脚本只支持从公开 GitHub Release **匿名下载**，不支持私有仓库凭据或 `Authorization` 头。本文描述的版本尚未发布，资产路径目前不可用。正式发布后，下载（把 `vX.Y.Z` 换成目标版本号）：
+安装脚本只支持从公开 GitHub Release **匿名下载**，不支持私有仓库凭据或 `Authorization` 头。v0.7.0 已于 2026-12-21 发布，下载脚本：
 
 ```bash
 # 固定版本（推荐：版本确定）
 curl -fL -o install.sh \
-  https://github.com/Nick-LCY/DevSandbox/releases/download/vX.Y.Z/install.sh
+  https://github.com/Nick-LCY/DevSandbox/releases/download/v0.7.0/install.sh
 
 ```
 
@@ -62,7 +62,7 @@ sudo bash install.sh install
 | 项 | 默认值 |
 |---|---|
 | 监听地址 | `0.0.0.0`（所有网卡） |
-| 监听端口 | `28642`；被占用时安装阶段改用可用端口并持久化，重启后继续沿用 |
+| 监听端口 | `28642`；被占用时安装阶段改用可用端口并持久化，重启后继续沿用。本次冲突验收自动选到 `1024`，使用时以安装输出中的实际端口为准 |
 | 数据根 | `/var/lib/sandbox-platform/$(id -u)` |
 | 实例目录 | `/opt/sandbox-platform/$(id -u)` |
 | 目标版本 | 安装脚本内置的版本（与该脚本所属发布一致） |
@@ -78,9 +78,9 @@ sudo bash install.sh install --host 127.0.0.1 --port 28642 --data-root /srv/sand
 
 | 参数 | 说明 |
 |---|---|
-| `--version vX.Y.Z` | 目标版本；不带则用脚本内置版本。安装脚本按该版本去下载对应 tag 的 Release 资产 |
+| `--version vX.Y.Z` | 目标版本；不带则用脚本内置版本（v0.7.0）。安装脚本按该版本去下载对应 tag 的 Release 资产 |
 | `--host IP` | 监听地址（字面 IP，IPv4/IPv6 均可） |
-| `--port PORT` | 监听端口，取值范围 **1–65535**（与核心包的端口校验口径一致）。**但服务以非 root 账号运行，低于 1024 的端口绑不上，实际请用 ≥1024** |
+| `--port PORT` | 监听端口，取值范围 **1–65535**（与核心包的端口校验口径一致）。**但服务以非 root 账号运行，低于 1024 的端口绑不上，实际请用 ≥1024**。本次端口冲突验收自动选到 1024，遇到冲突请按安装输出确认实际端口 |
 | `--data-root PATH` | 数据根（非根绝对路径，不含 `..`）。仅首次安装设置；父路径链须 root 所有且组/其他用户不可写 |
 | `--web-ui on|off` | 从 v0.7.0 起可用；默认 `on`，同端口提供网页与 API；`off` 为纯 API 形态 |
 
@@ -113,9 +113,9 @@ sudo cat /var/lib/sandbox-platform/$(id -u)/console/console-token.json
 
 ## 5. 连接网页控制台
 
-从 v0.7.0 起，Linux 默认同端口提供网页与 API。打开实例地址后，首次只需填本实例访问令牌；可在连接设置里改连其他后端。显式使用 `--web-ui off` 时服务只提供 API，需另行提供网页前端。
+v0.7.0 已于 2026-12-21 发布。Linux 默认同端口提供网页与 API（`--web-ui on|off`，默认 `on`）。打开实例地址后，首屏同源连接只需填本实例访问令牌；可在连接设置里改连其他后端。显式使用 `--web-ui off` 时服务只提供 API，需另行提供网页前端。
 
-自托管 BYOK 语音由本实例后端通过同源 `/api/voice/stt` 与 `/api/voice/verify` 代发至 Cloudflare 官方 API。连接改为其他后端时语音停用，不会把密钥或平台令牌发送给其他实例。语音需要安全上下文（HTTPS 或回环地址）。远程访问建议使用 HTTPS 反向代理或 SSH 端口转发。
+自托管语音请求由本实例后端通过同源 `/api/voice/stt` 与 `/api/voice/verify` 认证并转发至 Cloudflare 官方 API；连接改为其他后端时语音停用，不会把密钥或平台令牌发送给其他实例。官方网页和 Windows 桌面端的现有 Worker 语音路径保持不变。语音需要安全上下文（HTTPS 或回环地址）。远程访问建议使用 HTTPS 反向代理或 SSH 端口转发。
 
 
 1. **自备 HTTPS 反向代理（推荐）**：在控制台主机上用 Caddy / nginx 终止 TLS，再转发到控制台端口，控制台里填 `https://console.example.com`。代理要支持 WebSocket 升级（终端走 `wss://`）。nginx 示例：
@@ -182,7 +182,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:28642/api/health
 | 现象 | 结论与处理 |
 |---|---|
 | 预检报某项缺失 | 按输出的官方链接自行安装后重跑；安装器不代装 |
-| 下载返回 404 | 该版本没有 Linux 安装资产（该版本尚未发布），或仓库不公开、匿名下载被拒 |
+| 下载返回 404 | v0.7.0 已于 2026-12-21 发布；确认 URL 使用存在 Linux 资产的 tag，且仓库公开、匿名下载可用 |
 | 校验失败 | 下载损坏，重新下载后再试；校验不过时不会写入任何实例文件 |
 | 端口被占用 | 安装器会改用可用端口并打印实际端口；想固定端口就用 `--port` |
 | 服务起不来，日志报端口绑定失败 | 端口低于 1024：服务以非 root 账号运行，绑不了特权端口，换 ≥1024 的端口重跑安装命令 |
@@ -232,7 +232,7 @@ sudo bash install.sh install --version vX.Y.Z
 - 令牌只交付初始令牌，轮换不归安装器。
 - 终端会话不跨服务重启持久化。
 - 没有内置 SSH 隧道，也没有网络穿透。
-- 安装、升级、回退、卸载与重装恢复已在 **Ubuntu 24.04.5 隔离 VM** 验收。v0.7.0 尚未发布；Windows 打包与真实 Release 尚待发布链验证。详见 [[tasks/linux-installer/RESULTS.md|验收留档]]。
+- 已在 **Ubuntu 24.04.5 隔离 VM** 使用 v0.7.0 真实 Release 资产完成安装、升级、回退、卸载与重装恢复验收；**物理宿主重启未验**。Windows 包仅 CI 构建成功，未在 Windows 真机安装。详见 [[tasks/linux-installer/RESULTS.md|验收留档]]。
 - 宿主镜像代理只监听回环地址，没有本地客户端认证。
 - 未自动配置 HTTPS/反代；自托管语音依赖安全上下文，HTTP 仅回环可用。
 

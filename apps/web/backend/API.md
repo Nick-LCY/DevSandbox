@@ -646,7 +646,7 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 | 前缀 | `/api` |
 | 启动入口 | `uv run --project apps/web/backend python -m sandbox_console` |
 | 监听地址 | 默认 `127.0.0.1:8000`，用 `SANDBOX_CONSOLE_HOST` / `SANDBOX_CONSOLE_PORT` 覆盖；非回环地址启动时打醒目告警（口径：**已启用令牌认证**，但令牌是单一凭据） |
-| 前端托管 | 开发默认未设置 `SANDBOX_CONSOLE_DIST`，纯 API（`/` 返回 404）；安装器启用网页时设置该变量，同一端口提供静态前端与 `/api`。前端产物在入口页注入自托管标记，不注入凭据 |
+| 前端托管 | 开发默认未设置 `SANDBOX_CONSOLE_DIST`，纯 API（`/` 返回 404）；安装器启用网页时设置该变量，同一端口提供静态前端与 `/api`。v0.7.0 已于 2026-12-21 发布；Linux 安装默认 `--web-ui on`，支持 `--web-ui on|off`。前端产物在入口页注入自托管标记，不注入凭据 |
 
 | 接口文档 | `/docs` 与 `/openapi.json` **默认关闭**；用 `SANDBOX_CONSOLE_DOCS=1` 显式开启（接口清单不外泄）。**开启后 `/docs` 与 `/openapi.json` 不受令牌保护**（中间件只拦 `/api` 前缀），仅限本机排查时临时开启，排查完关掉 |
 | 错误响应体 | 统一 `{"detail": "中文消息"}`；400 / 404 / 409 保留平台异常原文，500 只给固定文案（原文只进日志） |

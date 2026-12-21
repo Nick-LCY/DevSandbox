@@ -1,6 +1,6 @@
 ---
 prd: prds/linux-installer.md
-status: doing
+status: done
 ---
 # 任务：验收与文档收口
 
@@ -22,7 +22,8 @@ status: doing
 - [x] VM 的最终清理核对已完成并单独记录：临时 VM 已关机删除，临时 SSH 密钥与镜像已删，测试账号及子 UID / GID 映射已清理；本机主进程 PID 未变。
 - [x] 边界复验补做 5 项：首次服务写目录后故障保留绑定与数据且重试成功、重复同版同配置不重启、改端口与监听地址时 IPv4 / IPv6 实际切换、重装请求端口冲突保留原端口并告警、卸载时非本实例代理不停。
 - [x] 旧 root 套件在**隔离 Ubuntu 24.04.5 KVM** 显式重跑：**15 通过 / 14 失败**；失败均为旧文件注入 / 刷新夹具未绑定 `deployer_uid` 被拒，**未放宽权限**，**不代表真实生产绑定路径**，明确记为**技术债**、**不记全绿**。
-- [x] PRD 验收标准逐条核销，每条挂证据；未核销项已标明原因（真实 tag、Windows 打包与真实后端连接）。
+- [x] PRD 验收标准逐条核销，每条挂证据；未核销项已标明原因（Windows 真机安装与线上浏览器后端连接未验证）。
+- [x] v0.7.0 正式发布完成：真实 GitHub Release 资产的下载与校验已由隔离 VM 全新安装通过；发布 run、资产核对与线上页面检查已记录。
 - [x] 对外文档覆盖安装、升级、回退、卸载、重装恢复、依赖预检与已知限制：[[conventions/linux-install-guide.md|Linux 安装与运维指南]]。
 - [x] 同步 [[current-state.md|当前状态]]、[[tasks/README.md|任务清单]]、[[prds/README.md|PRD 索引]]。
 - [x] 留档写入本任务集的 `RESULTS.md`：门禁数字、验证环境、清理核对、未覆盖范围与已知限制。
@@ -30,11 +31,11 @@ status: doing
 ## 依赖
 
 - 依赖任务 01～07；本任务是收口任务。
-- 未实际执行的验证不得记为通过；未推送真实 tag 的发布不得记为已发布。
+- 未实际执行的验证不得记为通过；发布结论以真实 tag 触发 run 与真实资产核对为准。
 
 ## 进展
 
-**doing（本轮补记：实现与验收完成，发布待执行）**
+**done（2026-12-21：v0.7.0 已发布并完成文档收口）**
 
-- 安装器全链路、隔离 VM 清理、同包前端、`--frontend-dist` 与自托管入口验收完成；结果见 [[tasks/linux-installer/RESULTS.md|安装器留档]]。
-- 真实 tag / Release、Windows runner 打包验证与线上网页连接真实后端未做；本任务保持 `doing`。
+- Linux 安装器与自托管隔离 VM 验收完成；真实 GitHub Release 的下载、校验与全新安装通过。结果见 [[tasks/linux-installer/RESULTS.md|安装器留档]]。
+- Windows 包仅 CI 构建成功，未在 Windows 真机安装；线上浏览器只加载页面，未连接后端。

@@ -12,17 +12,17 @@
 
 ### Linux 安装（Ubuntu x86_64）
 
-> **发布状态：Linux 安装器随首个包含 Linux 安装资产的正式版本一起提供，该版本尚未发布。** 在它发布之前，下面的下载会返回 404，这是预期结果。
+> **v0.7.0 已于 2026-12-21 发布**，Linux 安装资产可从 GitHub Release 下载。自托管入口：在实例地址打开同端口网页，首屏填本实例令牌即可。
 
 ```bash
-# 1) 下载安装脚本（正式发布后使用固定版本 URL；仅支持匿名下载）
-curl -fL -o install.sh https://github.com/Nick-LCY/DevSandbox/releases/download/vX.Y.Z/install.sh
+# 1) 下载安装脚本（仅支持匿名下载）
+curl -fL -o install.sh https://github.com/Nick-LCY/DevSandbox/releases/download/v0.7.0/install.sh
 
 # 2) 安装（需要 sudo；实例身份取执行 sudo 的那个普通用户）
 sudo bash install.sh install
 ```
 
-> 安装脚本只支持从公开 Release 匿名下载，不支持私有仓库凭据或 `Authorization` 头。Linux 安装资产尚未发布，当前下载地址暂不可用。
+> 安装脚本只支持从公开 Release 匿名下载，不支持私有仓库凭据或 `Authorization` 头。v0.7.0 已于 2026-12-21 发布，以上是固定版本下载地址。
 
 安装器会先做一次依赖预检（Docker、Rootless Docker、uv 等，缺失项附官方链接，不代装），再下载、校验、部署并启动服务，最后打印控制台地址与查看令牌的命令。
 
@@ -30,7 +30,7 @@ sudo bash install.sh install
 
 要点：
 
-- 默认监听 `0.0.0.0:28642`，端口被占用时自动改用可用端口并持久化（服务以非 root 账号运行，端口需 ≥1024）。
+- 默认监听 `0.0.0.0:28642`；端口冲突时自动选可用端口并持久化，本次验收到的替代端口为 `1024`，使用时请以安装输出和配置为准。
 - 从 v0.7.0 起默认同端口自托管网页；`--web-ui off` 切为纯 API，开关持久化，显式切换重启服务。
 - 访问令牌只落盘不打印，查看命令：`sudo cat /var/lib/sandbox-platform/$(id -u)/console/console-token.json`。
 - 服务以独立的低权限账号运行，不进宿主 Docker 组（镜像枚举走受限 helper），不下发宽泛免密 sudo。
@@ -38,7 +38,7 @@ sudo bash install.sh install
 
 ### 连接网页控制台
 
-从 v0.7.0 起，Linux 安装默认在同一端口提供网页与 API。首次打开自托管页面只需填本实例访问令牌；之后可在连接设置改连其他后端。传给其他后端时，自托管语音会停用，不会发送语音密钥或令牌。
+从 v0.7.0 起，Linux 安装默认在同一端口提供网页与 API（`--web-ui on|off`，默认 `on`）。首次打开自托管页面只需填本实例访问令牌；之后可在连接设置改连其他后端。自托管语音由本实例后端走同源认证端点；切换到其他后端时语音停用，不发送语音密钥或令牌。
 
 语音需安全上下文（HTTPS 或回环地址）。远程访问建议使用 HTTPS 反向代理或 SSH 端口转发。HTTP 上令牌与终端内容均为明文，不要把端口暴露到公网。官方网页与 Windows 桌面端保持现有 Worker 语音路径。
 

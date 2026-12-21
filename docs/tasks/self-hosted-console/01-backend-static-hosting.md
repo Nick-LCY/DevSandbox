@@ -21,7 +21,7 @@ status: done
 
 ## 进展
 
-实现与测试完成。隔离 VM 验证默认同端口安装及 `--web-ui off/on`；发布尚未执行。证据见 [[tasks/linux-installer/RESULTS.md#自托管接入|自托管接入]]。
+实现与测试完成，已随 `v0.7.0` 正式发布。隔离 VM 验证默认同端口安装及 `--web-ui off/on`；证据见 [[tasks/linux-installer/RESULTS.md#自托管接入|自托管接入]]。
 
 ## 依赖
 

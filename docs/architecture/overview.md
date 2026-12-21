@@ -40,7 +40,7 @@
 
 口径要点：实例身份只取执行 sudo 的部署者 UID（按 UID 分片 `/opt/sandbox-platform/<uid>` 与 `/var/lib/sandbox-platform/<uid>`）；外部依赖（含系统级 uv）只预检不代装；平台自身 Python 依赖由 uv 装入实例虚拟环境；默认目标版本为安装脚本内置的固定版本；令牌只落盘不打印明文；`SHA256SUMS` 覆盖脚本与后端包两个摘要，安装器只强制校验后端包。详见 [[architecture/decisions/0033-Linux安装器采用脚本内置版本与只预检不代装口径.md|ADR 0033]] 与 [[conventions/linux-install-guide.md|Linux 安装与运维指南]]。
 
-该路径已在 Ubuntu 24.04.5 隔离 VM 完成首次安装、配置、预检、升级回退、卸载与重装恢复的实测，**但尚未发版**：真实 `v0.7.0` tag 与 Release 未推送，正式发布仍只有 `v0.6.0`。
+该路径已在 Ubuntu 24.04.5 隔离 VM 完成首次安装、配置、预检、升级回退、卸载与重装恢复的实测，并已随 `v0.7.0` 正式发布；真实 Release 资产下载与校验也在 VM 全新安装中通过。Windows 包仅 CI 构建成功，未在 Windows 真机安装。
 
 ## 运行链路
 

@@ -5,7 +5,7 @@
 > 依据：[[current-state.md|当前状态]]、[[architecture/decisions/0019-控制台前端托管到CloudflareWorkers.md|ADR 0019]]、[[architecture/decisions/0022-控制台语音输入采用构建期绝对端点与BYOK代发.md|ADR 0022]]、[[architecture/decisions/0033-Linux安装器采用脚本内置版本与只预检不代装口径.md|ADR 0033]]、[[prds/linux-installer.md|Linux 公开试用安装器 PRD]]。
 > 决策依据：[[architecture/decisions/0034-自托管形态采用同端口静态前端与纯API模式并存.md|ADR 0034]]、[[architecture/decisions/0035-自托管语音改走同源后端端点并直发Cloudflare官方API.md|ADR 0035]]。
 > 任务集见 [[tasks/self-hosted-console/README.md|任务集]]。
-> 状态：**实现与测试完成，发布待执行**。本轮自托管接入验收见 [[tasks/linux-installer/RESULTS.md#自托管接入|验收记录]]，v0.7.0 发布前门禁见 [[tasks/linux-installer/RESULTS.md#v070-发布前门禁|门禁记录]]；真实 tag / Release 尚未执行。
+> 状态：**已发布（2026-12-21）**。自托管接入验收见 [[tasks/linux-installer/RESULTS.md#自托管接入|验收记录]]，v0.7.0 发布前门禁见 [[tasks/linux-installer/RESULTS.md#v070-发布前门禁|门禁记录]]；线上网页已更新，但浏览器只加载页面，未连接后端。
 
 ## 背景
 
@@ -90,7 +90,7 @@
 
 ### 发布
 
-- [ ] v0.7.0 真实 tag / Release：**待执行**；Windows 包、Worker 产物与 Linux 资产尚未由真实 tag 产出。
+- [x] v0.7.0 真实 tag / Release 已完成（2026-12-21，Release 为 Latest）；Windows 包仅 CI 构建，未做 Windows 真机安装。
 - [x] 实现验收与任务状态已同步；最终发布结论仍以真实 tag 触发的 run 为准。
 
 

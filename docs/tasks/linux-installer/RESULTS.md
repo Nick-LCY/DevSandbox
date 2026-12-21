@@ -1,7 +1,7 @@
 # Linux 公开试用安装器留档
 
 > 任务集 [[tasks/linux-installer/README.md|Linux 公开试用安装器任务集]]，PRD 见 [[prds/linux-installer.md|Linux 公开试用安装器 PRD]]。
-> **状态：实现完成，未发版。** 仓库源码版本 `0.7.0`，**最新正式版为 `v0.6.0`**；真实 GitHub tag、Release 与 Windows 打包验证均未做。
+> **状态：已发布（2026-12-21）。** 仓库源码版本 `0.7.0`，GitHub Release `v0.7.0` 为 Latest；Linux 安装与自托管已用真实 Release 资产在隔离 VM 全新安装验收通过。Windows 包仅 CI 构建成功，未做真机安装。
 
 ## 结论摘要
 
@@ -9,8 +9,8 @@
 |---|---|
 | 实现 | 首次安装、配置、依赖预检、升级 / 回退、卸载 / 重装恢复、发布门禁、版本展示与兼容**均已实现** |
 | 验收 | **Ubuntu 24.04.5 隔离 VM** 完成安装全链路实测，并补做 5 项边界复验；此前 4 条端到端失败在等价环境下复验通过 |
-| 发布 | **未推送真实 tag、未创建 Release、未部署 Worker、未在 Windows runner 出包** |
-| 版本 | 源码 `0.7.0`；对外最新正式版为 `v0.6.0` |
+| 发布 | **v0.7.0 已发布（2026-12-21）**：tag 指向 `5bb8e77`；Actions run `50783270375` 四个 job 全绿，Release 为 Latest。Windows exe **7,013,308 B**、Linux tar.gz **5,557,673 B**、`install.sh` **26,695 B**、`SHA256SUMS` **174 B**；摘要覆盖脚本与 tar.gz，exe 不在摘要内、digest 由 GitHub API 核对。Linux 真实资产下载、校验与隔离 VM 全新安装通过 |
+| 版本 | 源码与对外正式版均为 `0.7.0` |
 
 口径决策（脚本内置版本、只预检不代装、令牌不打印明文等）见 [[architecture/decisions/0033-Linux安装器采用脚本内置版本与只预检不代装口径.md|ADR 0033]]。
 
@@ -18,7 +18,7 @@
 
 - **Ubuntu 24.04.5 隔离 VM**：真 systemd、Docker CE、Docker CE Rootless 工具、系统级 uv 位于 `/usr/local/bin`。
 - **旧 root 套件复跑环境**：**另一台隔离 Ubuntu 24.04.5 KVM**；测试环境补 busybox、自建旧标签、调整 `HOME_MODE` 为 `0755` 并调整 custom-net。
-- **正式下载的替代口径**：本轮正式下载暂以 **VM 内 HTTPS 等价资产**替代，**只替换脚本的下载基址**；下载 → `SHA256SUMS` 校验 → 安全解包 → 部署 → 启动的其余链路不变。
+- **正式下载**：使用 `v0.7.0` 真实 GitHub Release 资产（`install.sh`、`devsandbox-linux-x86_64.tar.gz`、`SHA256SUMS`）在 deploy2 全新安装；Windows exe 不在 `SHA256SUMS` 内，由 GitHub API digest 核对。
 - **主机侧**：宿主既有实例与服务未被本轮验证触碰，**主服务 PID 未变**；但**本轮宿主发生过一次 root 测试误跑事故**（见「宿主事故」），**不宣称全程主机未动**。
 
 ## 实测矩阵
@@ -28,7 +28,7 @@
 | 新部署者安装 | 通过。部署者**无 docker 组、无个人 daemon**（平台为每个沙箱单独创建 rootless daemon） |
 | 自定义 `data-root` | 通过。首次安装确定后固定，后续不迁移 |
 | 自定义监听 `host` | 通过 |
-| 端口冲突 | 通过。安装阶段改用可用端口并持久化，重启后沿用 |
+| 端口冲突 | 通过。安装阶段改用可用端口并持久化，重启后沿用；本次自动选到 1024，有效但不够友好 |
 | 真实沙箱创建 / 启停 | 通过 |
 | 镜像列表 | 通过 |
 | 1 MiB 数据校验 | 通过（写入后回读校验） |
@@ -80,7 +80,7 @@
 - 同源 `/api/voice/stt`、`/api/voice/verify` 平台 Bearer 认证实测：缺少令牌返回 **401**，无效请求返回 **400**。BYOK 仅发往 Cloudflare 官方 API；切换其他后端后语音停用，不发送语音或凭据请求。
 - 四条端到端 spec 均通过：01 **8/8**、12 **3/3**、21 **11/11**、22 **9/9**。
 
-实现与统一验收门禁已通过。真实 `v0.7.0` tag、Release、Worker 部署与 Windows runner 打包仍待执行。
+真实 `v0.7.0` tag 与 Release 已发布，真实资产下载、校验与全新安装已验证。Windows 包仅 CI 构建成功，未在 Windows 真机安装。
 
 ## 旧 root 套件隔离复跑（技术债，非全绿）
 
@@ -100,10 +100,10 @@
 
 ## 线上生产网页实测
 
-- `GET https://dev.sankabox.com/` 实测 **200**。
-- Chromium 156 页面内 fetch 本机私网 IP 字面量 `172.17.0.1`，由临时模拟健康应答器响应；未连接生产后端、未用真实令牌、未做网络拦截。
-- 未授予本地网络访问权限时失败；授予 `local-network-access` 后，CORS 预检及模拟端 401 / 200 响应可读，模拟 WS 握手 101 且收到消息。
-- 公网 HTTP 被混合内容规则阻止。此结果不代表真实后端验收；浏览器表现可能有差异，不能概括为所有非回环 HTTP 都拦。私网服务建议 HTTPS 或 SSH。
+- `GET https://dev.sankabox.com/` 实测 **200**，已切换到新资产 `index-IwNyb1g8.js`，产物含 `0.7.0`、`api_version` 与 `sandbox-hosting`。
+- 浏览器只加载页面，**未连接后端**、未用真实令牌。
+- 无凭据 `POST /edge/verify` 返回 **400 BAD_REQUEST**，不是 500。
+- 发布前曾用 Chromium 156 对本机私网 IP `172.17.0.1` 的临时模拟健康应答器验证 CORS 与 401 / 200、WS 101；那是模拟链路，不代表真实后端验收。
 
 ## 已知限制
 
@@ -123,7 +123,7 @@
 
 ## 未覆盖与待办
 
-- **真实 GitHub tag 与 Release 未推送**：`v0.7.0` 的线上资产、Release 内容与下载路径待真实 tag 触发的 run 复核；发布链交付 ≠ 已发布。
-- **Windows 安装包未在 Windows runner 打包验证**。
-- **真实后端连接未验证**；实际私网服务建议 HTTPS 或 SSH。
+- **Windows 包未做 Windows 真机安装**：仅 CI 构建成功；exe 未列入 `SHA256SUMS`，digest 由 GitHub API 核对。
+- **端口避让不够友好**：本次端口冲突自动选到 1024，功能有效；后续可改为从请求端口附近递增。
+- **线上浏览器未连接后端**：目前只验证页面加载与无凭据 `/edge/verify` 的 400 响应。
 - **旧 root 套件 14 项失败为技术债**（夹具未绑定 `deployer_uid`），后续需修夹具或补绑定路径测试，**不得**靠放宽权限抹平。

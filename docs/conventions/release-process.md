@@ -140,7 +140,7 @@ frontend/dist/assets/**
   - **本地预检边界**。NSIS 需 Windows runner，本地未出包，安装包数量与非空检查由 Actions 执行。`base-image/verify-rootless.sh` 与宿主级 root 测试需要真实 systemd 用户会话，本地未执行。沙箱前端全量单测中 `TerminalPanel` 会话焦点回填用例偶发失败一次，单文件复跑及随后两轮全量复跑均通过。该用例存在已知时序问题，本次预检未改测试或业务代码。
   - **用户真机验收（2026-12-14）**。Windows x64 安装上述 NSIS 包、启动与连接均通过。Windows 桌面壳与 Android 手机均能打开[[tasks/file-preview-extension/RESULTS.md#真机验收（2026-12-14）|图片与 PDF 预览]]。Android Chrome 长按方向键连发且无文字选择框或长按菜单，系统手势收键盘后焦点与中文输入法组合态验证通过。终端运行 `cat -v` 后单击可见 SGR 鼠标上报。用户当前无可用 iOS 设备，iOS 预览与 [[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#真机验收清单|iOS Safari 终端三项]]均未验证。文件预览和手机端终端均未跑 Playwright。
 
-- `v0.7.0`（**准备中，未发布**）：Linux 公开试用与自托管控制台。Linux 同端口默认自托管，安装器 `--web-ui on|off` 切换并持久化；自托管语音经同源 `/api/voice/stt` 与 `/api/voice/verify` 由本实例后端代发 Cloudflare，跨后端停用；官方网页与桌面端不变。Linux 资产新增同版 `frontend/dist`，构建必须显式传 `--frontend-dist DIR`，并在构建前校验产物版本与构建哈希。仓库版本字段已统一为 `0.7.0`；**未推送 tag、未创建 Release、未部署 Worker**，发布结论以真实 tag 触发的 run 为准。
+- `v0.7.0`（2026-12-21）：Linux 公开试用与自托管控制台正式发布。tag 指向 commit `5bb8e77`；Actions run `50783270375` 的 `build-windows`、`build-linux-release`、`deploy-worker`、`create-release` 全绿；GitHub Release 为 Latest。资产：Windows exe **7,013,308 B**、Linux tar.gz **5,557,673 B**、`install.sh` **26,695 B**、`SHA256SUMS` **174 B**。摘要覆盖脚本与 tar.gz；Windows exe 通过 GitHub API digest 核对。Linux 安装与自托管在 Ubuntu 24.04.5 隔离 VM 的 deploy2 全新安装通过，涵盖下载校验、同端口默认自托管、健康字段 `version=0.7.0` / `build=5bb8e774740b` / `api_version=1`、busybox 沙箱命令、`--web-ui off/on`、卸载重装后的令牌哈希与沙箱数据保留。线上 `dev.sankabox.com` 已切换到 `index-IwNyb1g8.js`，包含 `0.7.0`、`api_version` 与 `sandbox-hosting`；浏览器只加载页面，未连接后端；无凭据 `/edge/verify` 返回 `400 BAD_REQUEST`（非 500）。端口冲突本次自动选到 1024，功能有效但不够友好；exe 不在 `SHA256SUMS`；Windows 包仅 CI 构建成功，未在 Windows 真机安装。iOS 与旧 root 技术债仍未解决。
 
 
 ## 状态口径（不得越界声明）

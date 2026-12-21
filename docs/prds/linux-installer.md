@@ -119,7 +119,7 @@
 验收主要在隔离环境进行；宿主既有实例、服务、容器与端口属于既有资产，不作为测试目标。如实记载：本轮曾因 root 测试误跑在宿主创建并清理测试账号及映射，详见 [[tasks/linux-installer/RESULTS.md|留档]]；因此不宣称宿主全程未被改动。
 
 - 测试在隔离环境进行：独立的临时部署者账号、独立数据根、独立端口、独立 systemd 用户单元与独立 Rootless Docker 实例，与 ADR 0031 的实例模型一致。本轮实际环境为 **Ubuntu 24.04.5 隔离 VM**（真 systemd、Docker CE、Rootless 工具、`/usr/local/bin/uv`）；旧 root 套件另在**隔离 Ubuntu 24.04.5 KVM** 显式重跑（测试环境补 busybox、自建旧标签、调整 `HOME_MODE` 为 `0755` 并调整 custom-net）。
-- 正式下载在本轮以 VM 内的 **HTTPS 等价资产**替代，**只替换脚本的下载基址**，其余链路（校验、解包、部署、启动）不变。
+- **正式下载**：首轮验收以 VM 内 HTTPS 等价资产替代（只替换脚本下载基址）；v0.7.0 发布后已改用真实 GitHub Release 资产，在 deploy2 全新安装验证下载与校验。
 - 每轮测试结束清理**本轮**遗留（临时账号、目录、端口占用、容器、服务单元），并核对本机原有进程与资源保持原样。临时 VM 已关机删除，临时 SSH 密钥与镜像已删除，测试账号及子 UID / GID 映射已清理。
 - 不复用生产实例的数据根、令牌或端口来做破坏性验证。
 
@@ -146,7 +146,7 @@
 - [x] 指定版本时下载来源固定到该版本 tag 的资产地址，不走「latest」。
 - [x] 下载产物按 `SHA256SUMS` 校验；校验不通过时中止，且不写入任何实例文件、不改动既有服务。
 - [x] 安装后运行版本与指定版本一致。
-- [ ] 指定版本走的是**真实 GitHub Release 资产**：本轮以 VM 内 HTTPS 等价资产替代并只替换下载基址，真实 tag 资产路径待真实 `v0.7.0` tag 推送后复验。
+- [x] 指定版本走的是**真实 GitHub Release 资产**：v0.7.0 发布后已在 Ubuntu 24.04.5 隔离 VM 的 deploy2 用真实资产全新安装，下载与校验通过。
 
 ### 升级与回退
 
@@ -165,11 +165,11 @@
 
 ### 统一版本发布
 
-- [x] 同一 tag 下同时产出 Windows 安装包、前端 Worker 产物、Linux 后端包、`install.sh`、`SHA256SUMS`（发布链已改造）。
+- [x] 同一 tag 下同时产出 Windows 安装包、前端 Worker 产物、Linux 后端包、`install.sh`、`SHA256SUMS`（v0.7.0 已由真实 tag 产出）。
 - [x] 版本一致性校验覆盖 Linux 后端包与安装脚本版本字段，不一致即阻断发布。
 - [x] Release 中三个 Linux 资产命名与位置固定。
-- [ ] **真实 `v0.7.0` tag 与 Release 尚未推送**：发布链交付 ≠ 已发布，线上资产结论以真实 tag 触发的 run 为准。
-- [ ] Windows 安装包本轮未在 Windows runner 打包验证。
+- [x] **真实 `v0.7.0` tag 与 Release 已发布**（2026-12-21，Release 为 Latest，四个发布 job 全绿）。
+- [x] Windows 安装包已由 CI 在 Windows runner 构建成功；未在 Windows 真机安装验证，exe 未列入 `SHA256SUMS`。
 
 ### 版本展示与兼容
 
@@ -192,7 +192,7 @@
 - [x] 旧 root 套件在**隔离 Ubuntu 24.04.5 KVM** 显式重跑：**15 通过 / 14 失败**；失败均为旧文件注入 / 刷新夹具未绑定 `deployer_uid` 被拒，**未放宽权限**，**不代表真实生产绑定路径**，明确记为**技术债**、**不记全绿**。
 - [x] 随包交付已推送的沙箱停止再启动修复；此前 4 条端到端失败在等价环境下复验通过（4 个 spec 文件共 31 条通过，四条目标各重复 3 次；**非全量**）。
 - [x] 随包交付 root、多实例、升级、回退与重装路径的验证结论；多实例核心部分引用 [[tasks/instance-isolation/RESULTS.md|真实双实例验收留档]]，不重复声称已验证。
-- [ ] 真实后端连接未验证。线上 `https://dev.sankabox.com/` GET 200；Chromium 156 对本机私网 IP 字面量 `172.17.0.1` 的临时模拟健康应答器，授予 `local-network-access` 后 CORS 预检、401 / 200 响应可读，模拟 WS 握手 101 并收到消息；未连生产后端、未用真实令牌、未做网络拦截。公网 HTTP 被混合内容阻止。浏览器策略有差异，不能概括为所有非回环 HTTP 都拦；私网服务建议 HTTPS 或 SSH。
+- [ ] 真实后端连接未验证。线上 `https://dev.sankabox.com/` GET 200，已切换到 `index-IwNyb1g8.js`，产物含 `0.7.0`、`api_version` 与 `sandbox-hosting`；浏览器只加载页面，未连接后端；无凭据 `/edge/verify` 返回 400 BAD_REQUEST。发布前曾用 Chromium 156 对本机私网 IP 的临时模拟健康应答器验证 CORS 与 WS 握手，该模拟链路不代表真实后端验收。
 
 ### 文档
 
