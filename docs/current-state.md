@@ -1,6 +1,6 @@
 # 当前状态
 
-**当前软件版本：`v0.6.0`**（2026-12-14 发布，GitHub Release 标记为 Latest）。**`v0.7.0` 正在准备：仓库内软件版本字段已统一到 `0.7.0`，Linux 三件套（`install.sh`、`devsandbox-linux-x86_64.tar.gz`、`SHA256SUMS`）已纳入发布链，但尚未推送 tag、未发布**。Linux 安装器（`install.sh` + `install.py`）**实现已完成**并在 **Ubuntu 24.04.5 隔离 VM** 通过首次安装 / 配置 / 预检 / 升级回退 / 卸载重装全链路验收与 5 项边界复验，VM 最终清理核对已完成；旧 root 套件在隔离 KVM 的复跑留作技术债，详见验收记录。口径与留档见 [[architecture/decisions/0033-Linux安装器采用脚本内置版本与只预检不代装口径.md|ADR 0033]] 与 [[tasks/linux-installer/RESULTS.md|安装器留档]]。Windows x64 安装包约 6.69 MiB。网页控制台为主入口，桌面壳为可选连接器。
+**当前软件版本：`v0.6.0`**（2026-12-14 发布，GitHub Release 标记为 Latest）。**`v0.7.0` 已实现并完成统一验收，等待推送 tag 发布**：仓库内软件版本字段已统一到 `0.7.0`，Linux 三件套与同包前端已纳入发布链；真实 tag / Release 尚未执行。Linux 安装器与自托管形态已在 Ubuntu 24.04.5 隔离 VM 验收。旧 root 套件技术债、线上网页连接真实后端未验证等风险见下文。口径与留档见 [[architecture/decisions/0033-Linux安装器采用脚本内置版本与只预检不代装口径.md|ADR 0033]] 与 [[tasks/linux-installer/RESULTS.md|安装器留档]]。Windows x64 安装包约 6.69 MiB。网页控制台为主入口，桌面壳为可选连接器。
 
 推送 `vX.Y.Z` tag 即触发软件发布。基础镜像仅通过 `workflow_dispatch` 手动发布，`promote_latest` 默认为 `false`。本轮未发布基础镜像，`BASE_VERSION` 仍为 `0.4.2`，Docker Hub 仅有 `nicklin9907/sandbox-platform-base:0.4.2`，无 `latest`。详见 [[conventions/release-process.md|发布流程与版本记录]]。
 
@@ -8,7 +8,7 @@
 
 ## 已知风险（不阻塞）
 
-- **Linux 安装器未发版**。实现与隔离 VM 验收已完成，但**真实 `v0.7.0` tag 与 Release 未推送**、Windows 安装包未在 Windows runner 打包验证；最新正式版为 `v0.6.0`。发布链交付 ≠ 已发布。
+- **v0.7.0 尚未发版**。真实 `v0.7.0` tag、Release 与线上 Worker 部署尚未执行；Windows 安装包未在 Windows runner 打包验证。线上网页连接真实后端未验证；隔离 VM 的安装与自托管验收不代表公网资产已发布。
 - **旧 root 套件技术债**。该套件已在隔离 Ubuntu 24.04.5 KVM 显式重跑，**15 通过 / 14 失败**；失败均为旧文件注入 / 刷新夹具未绑定 `deployer_uid` 被拒，**未放宽权限**，**不代表真实生产绑定路径**验收通过。
 - **线上网页连接局域网后端**。生产网页 `https://dev.sankabox.com/` GET 200；Chromium 156 对本机私网 IP `172.17.0.1` 的临时模拟健康应答器已完成有权限 / 无权限验证；CORS、401 / 200 与 WS 101 消息流程可读。未接生产后端、未用真实令牌、未做网络拦截。公网 HTTP 被混合内容阻止；浏览器策略有差异，不能概括为所有非回环都拦。私网服务建议 HTTPS 或 SSH，细节见 [[tasks/linux-installer/RESULTS.md|安装器留档]]。
 - **iOS Safari 终端**。暂无可用设备，以下三项待真机验证。
@@ -22,6 +22,7 @@
 
 ## 活跃需求
 
+- **自托管形态 v0.7.0（实现与统一验收完成，待发布）**。01~06 已完成；Linux 同包前端、`--web-ui off/on`、`--frontend-dist`、meta 注入、同源仅填令牌、语音认证与跨后端停用均已验收。真实 tag / Release 未执行。证据见 [[prds/self-hosted-console.md|PRD]]、[[tasks/self-hosted-console/README.md|任务集]] 与 [[tasks/linux-installer/RESULTS.md|验收留档]]。
 - **手机端支持**。终端暂不支持双指滚动，移动剪贴板交互待完善。键条禁选，终端正文长按保留文本选择，不加菜单或补偿按钮。连接状态文字暂不显示。
 
 ## 规划（未立项）
@@ -64,6 +65,19 @@
 **环境提醒：**宿主曾发生 root 测试误跑并已清理，本轮又一次误跑事故的账号、组、家目录、映射与相关代理均已清理。旧 root 套件在隔离 KVM 的失败与宿主事故证据见 [[tasks/linux-installer/RESULTS.md|安装器留档]]；宿主主服务 PID 未变，不宣称全程主机未动。
 
 **隔离复跑与清理：**旧 root 套件在隔离 Ubuntu 24.04.5 KVM 的结果为 15 通过 / 14 失败，失败均为夹具未绑定 `deployer_uid` 被拒；未放宽权限，作为技术债记录，不代表生产绑定路径验收通过。具体环境、清理与事故经过见 [[tasks/linux-installer/RESULTS.md|安装器留档]]。
+
+### 自托管形态 v0.7.0（实现与统一验收完成，待发布）
+
+需求见 [[prds/self-hosted-console.md|自托管控制台形态 PRD]]，任务集见 [[tasks/self-hosted-console/README.md|任务集]]，决策见 [[architecture/decisions/0034-自托管形态采用同端口静态前端与纯API模式并存.md|ADR 0034]] 与 [[architecture/decisions/0035-自托管语音改走同源后端端点并直发Cloudflare官方API.md|ADR 0035]]。**01~06 全部 `done`；实现与统一验收完成，真实 tag / Release 待执行。**
+
+- [x] **同端口静态前端**。Linux 包同端口提供前端与 `/api`；`--web-ui on|off` 两态已验收，`off` 保持纯 API，健康字段不变。
+- [x] **统一 dist 与 meta 注入**。前端 dist 同包；后端入口注入运行期 meta，官方 Worker 继续使用构建期常量。
+- [x] **首次只填令牌**。自托管默认同源，只需填平台令牌；用户仍可改其它后端地址。
+- [x] **语音同源且不依赖官方域名**。`/api/voice/stt` 与 `/api/voice/verify` 使用平台 Bearer；BYOK 仅发往 Cloudflare 官方 API。
+- [x] **跨后端阻断**。切换其它后端后语音停用，不发带凭据请求。
+- [ ] **统一发布**。实现验收已通过；真实 `v0.7.0` tag / Release 与 Windows runner 打包未做。
+
+范围暂不含：用户指南与发布流程文档的改动（另委派）、HTTPS / 反代 / 域名管理、多实例前端聚合、跨后端语音转发。
 
 ### 其他待办
 

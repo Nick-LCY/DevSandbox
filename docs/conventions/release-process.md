@@ -5,7 +5,7 @@
 ## 维护模式与发布触发
 
 - **本仓库由单人维护**：没有多人评审流，也没有第二人把关环节。
-- **软件正式发布 = 推送一个 `vX.Y.Z` tag**：tag 版本与下列五个版本字段逐一一致即可推送，推送该 tag 即视为软件发布触发动作。
+- **软件正式发布 = 推送一个 `vX.Y.Z` tag**：tag 版本与下列 14 个版本字段逐一一致即可推送，推送该 tag 即视为软件发布触发动作。
 - **不配置 `production` Environment 的 required reviewers**。
 - **不配置软件 `v*.*.*` tag 保护 / 部署规则**（不做软件 tag 限制，也不做软件 tag 触发限制）。
 - 由此，**软件首次发布的唯一外部前置是「准备好版本号并 push tag」**，不存在「先在 GitHub Settings 配置审批与保护规则」这一步。
@@ -53,18 +53,25 @@ node scripts/set-release-version.mjs 0.7.0 --check   # 只校验不改写
 | 资产 | 内容 |
 |------|------|
 | `install.sh` | Linux 安装脚本，与仓库内 `scripts/linux/install.sh` 同内容 |
-| `devsandbox-linux-x86_64.tar.gz` | Linux 后端包（uv 工作区子集） |
+| `devsandbox-linux-x86_64.tar.gz` | Linux 后端包与同版自托管网页产物（uv 工作区子集 + `frontend/dist`） |
 | `SHA256SUMS` | 覆盖上面两个文件的 sha256 摘要 |
 
 构建命令（本地与 CI 同一入口）：
 
 ```bash
-uv run --no-project scripts/build-linux-release.py --tag v0.7.0 --output DIR
+# 显式给出已构建好的前端产物目录（必填，不默认仓库里的 dist）
+uv run --no-project scripts/build-linux-release.py \
+    --tag v0.7.0 --output DIR --frontend-dist DIR
 ```
 
-`BUILD` 文件默认取 git 短哈希；CI 显式传 `--build-id "$(git rev-parse --short HEAD)"`（此时包内时间戳固定，便于复现）。
+前端门禁（构建前与发布链复用同一实现，`--verify-frontend-dist DIR` 只校验不产出）：
 
-构建脚本自带的版本门禁覆盖**发布包侧**的字段（三份 `pyproject.toml`、`uv.lock` 的三个工作区条目、安装脚本 `RELEASE_TAG`、核心包 `__version__`），任一与 `--tag` 不一致即中止且不产出任何文件；**全字段门禁是 `scripts/verify-release-version.mjs`**，发布链在构建前先跑它。通过后按白名单收集文件、写出发布包与摘要，并自检包内布局。
+- 前端 `package.json` 版本必须与 tag 一致；产物里必须能搜到该版本号与构建短哈希。
+- `index.html` 存在且非空，引用资源齐全；路径必须相对安全；无符号链接与敏感片段；`js`/`css` 已压缩。
+
+构建脚本自带的版本门禁覆盖**发布包侧**字段（三份 `pyproject.toml`、`uv.lock` 三个工作区条目、前端 `package.json`、安装脚本 `RELEASE_TAG`、核心包 `__version__`），任一与 `--tag` 不一致即中止且不产出任何文件；**全字段门禁是 `scripts/verify-release-version.mjs`**，发布链在构建前先跑它。
+`BUILD` 文件默认取 git 短哈希；CI 显式传 `--build-id "$(git rev-parse --short=12 HEAD)"`（此时包内时间戳固定，便于复现）。通过后按白名单收集文件、写出发布包与摘要，并自检包内布局。
+
 
 包内布局（无顶层前缀，只有普通文件与目录）：
 
@@ -80,6 +87,8 @@ apps/core/root/**
 apps/web/backend/pyproject.toml
 apps/web/backend/src/**
 scripts/linux/*.py
+frontend/dist/index.html   # 同版网页客户端（自托管同端口形态）
+frontend/dist/assets/**
 ```
 
 白名单之外的文件（测试、缓存、构建产物、`node_modules` 等）不收录；`__pycache__`、`*.pyc`、`.pytest_cache`、`*.egg-info` 这类生成文件即使落在白名单目录内也排除。包内布局保证解包后可直接 `uv sync --frozen --no-dev --no-editable --all-packages`（工作目录为包内 `apps/`）。
@@ -88,7 +97,8 @@ scripts/linux/*.py
 
 发布链（`.github/workflows/release.yml`）：
 
-- `build-linux-release` job：在 ubuntu runner 上依次做四件事——① `node scripts/verify-release-version.mjs "$GITHUB_REF_NAME"` 全字段门禁；② `uv run --no-project scripts/build-linux-release.py --tag "$GITHUB_REF_NAME" --output release-assets --build-id "$(git rev-parse --short HEAD)"` 产出三个资产；③ `sha256sum -c SHA256SUMS` 校验摘要；④ 出包测试（解包后 `uv sync --frozen --no-dev --no-editable --all-packages` 并导入两个包，再跑 `scripts/linux/tests` 与 `scripts/tests/test_build_linux_release.py` 的非 root 用例）。产物作为 artifact 上传。
+- `build-windows` job 同时上传 `web-frontend-dist` 前端产物；Windows 安装包与 Linux 自托管共用同一份产物。
+- `build-linux-release` job（`needs: build-windows`）：在 ubuntu runner 上依次做五件事——① `node scripts/verify-release-version.mjs "$GITHUB_REF_NAME"` 全字段门禁；② 下载并校验 `web-frontend-dist`（`--verify-frontend-dist`）；③ `uv run --no-project scripts/build-linux-release.py --tag "$GITHUB_REF_NAME" --output release-assets --frontend-dist frontend-dist --build-id "$SANDBOX_BUILD"` 产出三个资产；④ `sha256sum -c SHA256SUMS` 校验摘要；⑤ 出包测试（解包后再校验包内 `frontend/dist`，`uv sync --frozen --no-dev --no-editable --all-packages` 并导入两个包，再跑 `scripts/linux/tests` 与 `scripts/tests/test_build_linux_release.py` 的非 root 用例）。产物作为 artifact 上传。
 - `deploy-worker` 依赖 `build-windows` 与 `build-linux-release`；`create-release` 依赖 `deploy-worker`。因此 **Linux 资产构建失败会挡住整次发布**（Worker 部署与 Release 都不发生）。
 - `create-release` job：在**同一次** `gh release create` 里同时挂上 Windows 安装包与 Linux 三件套。
 - 所有 action 按完整 SHA 固定；基础镜像发布链（`publish-base-image.yml`）不受影响，仍是独立手动触发。
@@ -130,7 +140,8 @@ scripts/linux/*.py
   - **本地预检边界**。NSIS 需 Windows runner，本地未出包，安装包数量与非空检查由 Actions 执行。`base-image/verify-rootless.sh` 与宿主级 root 测试需要真实 systemd 用户会话，本地未执行。沙箱前端全量单测中 `TerminalPanel` 会话焦点回填用例偶发失败一次，单文件复跑及随后两轮全量复跑均通过。该用例存在已知时序问题，本次预检未改测试或业务代码。
   - **用户真机验收（2026-12-14）**。Windows x64 安装上述 NSIS 包、启动与连接均通过。Windows 桌面壳与 Android 手机均能打开[[tasks/file-preview-extension/RESULTS.md#真机验收（2026-12-14）|图片与 PDF 预览]]。Android Chrome 长按方向键连发且无文字选择框或长按菜单，系统手势收键盘后焦点与中文输入法组合态验证通过。终端运行 `cat -v` 后单击可见 SGR 鼠标上报。用户当前无可用 iOS 设备，iOS 预览与 [[tasks/mobile-enhancement/05-terminal-tap-keyboard.md#真机验收清单|iOS Safari 终端三项]]均未验证。文件预览和手机端终端均未跑 Playwright。
 
-- `v0.7.0`（**准备中，未发布**）：本轮目标版本是 Linux 公开试用（见 [[prds/linux-installer.md|Linux 公开试用安装器 PRD]]）。仓库内软件版本字段已统一到 `0.7.0`（Web、Windows 桌面端含 `tauri.conf.json` 与 `Cargo.toml` / `Cargo.lock`、Worker、Python 工作区三份 `pyproject.toml` 与 `uv.lock`、核心包运行时 `__version__`、安装脚本 `RELEASE_TAG`；`node scripts/verify-release-version.mjs v0.7.0` 实测输出 `matches 14 version files`）；统一更新命令 `node scripts/set-release-version.mjs 0.7.0` 与该门禁已交付。Linux 三件套（`install.sh`、`devsandbox-linux-x86_64.tar.gz`、`SHA256SUMS`）由 `scripts/build-linux-release.py` 构建，已纳入 `release.yml`：新增 `build-linux-release` job（全字段门禁 → 构建 → 摘要校验 → 出包测试），`deploy-worker` 依赖它，`create-release` 在同一次 `gh release create` 里同时挂上 Windows 安装包与 Linux 三件套。**本轮未推送任何 tag、未创建 Release、未部署 Worker**：真实发布结论以真实 `v0.7.0` tag 触发的 run 为准。基础镜像发布链未改动，`BASE_VERSION` 仍为 `0.4.2`。
+- `v0.7.0`（**准备中，未发布**）：Linux 公开试用与自托管控制台。Linux 同端口默认自托管，安装器 `--web-ui on|off` 切换并持久化；自托管语音经同源 `/api/voice/stt` 与 `/api/voice/verify` 由本实例后端代发 Cloudflare，跨后端停用；官方网页与桌面端不变。Linux 资产新增同版 `frontend/dist`，构建必须显式传 `--frontend-dist DIR`，并在构建前校验产物版本与构建哈希。仓库版本字段已统一为 `0.7.0`；**未推送 tag、未创建 Release、未部署 Worker**，发布结论以真实 tag 触发的 run 为准。
+
 
 ## 状态口径（不得越界声明）
 

@@ -38,7 +38,8 @@ status: doing
 - 自动化覆盖：`scripts/tests/test_build_linux_release.py`，**17 项全通过**（含三产物命名与内容、`SHA256SUMS` 与实际摘要一致、`sha256sum -c` 通过、tar 布局与白名单、生成文件排除、`VERSION` / `BUILD` 内容、可复现构建、版本不一致中止且不产出文件、出包测试、发布链三件套同发、action 全 SHA 固定、仓库版本字段一致）。安装侧测试另 **95 项通过**（安装 + 打包合计 **112**）。
 - 出包测试实测：三件套摘要与 `SHA256SUMS` 一致；解包后 `uv sync --frozen --no-dev --no-editable --all-packages` 成功，`sandbox_platform` / `sandbox_console` 可导入，安装版本显示 `0.7.0`。
 - 版本字段：`node scripts/verify-release-version.mjs v0.7.0` 通过（matches 14 version files）；`uv lock --check` 通过。
-- 隔离口径：全部验证在临时目录内完成，只读仓库内容，未触碰本机进程、容器、端口与目录。
+- **自托管接入（本轮新增）**：Linux 包内新增统一前端 dist 与 `--frontend-dist`；默认同端口安装、`--web-ui off/on`、入口 meta / 缓存头、同源默认地址 + 仅令牌、真实沙箱 / 终端 / 文件预览及语音 401 / 400 均已实测。详见 [[tasks/linux-installer/RESULTS.md#自托管接入|自托管接入]]。
+- **验收与发布状态**：四条 e2e 均通过（01 8/8、12 3/3、21 11/11、22 9/9），自托管入口 Playwright 通过；真实 tag 与 Release 未做，Windows runner 打包验证未做。
 
 ### 未覆盖
 

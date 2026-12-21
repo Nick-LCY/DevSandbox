@@ -60,5 +60,7 @@
 | 0031 | [[architecture/decisions/0031-同宿主多实例资源隔离.md\|0031 同宿主多实例资源隔离]] | 2026-12-16 | 已接受 | 实例注册、资源隔离与失败回滚已实现；真实双 Rootless Docker 宿主核心验收已通过，暴露的 3 项缺陷已修复；无旧资源兼容或安装升级卸载器 |
 | 0032 | [[architecture/decisions/0032-控制台运行权限收紧.md\|0032 控制台运行权限收紧]] | 2026-12-16 | 已接受 | 受限 sudo helper、Web/CLI 路径及注入/挂载权限已实现；真实双 Rootless Docker 宿主核心验收已通过，暴露的 3 项缺陷已修复 |
 | 0033 | [[architecture/decisions/0033-Linux安装器采用脚本内置版本与只预检不代装口径.md\|0033 Linux 安装器采用脚本内置版本与「只预检不代装」口径]] | 2026-12-18 | 已接受 | 默认目标版本 = 安装脚本内置 `RELEASE_TAG`（不解析 latest）；外部依赖（含系统级 uv）只预检不代装；无「安装后不启动」开关、无自定义实例 UID；令牌只落盘不打印明文；`SHA256SUMS` 覆盖脚本与包两个摘要 |
+| 0034 | [[architecture/decisions/0034-自托管形态采用同端口静态前端与纯API模式并存.md\|0034 自托管形态同端口静态前端与纯 API 模式并存]] | 2026-12-21 | 已接受 | 后端恢复**可选**静态托管（Linux 包默认 on、官方后端保持 off，`--web-ui on\|off`）；同一端口同时给前端与 `/api`；统一 dist + **后端注入 meta** 为运行期配置唯一来源；纯 API 模式保留不排期移除；官方形态零改动（`/api/health` 不恢复 `console_mounted`） |
+| 0035 | [[architecture/decisions/0035-自托管语音改走同源后端端点并直发Cloudflare官方API.md\|0035 自托管语音同源端点与 BYOK 直发 Cloudflare 官方 API]] | 2026-12-21 | 已接受 | 自托管语音端点为**同源** `POST /api/voice/stt` 与 `/api/voice/verify`（平台 Bearer 认证）；BYOK 由后端**只发往 Cloudflare 官方 API**，不依赖官方网页域名；官方网页与桌面**继续走 Worker**；连接指向其它后端时**阻断**语音、不代转发 |
 
 索引页见 [[architecture/README.md|架构目录]]，术语见 [[glossary.md|词汇表]]。

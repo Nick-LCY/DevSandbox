@@ -2,7 +2,7 @@
 
 > 面向外部使用者。配套实现见仓库 `scripts/linux/`（安装脚本与安装器），发布口径见 [[conventions/release-process.md|发布流程约定]]。
 >
-> **发布状态：最新正式版仍为 `v0.6.0`。** `v0.7.0` Linux 安装器在 Ubuntu 24.04.5 隔离 VM 完成全流程验收，但真实 tag、Release 与 Windows 打包尚未完成；Linux Release 资产当前不可用。
+> 从 v0.7.0 起 Linux 安装器默认同端口提供网页与 API；该版本尚在准备中，未推送 tag、未创建 Release，安装资产暂不可下载。
 
 ## 1. 安装前提
 
@@ -66,13 +66,14 @@ sudo bash install.sh install
 | 数据根 | `/var/lib/sandbox-platform/$(id -u)` |
 | 实例目录 | `/opt/sandbox-platform/$(id -u)` |
 | 目标版本 | 安装脚本内置的版本（与该脚本所属发布一致） |
+| 网页控制台 | `on`：同一端口提供网页与 API（从 v0.7.0 起默认） |
 
 安装结束会打印：版本、控制台地址、数据根、服务账号、服务单元，以及查看访问令牌的命令。
 
 指定参数（示例）：
 
 ```bash
-sudo bash install.sh install --host 127.0.0.1 --port 28642 --data-root /srv/sandbox-data
+sudo bash install.sh install --host 127.0.0.1 --port 28642 --data-root /srv/sandbox-data --web-ui on
 ```
 
 | 参数 | 说明 |
@@ -80,18 +81,21 @@ sudo bash install.sh install --host 127.0.0.1 --port 28642 --data-root /srv/sand
 | `--version vX.Y.Z` | 目标版本；不带则用脚本内置版本。安装脚本按该版本去下载对应 tag 的 Release 资产 |
 | `--host IP` | 监听地址（字面 IP，IPv4/IPv6 均可） |
 | `--port PORT` | 监听端口，取值范围 **1–65535**（与核心包的端口校验口径一致）。**但服务以非 root 账号运行，低于 1024 的端口绑不上，实际请用 ≥1024** |
-| `--data-root PATH` | 数据根（非根绝对路径，不含 `..`）。**只在首次安装时有效**，之后固定不迁移；其**父路径链必须 root 所有且组/其他用户不可写**（`/srv/...` 可以，`/home/deployer/...` 这类不行） |
+| `--data-root PATH` | 数据根（非根绝对路径，不含 `..`）。仅首次安装设置；父路径链须 root 所有且组/其他用户不可写 |
+| `--web-ui on|off` | 从 v0.7.0 起可用；默认 `on`，同端口提供网页与 API；`off` 为纯 API 形态 |
+
+显式切换 `--web-ui` 会更新持久配置并重启服务。install、upgrade、rollback 未给开关时沿用已保存值；操作失败回滚时恢复原值。`on` 需要当前版本包内带有同版前端产物。
 
 安装脚本还接受 `upgrade` / `rollback` / `uninstall` 三个模式，见第 8 节。`sudo bash install.sh --help` 是完整用法。
 
-**配置怎么持久化**：命令行参数只影响本次执行；长期生效靠**重跑安装命令**，安装器会把新值写回 `etc/config.json` 并同步更新实例注册表（重启后沿用）。
+**配置怎么持久化**：重跑安装命令会把新值写回 `etc/config.json` 并同步更新实例注册表。未传 `--web-ui` 时保留已保存值；显式切换会重启服务。不要手改该文件。
 
 | 可调项 | 怎么改 |
 |---|---|
-| 监听地址 / 监听端口 | `sudo bash install.sh install --version vX.Y.Z --host 192.0.2.10 --port 28642`（`vX.Y.Z` 填当前版本，见下）。当前版本：`sudo cat /opt/sandbox-platform/$(id -u)/etc/state.json` 的 `current_version` |
-| 数据根 | 首次安装后固定，**不支持迁移**；重跑时传了不同的 `--data-root` 会被直接拒绝 |
+| 监听地址 / 端口 / 网页开关 | 重跑 `sudo bash install.sh install --host 192.0.2.10 --port 28642 --web-ui on` |
+| 数据根 | 首次安装后固定，不支持迁移 |
 
-> 不要手改 `etc/config.json`：实例注册表是端口分配的权威来源，只改文件会让两者不一致。
+实例配置里的网页开关由安装器维护：未传开关时沿用已保存值。
 
 ## 4. 访问令牌
 
@@ -109,13 +113,10 @@ sudo cat /var/lib/sandbox-platform/$(id -u)/console/console-token.json
 
 ## 5. 连接网页控制台
 
-网页控制台的前端托管在 HTTPS 站点（<https://dev.sankabox.com/>），在控制台的「设置 → 通用设置」里填后端地址与令牌。
+从 v0.7.0 起，Linux 默认同端口提供网页与 API。打开实例地址后，首次只需填本实例访问令牌；可在连接设置里改连其他后端。显式使用 `--web-ui off` 时服务只提供 API，需另行提供网页前端。
 
-### 浏览器连接策略（先看这条）
+自托管 BYOK 语音由本实例后端通过同源 `/api/voice/stt` 与 `/api/voice/verify` 代发至 Cloudflare 官方 API。连接改为其他后端时语音停用，不会把密钥或平台令牌发送给其他实例。语音需要安全上下文（HTTPS 或回环地址）。远程访问建议使用 HTTPS 反向代理或 SSH 端口转发。
 
-线上 `https://dev.sankabox.com/` 实测 GET 200。Chromium 156 页面内请求本机私网字面地址 `http://172.17.0.1:<port>`，目标由临时模拟健康应答器提供，未连接生产后端、未使用真实令牌、未做网络拦截。未授予本地网络访问权限时请求失败；授予 `local-network-access` 后，CORS 预检以及模拟端返回的 401 / 200 均可读，模拟 WebSocket 握手 101 且收到消息。此结果说明该环境下私网 HTTP 可通过本地网络权限与 CORS 流程，不代表真实后端验收。公网 HTTP 地址则被 Chromium 按混合内容规则阻止。浏览器、版本与权限状态会影响行为；不能概括为所有非回环 HTTP 都会拦截。
-
-### 可用的连接方式
 
 1. **自备 HTTPS 反向代理（推荐）**：在控制台主机上用 Caddy / nginx 终止 TLS，再转发到控制台端口，控制台里填 `https://console.example.com`。代理要支持 WebSocket 升级（终端走 `wss://`）。nginx 示例：
 
@@ -148,11 +149,12 @@ sudo cat /var/lib/sandbox-platform/$(id -u)/console/console-token.json
 
    保持这条连接不断开，控制台里把后端地址填成 `http://127.0.0.1:28642`：转发在本机落在回环地址，按浏览器口径属于安全来源，不受混合内容限制。本机 `28642` 已被占用时换本地端口（如 `-L 15432:127.0.0.1:28642`），控制台里跟着填 `http://127.0.0.1:15432`。
 
-3. **从控制台主机本机的浏览器访问**：把后端地址填成 `http://127.0.0.1:28642`——回环地址被浏览器视为安全来源，不受混合内容拦截。注意后端只提供 `/api`（根路径返回 404），网页界面仍从前端站点加载。
+3. **从控制台主机本机的浏览器访问**：使用回环地址。v0.7.0 默认访问同端口自托管网页；关闭网页开关时此方式没有网页入口。
 
-4. **Windows 桌面客户端**：原生程序，连接地址填 `http://192.0.2.10:28642` 再填令牌。**这条路径尚未在 Windows WebView2 环境下实测**——WebView2 同样可能按混合内容规则处理，不保证一定连得上；不通时改用上面第 1 或第 2 条。
+4. **Windows 桌面客户端**：保持现有连接方式；官方桌面端语音继续走 Cloudflare Worker。
 
-明文提醒：走 HTTP 时令牌与终端内容都是明文，**不要把控制台端口暴露到公网**。
+HTTP 上令牌与终端内容都是明文，**不要把控制台端口暴露到公网**。
+
 
 ## 6. 服务与日常运维
 
@@ -186,7 +188,8 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:28642/api/health
 | 服务起不来，日志报端口绑定失败 | 端口低于 1024：服务以非 root 账号运行，绑不了特权端口，换 ≥1024 的端口重跑安装命令 |
 | 数据根创建失败 | 数据根的父路径链必须 root 所有且组/其他用户不可写，换一个合规的父目录 |
 | 页面能开但报 401 | 令牌不对或没填；重新 `sudo cat` 令牌文件核对 |
-| 浏览器提示连接被阻断 | 混合内容，见第 5 节；改用 HTTPS 反向代理 / SSH 端口转发 / 本机回环 |
+| 同端口页面无法打开 | 确认安装时 `--web-ui on`，且当前版本包含前端产物；纯 API 模式根路径返回 404 |
+| 语音不可用 | 自托管页面需 HTTPS 或回环安全上下文，且当前连接须指向页面所在实例 |
 | 沙箱创建失败 | 平台不降级直连外网：镜像拉取经宿主镜像代理，代理不可用时创建直接失败，看服务日志 |
 
 安装脚本的退出码：`2` 用法错误、`3` 依赖预检未过、`4` 下载或校验失败、`5` 路径信任校验失败、`6` 环境问题。
@@ -209,7 +212,7 @@ sudo bash install.sh install --version vX.Y.Z
 
 - **升级**会中断终端会话与端口转发，终端里正在跑的任务可能中断；新版本启动失败且数据兼容时，会自动回退到上一个可用版本并给出结论。
 - **回退**只能指向本机已安装过的版本（版本目录 `/opt/sandbox-platform/$(id -u)/versions/<版本>/`）。旧版本目录不会被删掉，所以可以来回切。
-- **升级与回退都保留**配置、令牌与沙箱数据。
+- **升级与回退都保留**配置、令牌、沙箱数据与网页开关。显式传 `--web-ui` 会切换开关并重启服务。
 - **卸载**会：停掉本实例的沙箱与本实例服务、删除 systemd 单元与 sudoers 片段；**保留**数据根、版本目录（程序版本还在）和沙箱账号的 rootless 守护进程数据（容器与镜像不删），因此重装后能恢复，不需重新配置。卸载不联网、不做依赖预检。
 - 卸载只影响本实例：同主机其它部署者的实例不受影响。
 
@@ -229,14 +232,16 @@ sudo bash install.sh install --version vX.Y.Z
 - 令牌只交付初始令牌，轮换不归安装器。
 - 终端会话不跨服务重启持久化。
 - 没有内置 SSH 隧道，也没有网络穿透。
-- 安装、升级、回退、卸载与重装恢复已在 **Ubuntu 24.04.5 隔离 VM** 全流程实测通过；Windows 打包与真实 `v0.7.0` tag / Release 尚未验证或发布。最新正式版仍为 `v0.6.0`。详见 [[tasks/linux-installer/RESULTS.md|验收留档]]。
+- 安装、升级、回退、卸载与重装恢复已在 **Ubuntu 24.04.5 隔离 VM** 验收。v0.7.0 尚未发布；Windows 打包与真实 Release 尚待发布链验证。详见 [[tasks/linux-installer/RESULTS.md|验收留档]]。
 - 宿主镜像代理只监听回环地址，没有本地客户端认证。
+- 未自动配置 HTTPS/反代；自托管语音依赖安全上下文，HTTP 仅回环可用。
 
 ## 11. 实例文件位置
 
 | 路径 | 内容 |
 |---|---|
-| `/opt/sandbox-platform/<部署者 UID>/etc/config.json` | 实例配置（监听地址、端口、数据根、版本） |
+| `/opt/sandbox-platform/<部署者 UID>/etc/config.json` | 实例配置（监听地址、端口、数据根、网页开关、版本） |
+| `/opt/sandbox-platform/<部署者 UID>/versions/<版本>/frontend/dist/` | 同版本网页前端产物（开关为 `on` 时由后端同端口托管） |
 | `/opt/sandbox-platform/<部署者 UID>/etc/state.json` | 当前版本、已安装版本列表 |
 | `/opt/sandbox-platform/<部署者 UID>/versions/<版本>/` | 各版本的程序与虚拟环境 |
 | `/opt/sandbox-platform/<部署者 UID>/bin/sandbox-helper` | 受限特权 helper（唯一提权入口） |

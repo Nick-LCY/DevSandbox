@@ -134,15 +134,22 @@ status: todo        # todo | doing | done | blocked
 - [[tasks/file-preview-extension/README.md|文件预览扩展任务集]] — 图片与 PDF 预览、Obsidian 内嵌图片鉴权修复，见 [[tasks/file-preview-extension/RESULTS.md|初轮 01～08 留档]]。[[tasks/file-preview-extension/README.md#后续改造（2026-12-13）|PDF 连续滚动、双端工具栏与旋转]] 与初轮功能均已随 `v0.6.0` 发布。**01～08 全部 `done`（2026-12-14）**。Windows 桌面壳与 Android 手机打开图片和 PDF 预览通过，iOS 未验证。前端门禁通过，未跑 Playwright。
 - [[tasks/start-reuse-container/README.md|沙箱启动复用已有主容器任务集]] — **01 `done`（2026-12-14）**。停止再启动保留容器 ID 和未挂载文件，见 [[tasks/start-reuse-container/RESULTS.md|事故与定向验收留档]]。[[architecture/decisions/0030-沙箱启动复用已有主容器.md|ADR 0030]] 取代此前镜像缓存清单、文件窗格任务中关于重启重新注入环境变量的约定。[[tasks/start-reuse-container/02-documentation.md|02 模块文档同步]] `done`，三份说明均已更新。
 - [[tasks/instance-isolation/README.md|同宿主多实例隔离与控制台权限任务集]] — **真实双实例宿主核心验收已通过**（真实 Linux 宿主，两个部署者账号各自独立低权限服务与受限 sudo helper，两个真实 Rootless Docker 实例，代理/缓存/CA 分离）；宿主验收暴露的 3 项产品缺陷已由 `9acea4c`、`bef0ed6` 修复并复验通过；四类越权创建实测均返回 400 并回滚干净；留档见 [[tasks/instance-isolation/RESULTS.md|RESULTS]]。安装、升级回退、卸载器与重启物理宿主未覆盖。
-- [[tasks/linux-installer/README.md|Linux 公开试用安装器任务集]] — 实现已完成、未发版；隔离 Ubuntu 24.04.5 VM 全链路与边界复验通过，源码 `0.7.0`，最新正式版 `v0.6.0`。旧 root 套件与宿主误跑事故均如实留档；线上网页浏览器实测及边界见 [[tasks/linux-installer/RESULTS.md|RESULTS]]。
+- [[tasks/self-hosted-console/README.md|自托管控制台形态任务集]] — **实现与测试完成，发布待执行；01~06 全部 `done`**。Linux 同包前端、`--web-ui on|off` / `--frontend-dist`、meta 注入、同源仅填令牌与语音跨后端阻断均已验收；真实 tag / Release 未做。详见 [[tasks/linux-installer/RESULTS.md|验收留档]]。
+- [[tasks/self-hosted-console/01-backend-static-hosting.md]] — 后端可选静态托管与 `--web-ui on|off`（done）
+- [[tasks/self-hosted-console/02-unified-dist-meta-injection.md]] — 统一 dist 与后端注入运行期 meta（done）
+- [[tasks/self-hosted-console/03-frontend-connection-default.md]] — 前端连接默认同源、首次只填令牌（done）
+- [[tasks/self-hosted-console/04-voice-same-origin-platform-proxy.md]] — 语音同源端点与 BYOK 直发 Cloudflare 官方 API（done）
+- [[tasks/self-hosted-console/05-cross-backend-credential-guard.md]] — 跨后端形态阻断语音凭据误发（done）
+- [[tasks/self-hosted-console/06-acceptance-release-and-docs.md]] — 统一测试、v0.7.0 发布与文档收口（done：实现与测试完成，发布待执行）
+- [[tasks/linux-installer/README.md|Linux 公开试用安装器任务集]] — 实现与安装、自托管验收完成；06 与 08 保持 `doing`，同包前端、`--frontend-dist` 已验收。真实 tag / Release 与 Windows 打包验证未做；旧 root 技术债与线上网页边界见 [[tasks/linux-installer/RESULTS.md|RESULTS]]。
 - [[tasks/linux-installer/01-install-script-and-preflight.md]] — 安装脚本骨架与依赖预检：参数、预检汇总、匿名下载与 `SHA256SUMS` 校验（done）
 - [[tasks/linux-installer/02-first-install.md]] — 首次安装：实例目录、服务单元与受限授权、配置与令牌、端口分配与持久化（done；VM 边界复验见任务留档）
 - [[tasks/linux-installer/03-versioned-install.md]] — 指定版本安装：版本固定下载来源、校验失败中止、安装后版本一致（done；真实 tag 资产路径待真实 tag 推送后复验）
 - [[tasks/linux-installer/04-upgrade-and-rollback.md]] — 升级与回退：数据保留、中断提示、启动失败自动回退（done）
 - [[tasks/linux-installer/05-uninstall-and-reinstall.md]] — 卸载与重装恢复：只停本实例、保留恢复数据、重装恢复（done；VM 补做重装请求端口冲突保留原端口并告警、非本实例代理不停）
-- [[tasks/linux-installer/06-unified-release.md]] — 统一版本发布：Linux 后端包、`install.sh`、`SHA256SUMS` 进同 tag Release，版本一致性校验扩容（doing：发布链与统一版本命令已交付，出包三件套摘要 / 解包 `uv sync` / 版本门禁 **14 字段**已实测；**真实 tag 发布与 Windows 打包验证未做**）
+- [[tasks/linux-installer/06-unified-release.md]] — 统一版本发布：Linux 后端包、`install.sh`、`SHA256SUMS` 与同包前端进同 tag；发布链、自托管前端、`--frontend-dist` 与验收完成，**真实 tag / Release 与 Windows 打包未做（doing）**
 - [[tasks/linux-installer/07-version-display-and-compat.md]] — 版本展示与兼容：客户端与服务端版本与构建信息、按接口版本判断兼容（done）
-- [[tasks/linux-installer/08-acceptance-and-docs.md]] — 验收与文档收口：隔离 VM 验收、清理核对、PRD 核销、对外文档与留档已完成；真实 tag、Windows 打包验证、部署发布未完成。
+- [[tasks/linux-installer/08-acceptance-and-docs.md]] — 验收与文档收口：隔离 VM、自托管与文档验收完成；真实 tag / Release 与 Windows 打包未做（doing）。
 - [[tasks/linux-installer/RESULTS.md]] — Linux 公开试用安装器留档：验证环境、实测矩阵、边界复验、门禁数字、旧 root 套件隔离复跑（技术债）、清理核对、线上网页实测、**宿主事故如实记载**、未覆盖范围
 
 ## 看板

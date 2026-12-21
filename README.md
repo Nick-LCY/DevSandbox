@@ -31,22 +31,17 @@ sudo bash install.sh install
 要点：
 
 - 默认监听 `0.0.0.0:28642`，端口被占用时自动改用可用端口并持久化（服务以非 root 账号运行，端口需 ≥1024）。
+- 从 v0.7.0 起默认同端口自托管网页；`--web-ui off` 切为纯 API，开关持久化，显式切换重启服务。
 - 访问令牌只落盘不打印，查看命令：`sudo cat /var/lib/sandbox-platform/$(id -u)/console/console-token.json`。
 - 服务以独立的低权限账号运行，不进宿主 Docker 组（镜像枚举走受限 helper），不下发宽泛免密 sudo。
 - 安装器不自动配置 HTTPS、不改防火墙、不迁移旧的手工部署。
 
 ### 连接网页控制台
 
-前端托管在 HTTPS 站点（<https://dev.sankabox.com/>）上，控制台里填「后端地址 + 访问令牌」即可。
+从 v0.7.0 起，Linux 安装默认在同一端口提供网页与 API。首次打开自托管页面只需填本实例访问令牌；之后可在连接设置改连其他后端。传给其他后端时，自托管语音会停用，不会发送语音密钥或令牌。
 
-**浏览器连接策略实测**：线上页面 GET 200。Chromium 156 对本机私网字面地址 `172.17.0.1` 的临时模拟健康应答器，在授予 `local-network-access` 后可读 CORS 预检与模拟 401 / 200 响应，模拟 WS 握手 101 并收到消息；未连生产后端、未用真实令牌、未做网络拦截。公网 HTTP 被混合内容规则阻止。浏览器行为有差异，不能概括为所有非回环 HTTP 都拦；实际私网服务建议 HTTPS 或 SSH。可行做法：
+语音需安全上下文（HTTPS 或回环地址）。远程访问建议使用 HTTPS 反向代理或 SSH 端口转发。HTTP 上令牌与终端内容均为明文，不要把端口暴露到公网。官方网页与 Windows 桌面端保持现有 Worker 语音路径。
 
-1. 在控制台主机上自备 HTTPS 反向代理（Caddy / nginx，支持 WebSocket 升级），控制台里填 `https://console.example.com`；
-2. 用 SSH 端口转发（**你本机的命令，不是平台内置隧道**）：`ssh -N -L 28642:127.0.0.1:28642 deployer@192.0.2.10`，控制台里填 `http://127.0.0.1:28642`（回环不受该限制）；
-3. 从控制台主机本机的浏览器访问时，后端地址填 `http://127.0.0.1:28642`（后端只提供 `/api`，网页界面仍从前端站点加载）；
-4. Windows 桌面客户端可用 `http://192.0.2.10:28642` 连接，但这条路径**未在 WebView2 环境实测**，不保证一定连得上。
-
-走明文 HTTP 时令牌与终端内容都是明文，不要把控制台端口暴露到公网。
 
 ### Windows 桌面端
 
@@ -136,10 +131,12 @@ uv run --project apps/web/backend python -m sandbox_console   # 启动服务
 | 监听地址 | 默认 `127.0.0.1:8000`；用环境变量 `SANDBOX_CONSOLE_HOST` / `SANDBOX_CONSOLE_PORT` 覆盖 |
 | 访问令牌 | 全部 `/api`（含终端 WebSocket）受令牌保护：环境变量 `SANDBOX_CONSOLE_TOKEN` 注入优先（不落盘），未注入时服务在平台数据根生成 `console-token.json`（权限 `0600`）；启动日志只打路径不打令牌。请求带 `Authorization: Bearer <令牌>`，详见 `apps/web/backend/API.md` 第 14 章 |
 | 网络边界 | 令牌是**单一凭据**（不做账号体系与多用户隔离）：拿到它即拥有平台的全部能力。可以改成内网地址，**仍不得暴露公网**；绑非回环地址时启动会打醒目告警 |
-| 跨源口径 | CORS 放行任意来源（`Access-Control-Allow-Origin: *`），终端 WebSocket 握手不校验 `Origin`；准入边界只有令牌与票据。浏览器策略另有混合内容与本地网络权限；实测范围和边界见下方连接说明，不能概括为所有非回环 HTTP 都拦 |
+| 跨源口径 | CORS 放行任意来源（`Access-Control-Allow-Origin: *`），终端 WebSocket 握手不校验 `Origin`；请求仍需令牌与票据。浏览器安全上下文与本地网络策略可能影响跨源连接 |
+
 | 平台数据根 | 走 `SANDBOX_PLATFORM_HOME`（默认 `/var/lib/sandbox-platform`），与命令行一致 |
 | 权限要求 | 宿主操作（建用户、写 `/etc/subuid`、启停用户级守护进程）需要特权：进程本身是 root 时直接执行，否则走免密 sudo，且 sudo 规则要同时覆盖 `sudo -n <宿主特权命令>` 与 `sudo -n -u <任意沙箱用户> <命令>` 两条通道。**这是本机开发的前提，不是部署模型** |
-| 前端托管 | 后端只提供 `/api`，不托管前端（根路径 `/` 返回 404）；前端由 Cloudflare Workers 独立托管，部署见 [`infra/README.md`](infra/README.md) |
+| 前端托管 | 开发时默认纯 API（根路径 `/` 返回 404）；设置 `SANDBOX_CONSOLE_DIST` 后同端口托管静态前端。Linux 安装器从 v0.7.0 起默认启用，详见安装指南；Cloudflare Worker 仍独立服务官方网页 |
+
 | 网页终端 | WebSocket 握手要带一次性票据（`POST /api/auth/ticket` 换，30 秒内有效、用过即废），浏览器 `WebSocket` 不能设自定义头，长期令牌不进 URL |
 | 接口文档 | `apps/web/backend/API.md`；运行时的交互式文档在 `/docs`，**默认关闭**，需要时用 `SANDBOX_CONSOLE_DOCS=1` 开启 |
 | 错误响应 | 统一 `{"detail": "中文消息"}`；400 / 404 / 409 保留平台异常原文，500 只回「平台内部错误，请查看服务日志」 |
@@ -179,7 +176,8 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8000/api/proxy/cache
 
 ### 前端部署到 Cloudflare（`infra/`）
 
-网页控制台的**前端产物**托管在 **Cloudflare Workers + 静态资产**上（**不是 Pages**），自定义域名 **`dev.sankabox.com`**；**后端只提供 `/api`**（根路径 `/` 返回 404）。部署链是**手动**的，**顺序是硬约束**：
+网页控制台官方前端继续托管在 **Cloudflare Workers + 静态资产**（不是 Pages），自定义域名 `dev.sankabox.com`。Linux 安装可从 v0.7.0 起选择同端口自托管；两种部署形态共用同版前端产物。部署链是手动的：
+
 
 ```bash
 # 1) 先部署 Worker（内含前端构建）：deploy 脚本 = 先 build 再 wrangler deploy
@@ -199,7 +197,8 @@ cd infra && terraform apply
 | 改前端时 | **只需重跑第 1 步**；`terraform apply` **不重传静态资产** |
 | 详见 | `infra/README.md`；决策见 [[architecture/decisions/0019-控制台前端托管到CloudflareWorkers.md|ADR 0019]] |
 
-> **与后端部署互不依赖**：后端只提供 `/api`，前端产物与后端进程**各自独立发布**——改前端不必重启后端。
+> 官方 Worker 与 Linux 自托管部署分别服务官方网页和 Linux 实例；Linux 的同源前端与 API 随安装包版本一起部署。
+
 
 ### 本机开发运行前提
 
