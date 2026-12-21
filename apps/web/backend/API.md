@@ -646,7 +646,8 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 | 前缀 | `/api` |
 | 启动入口 | `uv run --project apps/web/backend python -m sandbox_console` |
 | 监听地址 | 默认 `127.0.0.1:8000`，用 `SANDBOX_CONSOLE_HOST` / `SANDBOX_CONSOLE_PORT` 覆盖；非回环地址启动时打醒目告警（口径：**已启用令牌认证**，但令牌是单一凭据） |
-| 前端托管 | **无**：后端只提供 `/api`，不托管前端静态资源（前端由 Cloudflare Workers 独立托管，根路径 `/` 返回 404） |
+| 前端托管 | 开发默认未设置 `SANDBOX_CONSOLE_DIST`，纯 API（`/` 返回 404）；安装器启用网页时设置该变量，同一端口提供静态前端与 `/api`。前端产物在入口页注入自托管标记，不注入凭据 |
+
 | 接口文档 | `/docs` 与 `/openapi.json` **默认关闭**；用 `SANDBOX_CONSOLE_DOCS=1` 显式开启（接口清单不外泄）。**开启后 `/docs` 与 `/openapi.json` 不受令牌保护**（中间件只拦 `/api` 前缀），仅限本机排查时临时开启，排查完关掉 |
 | 错误响应体 | 统一 `{"detail": "中文消息"}`；400 / 404 / 409 保留平台异常原文，500 只给固定文案（原文只进日志） |
 | 鉴权 | **全部 `/api`（含终端 WebSocket）受访问令牌保护**；`/api/health` **不豁免**；详见第 14 章 |
@@ -689,6 +690,8 @@ docker exec -i <转发容器> socat - TCP:<沙箱容器名>:<容器端口>
 | GET | `/api/terminal/sessions` | 查询参数 `sandbox`（可选） | `TerminalSessionModel[]` | 终端会话管理器（见第 12 节） |
 | DELETE | `/api/terminal/sessions/{session_id}` | — | `TerminalSessionDeleteResponse` | 终端会话管理器（见第 12 节） |
 | WS | `/api/terminal/sessions/{session_id}` | 帧协议见 12.3 | 二进制帧 + 文本帧 | 终端会话管理器（见第 12 节） |
+| POST | `/api/voice/stt` | `accountId`、`token`、`audioBase64`、`language`（可选） | 200 成功文本或对应错误码 | 自托管 BYOK 语音转写；由本实例后端代发 Cloudflare 官方 API |
+| POST | `/api/voice/verify` | `accountId`、`token` | 200 成功状态或对应错误码 | 自托管 BYOK 凭据校验；由本实例后端代发 Cloudflare 官方 API |
 | GET / POST / DELETE | `/api/templates`、`/api/templates/{id}/rename` | `TemplateCreateRequest` / `TemplateRenameRequest` | `TemplateResponse[]` / `TemplateResponse` / `TemplateDeleteResponse` | 启动模板（见第 13 节） |
 | POST | `/api/sandboxes/{name}/files/upload` | **raw body**（`application/octet-stream`，**流式读**，无 multipart） | `FileUploadResponse` | 运行期文件传输（见第 16 章） |
 | GET | `/api/sandboxes/{name}/files/download` | 查询参数 `path` | `StreamingResponse`（字节流 + `Content-Disposition`） | 运行期文件传输（见第 16 章） |
@@ -1115,7 +1118,8 @@ TTY 负责（容器内拿到的是真实 TTY，默认 termios 生效）。
 | 令牌比对 | 一律 `hmac.compare_digest`（常量时间）；源码里不出现对令牌的 `==` / `in` 比较 |
 | 请求头 | `Authorization: Bearer <令牌>` |
 | 认证失败 | `401` + `{"detail": "访问令牌无效或缺失"}`；**缺失与错误不区分**，不回显令牌，不把令牌写进日志 |
-| 拦截范围 | **只拦 `/api` 前缀**：根路径等非 `/api` 路径（`/`、`/docs`、`/openapi.json`）不拦——本服务不再托管静态资源 |
+| 拦截范围 | 令牌中间件拦 `/api` 前缀；纯 API 形态下非 `/api` 路径无静态处理，根路径 404。启用静态托管时，入口页与静态资源不在 `/api` 下，不要求令牌 |
+
 | 接口文档开关 | `/docs` 与 `/openapi.json` **默认关闭**，用 `SANDBOX_CONSOLE_DOCS=1` 显式开启。**开启时这两个路径不受令牌保护**（令牌闸只拦 `/api` 前缀），且 CORS 已放行任意来源 → **现已跨源可读**（任意网页都能拿到接口清单）。**仅限本机排查时临时开启，排查完关掉** |
 | `/api/health` | **不豁免**：没令牌同样 401。401 也是健康口径的一部分——前端靠它区分「后端不可达」与「令牌无效」 |
 | WebSocket 路由准入 | 中间件对 WS scope **默认拒绝**（fail-closed）：只有显式登记的 WS 路由才放行到路由层——终端 WS 登记在**豁免清单**（票据闸在路由侧），隧道 WS 登记在 **Bearer 清单**（中间件校验 `Authorization: Bearer`，桌面端 Rust 客户端能设请求头）。**两份清单都没登记的 WS 路由一律拒握手**：将来新增 WS 路由而忘了写鉴权时，默认被拒（不是裸奔） |

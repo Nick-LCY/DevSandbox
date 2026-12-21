@@ -1,7 +1,7 @@
-"""应用工厂：装配路由、错误映射与生命周期钩子。
+"""应用工厂：装配 API、可选自托管静态前端与生命周期钩子。
 
-本服务是**纯 API 服务**：只提供 ``/api``，不再托管前端静态资源
-（前端由 Cloudflare Workers 独立托管）。
+未设置 ``SANDBOX_CONSOLE_DIST`` 时维持纯 API 形态；安装器显式设置后，
+同一端口额外托管可信版本目录中的前端产物。所有 ``/api`` 仍受 Bearer 保护。
 """
 
 from __future__ import annotations
@@ -38,7 +38,9 @@ from .auth import (
 from .errors import install_exception_handlers
 from .forwards import TunnelRegistry
 from .routes import api_router
+from .routes.voice import router as voice_router
 from .sessions import prepare_sessions_dir, purge_leftover_sessions
+from .static_assets import StaticSite, install_static_site
 from .templates import ensure_builtin_templates, prepare_templates_dir
 from .terminal import TerminalSessionManager
 
@@ -65,6 +67,13 @@ def docs_enabled() -> bool:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """服务生命周期钩子：准备数据目录，清理上次遗留的终端会话与端口转发。"""
     config: PlatformConfig = app.state.platform_config
+
+    # 显式启用时，静态目录是同源可执行内容的信任根。缺文件或不安全目录
+    # 必须清楚失败启动；未配置时保持纯 API 形态。
+    static_site: StaticSite | None = getattr(app.state, "static_site", None)
+    if static_site is not None:
+        static_site.validate()
+
     try:
         if config.instance_id:
             # Bound instances receive root-managed runtime directories at install time;
@@ -197,10 +206,11 @@ def create_app(config: PlatformConfig | None = None) -> FastAPI:
     config : 平台配置，缺省按环境变量装配
 
     连接层的两道闸在这里装上：外层跨源放行（CORS，任意来源）、内层令牌认证
-    （只拦 ``/api`` 前缀）。令牌本身在生命周期钩子里解析（见 ``lifespan``）。
+    （只拦 ``/api`` 前缀）。
 
-    本服务是**纯 API 服务**：只提供 ``/api``，不再托管前端静态资源
-    （前端由 Cloudflare Workers 独立托管）。
+    ``SANDBOX_CONSOLE_DIST`` 未设置或为空时保持纯 API 形态；显式设置为可信
+    ``frontend/dist`` 后，在同一端口托管静态前端。显式路径不安全或缺入口页时，
+    生命周期启动检查会抛出清楚的配置错误。
 
     生命周期服务不在这里注入：路由通过依赖注入取整个进程共用的实例，
     测试用 ``dependency_overrides`` 替换。
@@ -220,6 +230,12 @@ def create_app(config: PlatformConfig | None = None) -> FastAPI:
     app.state.tunnel_registry = TunnelRegistry()
     install_exception_handlers(app)
     app.include_router(api_router, prefix=API_PREFIX)
+    # 语音模块自带 /voice 前缀；与其余 API 同挂 /api 下并由 Bearer 中间件保护。
+    app.include_router(voice_router, prefix=API_PREFIX)
+    static_site = StaticSite.from_env()
+    if static_site is not None:
+        app.state.static_site = static_site
+        install_static_site(app, static_site)
     _install_connection_middleware(app)
     return app
 
@@ -237,10 +253,10 @@ def _install_connection_middleware(app: FastAPI) -> None:
     顺序要紧：跨源放行在外层，预检请求（``OPTIONS``）由它直接应答，不会落到
     内层的令牌认证上——预检请求本来就不带 ``Authorization`` 头。
 
-    两道闸各管一段：令牌认证只拦 ``/api`` 前缀（根路径等非 ``/api`` 路径
-    （``/``、``/docs``、``/openapi.json``）不拦——本服务不再托管静态资源），
-    跨源放行只管来源（**任意来源都放行**，2026-11-03 用户决策：来源不是安全
-    边界，准入边界只有令牌与票据）。
+    两道闸各管一段：令牌认证只拦 ``/api`` 前缀（根路径与静态产物不拦——浏览器
+    加载入口和资源时还没有令牌，前端随后在 API 请求上带 Bearer），跨源放行只
+    管来源（**任意来源都放行**，2026-11-03 用户决策：来源不是安全边界，准入
+    边界只有令牌与票据）。
 
     令牌闸对 WebSocket 是 **fail-closed**：两份清单（豁免清单 = 路由自己鉴权；
     Bearer 清单 = 中间件校验令牌）里显式登记的 WS 路由才放行到路由层，

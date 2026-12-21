@@ -20,6 +20,9 @@ dependencies = [
     # 装不上（缺 wheel 的平台、musl、源码编译环境）时整条「快照恢复」能力缺失，
     # 服务端按降级路径运行（回放环形缓冲，功能不崩、少一点历史）。
     "pyghostty==0.1.4",
+    # 语音输入的自托管代发：把用户自带的 Cloudflare 凭据代发到官方 API。
+    # 异步客户端（httpx 的发行版），不额外引入别的 HTTP 栈。
+    "httpx2>=2.16.0",
 ]
 
 [tool.uv.sources]
@@ -28,7 +31,6 @@ sandbox-platform-core = { workspace = true }
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.16.0",
     "pytest>=8.0",
 ]
 

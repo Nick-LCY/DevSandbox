@@ -436,6 +436,7 @@ version = "0.7.0"
 source = { editable = "web/backend" }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpx2" },
     { name = "pyghostty" },
     { name = "sandbox-platform-core" },
     { name = "uvicorn" },
@@ -444,13 +445,13 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx2" },
     { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.162.0" },
+    { name = "httpx2", specifier = ">=2.16.0" },
     { name = "pyghostty", specifier = "==0.1.4" },
     { name = "sandbox-platform-core", editable = "core" },
     { name = "uvicorn", specifier = ">=0.54.0" },
@@ -458,10 +459,7 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "httpx2", specifier = ">=2.16.0" },
-    { name = "pytest", specifier = ">=8.0" },
-]
+dev = [{ name = "pytest", specifier = ">=8.0" }]
 
 [[package]]
 name = "sandbox-platform-core"

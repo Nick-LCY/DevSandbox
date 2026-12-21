@@ -178,6 +178,11 @@ async def read_sandbox_file(
     stream = await open_read(manager, name, path, limit)
     headers: dict[str, str] = {
         READ_BINARY_HEADER: "true" if stream.is_binary else "false",
+        # 文件内容来自用户可写沙箱目录。固定为下载型原始字节并禁用 MIME 嗅探，
+        # 防止 HTML / SVG 被浏览器当作同源可执行文档内联打开。前端 fetch 预览
+        # 按字节签名识别图片 / PDF；Content-Disposition 不改变 fetch 的消费方式。
+        "Content-Disposition": "attachment",
+        "X-Content-Type-Options": "nosniff",
     }
     if stream.size is not None:
         headers[READ_SIZE_HEADER] = str(stream.size)

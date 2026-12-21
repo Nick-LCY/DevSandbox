@@ -982,6 +982,8 @@ def test_read_without_max_bytes_reads_everything(
     assert response.status_code == 200
     assert manager.read_calls[-1][2] is None
     assert response.content == b"0123456789"
+    assert response.headers["content-disposition"] == "attachment"
+    assert response.headers["x-content-type-options"] == "nosniff"
 
 
 @pytest.mark.parametrize("bad", ["0", "-1", "-100"])
