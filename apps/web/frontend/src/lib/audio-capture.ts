@@ -7,6 +7,15 @@ export const VOICE_MIN_RECORDING_MS = MIN_RECORDING_MS;
 export const MICROPHONE_ERROR_MESSAGE =
   '无法访问麦克风，这是浏览器或系统权限问题，请允许本页面使用麦克风后重试。';
 
+/**
+ * 麦克风**能力**缺失（非安全上下文下浏览器不提供 `getUserMedia`）。
+ *
+ * 与权限被拒是两回事：权限问题可以授权解决，能力缺失只能换个访问方式
+ * （HTTPS 或回环地址）。
+ */
+export const MICROPHONE_UNAVAILABLE_MESSAGE =
+  '当前环境不提供麦克风能力（需 HTTPS 或 localhost），无法录音。';
+
 export interface PcmLoudness {
   rmsDbfs: number;
   peakDbfs: number;
@@ -294,7 +303,8 @@ function audioConstraints(): MediaStreamConstraints {
 /** Create one capture session. The caller must stop or discard it exactly once. */
 export async function startAudioCapture(): Promise<AudioCaptureSession> {
   if (!navigator.mediaDevices?.getUserMedia) {
-    throw new DOMException('getUserMedia is unavailable', 'NotAllowedError');
+    // 能力缺失（非安全上下文）：与权限被拒分开报，别让用户去授权一个不存在的权限。
+    throw new DOMException('getUserMedia is unavailable', 'NotSupportedError');
   }
   let stream: MediaStream;
   try {

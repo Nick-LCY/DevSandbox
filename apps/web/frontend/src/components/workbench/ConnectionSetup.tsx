@@ -5,7 +5,7 @@ import { api } from '../../api/client';
 import type { HealthResponse } from '../../api/types';
 import {
   clearPendingConnection,
-  DEFAULT_BACKEND_BASE_URL,
+  defaultBackendBaseUrl,
   describeHealthFailure,
   normalizeBaseUrl,
   readPendingConnection,
@@ -43,8 +43,10 @@ interface ConnectionSetupProps {
  * **这是页面状态，不是路由**：地址栏仍然是 `#/`，刷新页面回到这里。
  *
  * 配置口径（决策 D：**基址恒非空**）：
- * - 后端地址**默认值 `http://127.0.0.1:8000`**（`DEFAULT_BACKEND_BASE_URL`），
- *   允许编辑，**不允许置空**（网页形态与桌面形态一个口径）；
+ * - 后端地址**默认值随形态而定**（`defaultBackendBaseUrl()`）：自托管是当前
+ *   页面所属实例的 origin（首次连接只要粘令牌），官方网页 / 桌面壳是
+ *   `http://127.0.0.1:8000`；允许编辑，**不允许置空**（网页形态与桌面形态
+ *   一个口径）；
  * - 访问令牌必填（后端对全部 `/api` 生效，没有令牌就换不到数据）。
  *
  * 「保存并连接」的动作口径：**先体检再保存**——只有健康检查通过才保存配置、
@@ -217,7 +219,7 @@ export function ConnectionSetup({ config, desktop, onSave }: ConnectionSetupProp
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
-              placeholder={DEFAULT_BACKEND_BASE_URL}
+              placeholder={defaultBackendBaseUrl()}
               onChange={(event) => setBaseUrl(event.target.value)}
               data-testid="page-connection-base-url-input"
             />

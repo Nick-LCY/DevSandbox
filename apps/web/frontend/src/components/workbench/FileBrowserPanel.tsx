@@ -17,6 +17,7 @@ import {
 
 import { api, MediaTooLargeError, TextNotPreviewableError, type TransferProgress } from '../../api/client';
 import type { FileListEntry } from '../../api/types';
+import { describeClipboardFailure } from '../../lib/browser-capability';
 import { cn } from '../../lib/cn';
 import { downloadSandboxFile } from '../../lib/file-download';
 import { MediaFormatError, validateMediaSignature } from '../../lib/media-preview';
@@ -1520,7 +1521,7 @@ export function FileBrowserPanel({
     const text = previewView.text;
     const reportFailure = (): void => {
       if (aliveRef.current) {
-        show('error', '复制到系统剪贴板失败', { source: 'file-browser' });
+        show('error', describeClipboardFailure('copy'), { source: 'file-browser' });
       }
     };
     try {

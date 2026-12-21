@@ -28,6 +28,8 @@
  */
 import { useCallback, useMemo, useState } from 'react';
 
+import { isSelfHostedPage, pageOrigin } from './hosting-mode';
+
 /** 连接配置。 */
 export interface ConnectionConfig {
   /**
@@ -56,6 +58,26 @@ export const PENDING_CONNECTION_STORAGE_KEY = 'sandbox-console-connection-pendin
 
 /** 默认后端地址（基址恒非空时的兜底值）。 */
 export const DEFAULT_BACKEND_BASE_URL = 'http://127.0.0.1:8000';
+
+/**
+ * 当前形态下的**默认后端地址**。
+ *
+ * - **自托管**（页面带 `sandbox-hosting=self` 标记）：当前页面所属的那个后端
+ *   实例 —— 也就是 `location.origin`。控制台页面与 `/api` 由同一个实例伺服，
+ *   首次连接只要粘令牌即可。
+ * - **官方网页 / 桌面壳**：沿用 `DEFAULT_BACKEND_BASE_URL`（老行为不变）。
+ *
+ * 这个值只在**没有可用连接配置**时兜底：已存连接一律照旧读取，不被覆盖。
+ */
+export function defaultBackendBaseUrl(): string {
+  if (isSelfHostedPage()) {
+    const origin = pageOrigin();
+    if (origin) {
+      return origin;
+    }
+  }
+  return DEFAULT_BACKEND_BASE_URL;
+}
 
 /** 默认配置：默认基址 + 空令牌（= 未配置）。 */
 export const DEFAULT_CONNECTION_CONFIG: ConnectionConfig = {
@@ -87,12 +109,14 @@ function resolveStorage(storage?: Storage | null): Storage | null {
  * - 补 scheme：用户填 `127.0.0.1:8000` 时按 `http://127.0.0.1:8000` 处理（省一次心智负担）。
  * - 去尾部斜杠：基址后面要直接拼 `/api/...`，多一个斜杠会出现 `//`。
  * - **空值 → 默认地址**：基址恒非空（决策 D），空串不再表示「同源」，
- *   一律归一为 `DEFAULT_BACKEND_BASE_URL`（存量存储里的空基址也走这条）。
+ *   一律归一为**当前形态的默认地址**（`defaultBackendBaseUrl()`：自托管是
+ *   页面所属实例的 origin，其余是 `DEFAULT_BACKEND_BASE_URL`）。存量存储里的
+ *   空基址也走这条。
  */
 export function normalizeBaseUrl(raw: string): string {
   const text = raw.trim();
   if (text === '') {
-    return DEFAULT_BACKEND_BASE_URL;
+    return defaultBackendBaseUrl();
   }
   const withScheme = SCHEME_PATTERN.test(text) ? text : `http://${text}`;
   const trimmed = withScheme.replace(/\/+$/, '');
@@ -144,16 +168,16 @@ export function validateBaseUrl(raw: string): string {
 export function readStoredConnection(storage?: Storage | null): ConnectionConfig {
   const store = resolveStorage(storage);
   if (!store) {
-    return { ...DEFAULT_CONNECTION_CONFIG };
+    return { backendBaseUrl: defaultBackendBaseUrl(), token: '' };
   }
   try {
     const raw = store.getItem(CONNECTION_STORAGE_KEY);
     if (raw === null) {
-      return { ...DEFAULT_CONNECTION_CONFIG };
+      return { backendBaseUrl: defaultBackendBaseUrl(), token: '' };
     }
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      return { ...DEFAULT_CONNECTION_CONFIG };
+      return { backendBaseUrl: defaultBackendBaseUrl(), token: '' };
     }
     const record = parsed as Record<string, unknown>;
     return {
@@ -164,7 +188,7 @@ export function readStoredConnection(storage?: Storage | null): ConnectionConfig
     };
   } catch {
     // 读不到 / 解析失败：回落默认（未配置）。
-    return { ...DEFAULT_CONNECTION_CONFIG };
+    return { backendBaseUrl: defaultBackendBaseUrl(), token: '' };
   }
 }
 

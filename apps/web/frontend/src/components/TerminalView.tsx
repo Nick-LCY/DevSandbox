@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css';
 
 import { fetchAuthTicket } from '../api/client';
 import { useKeyboardOpen } from '../lib/mobile-keyboard';
+import { describeClipboardFailure } from '../lib/browser-capability';
 import { cn } from '../lib/cn';
 import { getConnectionConfig } from '../lib/connection';
 import {
@@ -477,7 +478,7 @@ export function TerminalView({
       try {
         const clipboard = navigator.clipboard;
         if (!clipboard || typeof clipboard.writeText !== 'function') {
-          reportClipboardFailure('复制到系统剪贴板失败');
+          reportClipboardFailure(describeClipboardFailure('copy'));
           return;
         }
         void clipboard.writeText(selection)
@@ -488,12 +489,12 @@ export function TerminalView({
           })
           .catch(() => {
             if (!disposed) {
-              reportClipboardFailure('复制到系统剪贴板失败');
+              reportClipboardFailure(describeClipboardFailure('copy'));
             }
           });
       } catch {
         // 非标准实现可能同步抛错：归入失败分支（与异步失败同一条提示）。
-        reportClipboardFailure('复制到系统剪贴板失败');
+        reportClipboardFailure(describeClipboardFailure('copy'));
       }
     };
 
@@ -507,7 +508,7 @@ export function TerminalView({
       try {
         const clipboard = navigator.clipboard;
         if (!clipboard || typeof clipboard.readText !== 'function') {
-          reportClipboardFailure('读取系统剪贴板失败');
+          reportClipboardFailure(describeClipboardFailure('read'));
           return;
         }
         void clipboard
@@ -520,12 +521,12 @@ export function TerminalView({
           })
           .catch(() => {
             if (!disposed) {
-              reportClipboardFailure('读取系统剪贴板失败');
+              reportClipboardFailure(describeClipboardFailure('read'));
             }
           });
       } catch {
         // 非标准实现可能同步抛错：归入失败分支（与异步失败同一条提示）。
-        reportClipboardFailure('读取系统剪贴板失败');
+        reportClipboardFailure(describeClipboardFailure('read'));
       }
     };
 

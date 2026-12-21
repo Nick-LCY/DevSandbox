@@ -1,8 +1,5 @@
-import {
-  VOICE_INPUT_EDGE_STT_URL,
-  VOICE_INPUT_EDGE_VERIFY_URL,
-} from '../lib/voice-endpoint';
 import { normalizeVoiceAccountId, normalizeVoiceCredential } from '../lib/voice-preferences';
+import { currentVoiceTarget, type VoiceTarget } from '../lib/voice-target';
 
 /** Error codes shared by both Worker voice endpoints. */
 export type VoiceErrorCode =
@@ -31,6 +28,20 @@ export const VOICE_ERROR_MESSAGES: Readonly<Record<VoiceErrorCode, string>> = {
   // Cloudflare account or upstream authentication failure.
   BAD_REQUEST: '凭据格式不正确，请检查 Account ID 与 API Token。',
 };
+
+/**
+ * 语音能力被**明确停用**（不是上游报错）。
+ *
+ * 触发情形（见 `src/lib/voice-target.ts`）：自托管形态下页面与后端实例不匹配
+ * （用户手动切到了别的后端），或页面不是安全上下文（浏览器不提供麦克风能力，
+ * 语音密钥还会明文过网）。这类情形**一个请求都不发**，只把中文原因交给界面。
+ */
+export class VoiceUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'VoiceUnavailableError';
+  }
+}
 
 export interface VoiceTranscriptionRequest {
   accountId: string;
@@ -80,15 +91,46 @@ function voiceError(value: unknown): VoiceApiError {
   return new VoiceApiError(isVoiceErrorCode(value) ? value : 'UNCLASSIFIED');
 }
 
-async function postVoice<T extends VoiceSuccessResponse>(url: string, body: object): Promise<T> {
-  let response: Response;
-  try {
-    // This helper intentionally bypasses api/client.ts: the resolved Worker endpoint is
-    // unrelated to the configurable backend base.
-    response = await fetch(url, {
+/**
+ * 语音请求的传输细节。
+ *
+ * - **官方 Worker**（`official`）：与既有实现完全一致 —— 不带 Authorization，
+ *   `credentials: 'omit'`，请求体就是 PRD §5 的那份 JSON。
+ * - **自托管实例**（`self-hosted`）：请求发给**当前页面所属的实例**（同源），
+ *   带**平台 Bearer**（该实例的访问令牌），请求体仍是同一份 JSON；**不跟随
+ *   重定向**（重定向会把令牌带到别的地址去）。
+ */
+function requestOptionsFor(target: VoiceTarget): RequestInit {
+  if (target.kind !== 'self-hosted') {
+    return {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'omit',
+    };
+  }
+  return {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${target.platformToken}`,
+    },
+    credentials: 'omit',
+    // 同源接口不跟随重定向：重定向会把平台令牌带去别的地址。
+    redirect: 'error',
+  };
+}
+
+async function postVoice<T extends VoiceSuccessResponse>(
+  target: VoiceTarget,
+  url: string,
+  body: object,
+): Promise<T> {
+  let response: Response;
+  try {
+    // This helper intentionally bypasses api/client.ts: the resolved Worker
+    // endpoint is unrelated to the configurable backend base.
+    response = await fetch(url, {
+      ...requestOptionsFor(target),
       body: JSON.stringify(body),
     });
   } catch {
@@ -115,8 +157,12 @@ async function postVoice<T extends VoiceSuccessResponse>(url: string, body: obje
   throw new VoiceApiError('UNCLASSIFIED');
 }
 
-/** Submit one batch transcription request to the resolved Worker endpoint. */
+/** Submit one batch transcription request to the resolved voice endpoint. */
 export async function transcribeVoice(input: VoiceTranscriptionRequest): Promise<string> {
+  const target = currentVoiceTarget();
+  if (target.kind === 'disabled') {
+    throw new VoiceUnavailableError(target.reason);
+  }
   const language = input.language?.trim();
   const body = {
     accountId: normalizeVoiceAccountId(input.accountId),
@@ -124,16 +170,20 @@ export async function transcribeVoice(input: VoiceTranscriptionRequest): Promise
     audioBase64: input.audioBase64,
     ...(language && language.toLowerCase() !== 'auto' ? { language } : {}),
   };
-  const response = await postVoice<VoiceSuccessResponse>(VOICE_INPUT_EDGE_STT_URL, body);
+  const response = await postVoice<VoiceSuccessResponse>(target, target.sttUrl, body);
   if (typeof response.text !== 'string') {
     throw new VoiceApiError('UNCLASSIFIED');
   }
   return response.text;
 }
 
-/** Verify the Token itself and its access to the requested Account via Worker. */
+/** Verify the Token itself and its access to the requested Account. */
 export async function verifyVoiceCredentials(input: VoiceCredentialRequest): Promise<void> {
-  await postVoice<VoiceSuccessResponse>(VOICE_INPUT_EDGE_VERIFY_URL, {
+  const target = currentVoiceTarget();
+  if (target.kind === 'disabled') {
+    throw new VoiceUnavailableError(target.reason);
+  }
+  await postVoice<VoiceSuccessResponse>(target, target.verifyUrl, {
     accountId: normalizeVoiceAccountId(input.accountId),
     token: normalizeVoiceCredential(input.token),
   });

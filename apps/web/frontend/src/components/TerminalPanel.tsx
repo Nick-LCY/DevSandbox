@@ -160,6 +160,13 @@ interface TerminalPanelProps {
   /** 语音偏好由工作台持有；测试未通过或开关关闭时悬浮框不渲染。 */
   voicePreferences?: import('../lib/voice-preferences').VoicePreferences;
   onVoicePreferencesChange?: (patch: Partial<import('../lib/voice-preferences').VoicePreferences>) => void;
+  /**
+   * 当前生效连接配置下的语音目标。
+   *
+   * 停用时（自托管且手动切到了别的后端 / 明文 HTTP 无麦克风能力）悬浮框
+   * **不渲染**：语音密钥不会发出去，界面在设置页给出停用原因。
+   */
+  voiceTarget?: import('../lib/voice-target').VoiceTarget;
 }
 
 /**
@@ -183,6 +190,7 @@ export function TerminalPanel({
   terminalPreferences = DEFAULT_TERMINAL_PREFERENCES,
   voicePreferences,
   onVoicePreferencesChange,
+  voiceTarget,
   mobileView = 'terminal',
   onMobileNavigate,
 }: TerminalPanelProps) {
@@ -1093,7 +1101,7 @@ export function TerminalPanel({
           </div>
         )}
       </div>
-      {voicePreferences && onVoicePreferencesChange && (
+      {voicePreferences && onVoicePreferencesChange && voiceTarget?.kind !== 'disabled' && (
         <VoiceOverlay
           preferences={voicePreferences}
           sessionId={activeId}

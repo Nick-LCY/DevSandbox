@@ -16,6 +16,7 @@ import { useDesktopDevtoolsShortcut } from '../../lib/desktop-devtools';
 import { useDrawerWidth } from '../../lib/drawer-width';
 import { useTerminalPreferences } from '../../lib/terminal-preferences';
 import { useVoicePreferences } from '../../lib/voice-preferences';
+import { useVoiceTarget } from '../../hooks/useVoiceTarget';
 import { nextPollFailure } from '../../lib/poll';
 import {
   describeServiceVersion,
@@ -242,6 +243,13 @@ function WorkbenchView({
   } = useTerminalPreferences();
   const { preferences: voicePreferences, updatePreferences: updateVoicePreferences } =
     useVoicePreferences();
+  /**
+   * 语音目标（官方 Worker / 自托管实例 / 明确停用）。
+   *
+   * 停用时终端语音悬浮框**不渲染**（语音密钥不会发出去），停用原因在设置页
+   * 的语音区给出。
+   */
+  const voiceTarget = useVoiceTarget(connection);
   const handleTerminalPreferencesChange = useCallback(
     (next: typeof terminalPreferences) => {
       setShiftEnterEscape(next.shiftEnterEscape);
@@ -769,6 +777,7 @@ function WorkbenchView({
         terminalPreferences={terminalPreferences}
         voicePreferences={voicePreferences}
         onVoicePreferencesChange={updateVoicePreferences}
+        voiceTarget={voiceTarget}
         mobileView={mobileView}
         onMobileNavigate={navigateMobile}
       />
@@ -824,6 +833,7 @@ function WorkbenchView({
             terminalPreferences={terminalPreferences}
             voicePreferences={voicePreferences}
             onVoicePreferencesChange={updateVoicePreferences}
+            voiceTarget={voiceTarget}
           />
         </>
       ) : (

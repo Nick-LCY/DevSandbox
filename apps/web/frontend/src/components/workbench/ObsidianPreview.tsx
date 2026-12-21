@@ -54,6 +54,7 @@ import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { api, TextNotPreviewableError } from '../../api/client';
+import { describeClipboardFailure } from '../../lib/browser-capability';
 import { cn } from '../../lib/cn';
 import { formatFileSize } from '../../lib/file-transfer';
 import { isLargePreviewFile } from '../../lib/file-preview';
@@ -742,7 +743,7 @@ export function ObsidianPreview({
     const text = view.text;
     const reportFailure = (): void => {
       if (aliveRef.current) {
-        show('error', '复制到系统剪贴板失败', { source: 'obsidian' });
+        show('error', describeClipboardFailure('copy'), { source: 'obsidian' });
       }
     };
     try {

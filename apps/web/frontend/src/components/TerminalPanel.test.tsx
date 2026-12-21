@@ -1202,6 +1202,11 @@ describe('焦点回填（按会话请求序号）', () => {
     ]);
     const { rerender } = renderPanel(vi.fn(), { activeSessionId: 'sess-a' });
     await screen.findAllByTestId('page-sandbox-detail-terminal-tab');
+    // 等初始会话及 mock TerminalView 的 props effect 落定，再触发下一次激活。
+    await waitFor(() => {
+      expect(viewMocks.active['sess-a']).toBe(true);
+      expect(viewMocks.focusRequest['sess-a']).toBe(0);
+    });
 
     // a → b → a → b：每次点标签都是一次新的回填请求
     clickTab(1, 'sess-b', rerender);

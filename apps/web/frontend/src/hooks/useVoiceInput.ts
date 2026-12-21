@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { transcribeVoice, VoiceApiError, VOICE_ERROR_MESSAGES } from '../api/voice';
+import { transcribeVoice, VoiceApiError, VoiceUnavailableError, VOICE_ERROR_MESSAGES } from '../api/voice';
 import {
   MICROPHONE_ERROR_MESSAGE,
+  MICROPHONE_UNAVAILABLE_MESSAGE,
   isRecordingLongEnough,
   startAudioCapture,
   type AudioCaptureResult,
@@ -76,8 +77,22 @@ function isMicrophoneFailure(error: unknown): boolean {
 }
 
 function describeVoiceFailure(error: unknown): string {
+  // 能力缺失（非安全上下文，浏览器不提供 getUserMedia）：与权限被拒分开说。
+  if (
+    error !== null &&
+    typeof error === 'object' &&
+    'name' in error &&
+    (error as { name?: unknown }).name === 'NotSupportedError'
+  ) {
+    return MICROPHONE_UNAVAILABLE_MESSAGE;
+  }
   if (isMicrophoneFailure(error)) {
     return MICROPHONE_ERROR_MESSAGE;
+  }
+  // 能力停用（自托管且手动切到了别的后端 / 明文 HTTP 无麦克风能力）：
+  // 界面直接说清停用原因，不归类成上游转写失败。
+  if (error instanceof VoiceUnavailableError) {
+    return error.message;
   }
   if (error instanceof VoiceApiError) {
     return error.message;

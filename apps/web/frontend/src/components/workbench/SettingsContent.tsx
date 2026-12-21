@@ -5,7 +5,7 @@ import { api } from '../../api/client';
 import type { ProxyRestartResult, ProxyStatus } from '../../api/types';
 import { formatBytes, formatTimestamp } from '../../lib/format';
 import {
-  DEFAULT_BACKEND_BASE_URL,
+  defaultBackendBaseUrl,
   isDesktopRuntime,
   normalizeBaseUrl,
   reloadDesktopDocument,
@@ -15,7 +15,8 @@ import {
 } from '../../lib/connection';
 import { DESKTOP_RELEASES_URL } from '../../lib/desktop-releases';
 import { restartForwardListeners } from '../../lib/desktop-forward';
-import { verifyVoiceCredentials, VoiceApiError } from '../../api/voice';
+import { verifyVoiceCredentials, VoiceApiError, VoiceUnavailableError } from '../../api/voice';
+import { useVoiceTarget } from '../../hooks/useVoiceTarget';
 import {
   normalizeVoiceAccountId,
   normalizeVoiceCredential,
@@ -177,6 +178,14 @@ export function SettingsContent({
   const [voiceTokenVisible, setVoiceTokenVisible] = useState(false);
   const [voiceTesting, setVoiceTesting] = useState(false);
   const voiceTestRequestRef = useRef(0);
+  /**
+   * 当前生效连接配置下的**语音目标**。
+   *
+   * 停用时（自托管且手动切到了别的后端 / 明文 HTTP 无麦克风能力）界面**明确
+   * 给出原因**，并且不发起任何请求（语音密钥不会发出去）。
+   */
+  const voiceTarget = useVoiceTarget(connection);
+  const voiceDisabledReason = voiceTarget.kind === 'disabled' ? voiceTarget.reason : null;
   /** 桌面形态（只有桌面壳里才需要走 CSP 同步那一步）。 */
   const desktop = useMemo(() => isDesktopRuntime(), []);
 
@@ -239,6 +248,10 @@ export function SettingsContent({
   );
 
   const testVoiceCredentials = useCallback(async () => {
+    if (voiceDisabledReason) {
+      show('error', voiceDisabledReason, { source: 'voice-settings' });
+      return;
+    }
     const validation = validateVoiceCredentialFormat(
       voicePreferencesRef.current.accountId,
       voicePreferencesRef.current.token,
@@ -264,7 +277,10 @@ export function SettingsContent({
       if (requestId !== voiceTestRequestRef.current) {
         return;
       }
-      const message = error instanceof VoiceApiError ? error.message : '语音转写失败，请稍后重试；如问题持续，请检查你的 Cloudflare 账户。';
+      const message =
+        error instanceof VoiceApiError || error instanceof VoiceUnavailableError
+          ? error.message
+          : '语音转写失败，请稍后重试；如问题持续，请检查你的 Cloudflare 账户。';
       updateVoicePreferences({ lastTestPassed: false, enabled: false });
       show('error', message, { source: 'voice-settings' });
     } finally {
@@ -272,7 +288,7 @@ export function SettingsContent({
         setVoiceTesting(false);
       }
     }
-  }, [show, updateVoicePreferences]);
+  }, [show, updateVoicePreferences, voiceDisabledReason]);
 
   // 打开抽屉时把草稿重置成生效中的配置（关闭期间改的草稿不粘到下一次）。
   useEffect(() => {
@@ -668,7 +684,12 @@ export function SettingsContent({
               <button
                 type="button"
                 onClick={() => void testVoiceCredentials()}
-                disabled={voiceTesting || !voicePreferences.accountId.trim() || !voicePreferences.token.trim()}
+                disabled={
+                  voiceTesting ||
+                  voiceDisabledReason !== null ||
+                  !voicePreferences.accountId.trim() ||
+                  !voicePreferences.token.trim()
+                }
                 data-testid="page-settings-voice-test-button"
                 className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
               >
@@ -682,6 +703,11 @@ export function SettingsContent({
                 )}
               </button>
             </div>
+            {voiceDisabledReason && (
+              <p className="mt-2 text-[12px] text-muted-foreground" data-testid="page-settings-voice-disabled-reason">
+                {voiceDisabledReason}
+              </p>
+            )}
             <div className="mt-4 border-t border-border pt-3">
               <label className="flex min-h-10 items-center justify-between gap-4">
                 <span className="text-[13px] text-foreground">语音输入</span>
@@ -690,7 +716,8 @@ export function SettingsContent({
                   disabled={
                     !voicePreferences.lastTestPassed ||
                     !validateVoiceCredentialFormat(voicePreferences.accountId, voicePreferences.token).valid ||
-                    voiceTesting
+                    voiceTesting ||
+                    voiceDisabledReason !== null
                   }
                   onCheckedChange={(enabled) => updateVoicePreferences({ enabled })}
                   aria-label="语音输入"
@@ -766,7 +793,7 @@ export function SettingsContent({
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
-                  placeholder={DEFAULT_BACKEND_BASE_URL}
+                  placeholder={defaultBackendBaseUrl()}
                   onChange={(event) => setBaseUrl(event.target.value)}
                   data-testid="page-settings-connection-base-url-input"
                 />
