@@ -1,6 +1,6 @@
 # 当前状态
 
-**当前软件版本：`v0.7.0`**（2026-12-21 发布，GitHub Release 为 Latest）。tag 指向 `5bb8e77`，Actions run `50783270375` 的四个发布 job 全绿。资产：Windows exe **7,013,308 B**、Linux tar.gz **5,557,673 B**、`install.sh` **26,695 B**、`SHA256SUMS` **174 B**；摘要覆盖脚本与 tar.gz，exe 不在摘要内、digest 已通过 GitHub API 核对。Linux 安装与自托管在 Ubuntu 24.04.5 隔离 VM 全新安装验收通过；线上网页已更新，只验证页面加载与无凭据请求错误响应，未连接后端。已知边界：端口冲突本次选到 1024；Windows 包仅 CI 构建，未做 Windows 真机安装；iOS 与旧 root 技术债仍未解决。留档见 [[conventions/release-process.md|发布记录]] 与 [[tasks/linux-installer/RESULTS.md|安装器留档]]。网页控制台为主入口，桌面壳为可选连接器。
+**当前软件版本：`v0.7.0`**（2026-12-21 发布，GitHub Release 为 Latest）。仓库源码已到 `v0.7.1` 候选，**尚未发布**。tag 指向 `5bb8e77`，Actions run `50783270375` 的四个发布 job 全绿。资产：Windows exe **7,013,308 B**、Linux tar.gz **5,557,673 B**、`install.sh` **26,695 B**、`SHA256SUMS` **174 B**；摘要覆盖脚本与 tar.gz，exe 不在摘要内、digest 已通过 GitHub API 核对。Linux 安装与自托管在 Ubuntu 24.04.5 隔离 VM 全新安装验收通过；线上网页已更新，只验证页面加载与无凭据请求错误响应，未连接后端。已知边界：端口冲突本次选到 1024；Windows 包仅 CI 构建，未做 Windows 真机安装；iOS 与旧 root 技术债仍未解决。留档见 [[conventions/release-process.md|发布记录]] 与 [[tasks/linux-installer/RESULTS.md|安装器留档]]。网页控制台为主入口，桌面壳为可选连接器。
 
 推送 `vX.Y.Z` tag 即触发软件发布。基础镜像仅通过 `workflow_dispatch` 手动发布，`promote_latest` 默认为 `false`。本轮未发布基础镜像，`BASE_VERSION` 仍为 `0.4.2`，Docker Hub 仅有 `nicklin9907/sandbox-platform-base:0.4.2`，无 `latest`。详见 [[conventions/release-process.md|发布流程与版本记录]]。
 
@@ -59,6 +59,7 @@
 - [x] **版本展示与兼容**。服务端 `/api/health` 返回 `version` / `api_version` / `build`，客户端展示并按接口版本判兼容；不为历史 0.1.0 后端提供专门兼容。
 - [x] **统一版本发布**。v0.7.0 真实 tag、Release、Worker 部署与 Linux 资产已完成；Windows 包构建 job 成功，未在 Windows 真机安装。
 - [ ] **剩余验证**。端口冲突自动避让可用但本次选到 1024，后续可改为从请求端口附近递增；Windows 包未做 Windows 真机安装；线上浏览器仅加载页面、未连后端。多实例核心部分已在真实宿主通过。
+- [ ] **v0.7.1 候选（待发布）**。修 `umask 077` 下实例专属 CPython 与 venv 落地 `0744`、服务账号 exec 报 EACCES：只在受信运行时与 venv 给属主本来带执行位的普通文件补执行位，私密文件保护不变。Ubuntu 26.04.1 VM（系统 Python 3.14.4、uv 0.14.0）验收全新安装、从 0.7.0 升级、回退后再升级、同版本修复重现均通过；候选在 VM 内只替换 HTTPS 下载基址取得，无人工改权限。**回退到 0.7.0 执行旧版安装逻辑，不能宣称 0.7.0 已修**。本轮再收口：同版本 `upgrade` 也补权限、拉起停掉的服务并做健康检查（失败不报成功），升级失败回退会重启回旧版本并核对旧服务健康（核对不过不报「已自动回退」），权限遍历失败一律上抛、特权位收敛；**这轮只到代码与单测，VM 复验待做**。留档见 [[tasks/linux-installer/RESULTS.md|安装器留档]]。
 
 范围暂不含终端跨重启持久化、令牌管理与轮换、控制台宿主诊断、自动更新、内置 SSH 隧道、HTTPS 配置或网络穿透及 CLI 删除。
 

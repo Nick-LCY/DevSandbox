@@ -3,6 +3,8 @@
 > 面向外部使用者。配套实现见仓库 `scripts/linux/`（安装脚本与安装器），发布口径见 [[conventions/release-process.md|发布流程约定]]。
 >
 > **v0.7.0 已于 2026-12-21 发布**，Linux 安装资产可从 [GitHub Release](https://github.com/Nick-LCY/DevSandbox/releases/tag/v0.7.0) 下载。安装器默认同端口提供网页与 API。
+>
+> **v0.7.1 为候选版本，尚未发布。** 下方安装与升级示例仍以已发布的 `v0.7.0` 为准；`v0.7.1` 发布后，把脚本下载 URL 与 `--version` 的 tag 换成 `v0.7.1` 即可。
 
 ## 1. 安装前提
 
@@ -16,7 +18,7 @@
 | systemd | 在跑（本实例的服务由 systemd 托管） | <https://www.freedesktop.org/software/systemd/> |
 | Docker 引擎 | Docker CE 已安装且 `docker info` 可用 | <https://docs.docker.com/engine/install/ubuntu/> |
 | Rootless Docker 工具 | `dockerd-rootless.sh`、`dockerd-rootless-setuptool.sh`、`rootlesskit`、`slirp4netns`、`newuidmap`、`newgidmap`（`uidmap` 包） | <https://docs.docker.com/engine/security/rootless/> |
-| Python | `/usr/bin/python3` 为 3.12 及以上（安装脚本用它跑起来） | <https://www.python.org/downloads/> |
+| Python | `/usr/bin/python3` 为 3.12 及以上（安装脚本用它跑起来；**实例运行时是安装时另下的实例专属 CPython**，不由系统 Python 提供） | <https://www.python.org/downloads/> |
 | uv | **系统级 uv**：root 所有、普通用户不可写，推荐 `/usr/local/bin/uv` | <https://docs.astral.sh/uv/getting-started/installation/> |
 | sudo | 安装与运维需要提权 | <https://www.sudo.ws/> |
 
@@ -41,6 +43,8 @@ curl -fL -o install.sh \
   https://github.com/Nick-LCY/DevSandbox/releases/download/v0.7.0/install.sh
 
 ```
+
+（发布 `v0.7.1` 后把上面 URL 里的 `v0.7.0` 换成 `v0.7.1`；脚本内置版本随该 tag 走。）
 
 可选校验：同一 tag 的 `SHA256SUMS` **同时覆盖 `install.sh` 与后端包**。只核验安装脚本时，把这两个文件放在同一目录即可（后端包那行因文件缺失会被跳过）：
 
@@ -186,6 +190,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:28642/api/health
 | 校验失败 | 下载损坏，重新下载后再试；校验不过时不会写入任何实例文件 |
 | 端口被占用 | 安装器会改用可用端口并打印实际端口；想固定端口就用 `--port` |
 | 服务起不来，日志报端口绑定失败 | 端口低于 1024：服务以非 root 账号运行，绑不了特权端口，换 ≥1024 的端口重跑安装命令 |
+| 服务起不来，日志报 `EACCES`（exec 解释器权限不足） | 安装以 `umask 077` 运行时，实例专属 Python 与虚拟环境落地为 `0700`，只放开读权限后停在 `0744`：服务账号读得到、跑不起来。`v0.7.1` 候选已修（只给本来就是程序的普通文件补执行位，数据与凭据仍不可执行）；发布后升级到 `v0.7.1` 即可。同版本 `upgrade` 也会补权限、拉起停掉的服务并做健康检查 |
 | 数据根创建失败 | 数据根的父路径链必须 root 所有且组/其他用户不可写，换一个合规的父目录 |
 | 页面能开但报 401 | 令牌不对或没填；重新 `sudo cat` 令牌文件核对 |
 | 同端口页面无法打开 | 确认安装时 `--web-ui on`，且当前版本包含前端产物；纯 API 模式根路径返回 404 |
@@ -212,6 +217,8 @@ sudo bash install.sh install --version vX.Y.Z
 
 - **升级**会中断终端会话与端口转发，终端里正在跑的任务可能中断；新版本启动失败且数据兼容时，会自动回退到上一个可用版本并给出结论。
 - **回退**只能指向本机已安装过的版本（版本目录 `/opt/sandbox-platform/$(id -u)/versions/<版本>/`）。旧版本目录不会被删掉，所以可以来回切。
+- **回退会执行目标版本自带的安装逻辑**：回退到旧版本后，修复与行为都回到该版本的状态（`v0.7.1` 候选的权限修复不在 `v0.7.0` 里）。`v0.7.0` 的安装脚本不会补执行位，也没有任何补权限的入口；回退到 `v0.7.0` 时跑的是 `v0.7.0` 自带的安装逻辑。`v0.7.1` 修好的**共享运行时**（各版本共用的实例专属 CPython）不会因为回退而退回 `0744`，所以旧版本仍能起来；但旧版本虚拟环境里的其它入口脚本、以及用 `v0.7.0` 全新安装出来的实例，仍是旧口径（`v0.7.0` 全新安装会重现该问题）。
+- **升级到 `v0.7.1`**（发布后）：`sudo bash install.sh upgrade --version v0.7.1`。它修掉了 `umask 077` 下实例专属 Python 与虚拟环境停在 `0744`、服务账号 exec 报 `EACCES` 的问题；**回退回 `v0.7.0` 会执行旧版安装逻辑**（见上一条）。
 - **升级与回退都保留**配置、令牌、沙箱数据与网页开关。显式传 `--web-ui` 会切换开关并重启服务。
 - **卸载**会：停掉本实例的沙箱与本实例服务、删除 systemd 单元与 sudoers 片段；**保留**数据根、版本目录（程序版本还在）和沙箱账号的 rootless 守护进程数据（容器与镜像不删），因此重装后能恢复，不需重新配置。卸载不联网、不做依赖预检。
 - 卸载只影响本实例：同主机其它部署者的实例不受影响。
@@ -233,6 +240,7 @@ sudo bash install.sh install --version vX.Y.Z
 - 终端会话不跨服务重启持久化。
 - 没有内置 SSH 隧道，也没有网络穿透。
 - 已在 **Ubuntu 24.04.5 隔离 VM** 使用 v0.7.0 真实 Release 资产完成安装、升级、回退、卸载与重装恢复验收；**物理宿主重启未验**。Windows 包仅 CI 构建成功，未在 Windows 真机安装。详见 [[tasks/linux-installer/RESULTS.md|验收留档]]。
+- `v0.7.1` 候选已在 **Ubuntu 26.04.1 隔离 VM**（系统 Python 3.14.4、系统级 uv 0.14.0）验收全新安装、从 `0.7.0` 升级、回退后再升级与同版本修复重现，**但尚未发布**；回退到 `0.7.0` 会执行旧版安装逻辑。
 - 宿主镜像代理只监听回环地址，没有本地客户端认证。
 - 未自动配置 HTTPS/反代；自托管语音依赖安全上下文，HTTP 仅回环可用。
 

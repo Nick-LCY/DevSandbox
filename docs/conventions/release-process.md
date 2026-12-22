@@ -39,12 +39,12 @@
 统一更新命令（一次改齐全部字段，随后可自查）：
 
 ```bash
-node scripts/set-release-version.mjs 0.7.0          # 更新
-node scripts/set-release-version.mjs 0.7.0 --dry-run # 只看会改哪些字段
-node scripts/set-release-version.mjs 0.7.0 --check   # 只校验不改写
+node scripts/set-release-version.mjs 0.7.1          # 更新
+node scripts/set-release-version.mjs 0.7.1 --dry-run # 只看会改哪些字段
+node scripts/set-release-version.mjs 0.7.1 --check   # 只校验不改写
 ```
 
-改完必须跑一遍 `node scripts/verify-release-version.mjs v0.7.0` 确认。基础镜像版本不在该命令范围内。
+改完必须跑一遍 `node scripts/verify-release-version.mjs v0.7.1` 确认。基础镜像版本不在该命令范围内。
 
 ## Linux 发布物（统一版本发布）
 
@@ -61,7 +61,7 @@ node scripts/set-release-version.mjs 0.7.0 --check   # 只校验不改写
 ```bash
 # 显式给出已构建好的前端产物目录（必填，不默认仓库里的 dist）
 uv run --no-project scripts/build-linux-release.py \
-    --tag v0.7.0 --output DIR --frontend-dist DIR
+    --tag v0.7.1 --output DIR --frontend-dist DIR
 ```
 
 前端门禁（构建前与发布链复用同一实现，`--verify-frontend-dist DIR` 只校验不产出）：
