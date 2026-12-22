@@ -4,7 +4,7 @@
 用法（仓库约定）::
 
     uv run --no-project scripts/build-linux-release.py \
-        --tag v0.7.0 \
+        --tag v0.7.1 \
         --output DIR \
         --frontend-dist DIR
 
@@ -16,7 +16,7 @@
 
 包内布局（无顶层前缀，只有普通文件与目录）::
 
-    VERSION                    # 纯版本号 + 换行，例如 "0.7.0\\n"
+    VERSION                    # 纯版本号 + 换行，例如 "0.7.1\\n"
     BUILD                      # git 短哈希 + 换行
     apps/pyproject.toml
     apps/.python-version
@@ -42,7 +42,7 @@ Vite production build 生成产物。门禁不根据压缩排版或可能出现�
 只校验前端产物（发布链的门禁用，不产出任何文件）::
 
     uv run --no-project scripts/build-linux-release.py \
-        --verify-frontend-dist DIR --tag v0.7.0 [--build-id HASH]
+        --verify-frontend-dist DIR --tag v0.7.1 [--build-id HASH]
 
 白名单之外的文件（测试、缓存、构建产物、node_modules 等）一律不收录；
 ``__pycache__``、``*.pyc``、``.pytest_cache``、``.ruff_cache``、``*.egg-info``
@@ -801,7 +801,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         prog="build-linux-release.py",
         description="构建 Linux 发布物（install.sh / devsandbox-linux-x86_64.tar.gz / SHA256SUMS）。",
     )
-    parser.add_argument("--tag", default=None, help="发布 tag，形如 v0.7.0（缺省取环境变量 GITHUB_REF_NAME）")
+    parser.add_argument("--tag", default=None, help="发布 tag，形如 v0.7.1（缺省取环境变量 GITHUB_REF_NAME）")
     parser.add_argument("--output", default=None, help="发布目录，产出三个文件")
     parser.add_argument(
         "--frontend-dist",

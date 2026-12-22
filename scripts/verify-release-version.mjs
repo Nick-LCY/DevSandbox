@@ -3,9 +3,9 @@
 // 软件发布版本一致性门禁：tag 版本必须与全部软件版本字段逐一相等。
 //
 // 用法：
-//   node scripts/verify-release-version.mjs v0.7.0
+//   node scripts/verify-release-version.mjs v0.7.1
 //   node scripts/verify-release-version.mjs            # 取环境变量 GITHUB_REF_NAME
-//   node scripts/verify-release-version.mjs v0.7.0 --skip-linux
+//   node scripts/verify-release-version.mjs v0.7.1 --skip-linux
 //        --skip-linux 只跳过 Linux 安装脚本相关检查（本地开发用；发布链不允许跳过）
 //
 // 覆盖字段见 scripts/release-version-fields.mjs。基础镜像版本独立，不在此门禁内。

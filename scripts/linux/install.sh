@@ -29,7 +29,7 @@ umask 077
 # ---------------------------------------------------------------------------
 
 # 唯一版本行：随每次软件发布同步更新，发布链按此核对安装脚本版本字段。
-RELEASE_TAG='v0.7.0'
+RELEASE_TAG='v0.7.1'
 
 # Release 资产来源固定到具体 tag，不经过 latest 跳转。
 RELEASE_BASE_URL='https://github.com/Nick-LCY/DevSandbox/releases/download'

@@ -1,6 +1,6 @@
 [project]
 name = "sandbox-console-backend"
-version = "0.7.0"
+version = "0.7.1"
 description = "沙箱平台控制台服务端（HTTP 接口、网页终端桥接）"
 requires-python = ">=3.12"
 dependencies = [

@@ -427,12 +427,12 @@ wheels = [
 
 [[package]]
 name = "sandbox-apps"
-version = "0.7.0"
+version = "0.7.1"
 source = { virtual = "." }
 
 [[package]]
 name = "sandbox-console-backend"
-version = "0.7.0"
+version = "0.7.1"
 source = { editable = "web/backend" }
 dependencies = [
     { name = "fastapi" },
@@ -463,7 +463,7 @@ dev = [{ name = "pytest", specifier = ">=8.0" }]
 
 [[package]]
 name = "sandbox-platform-core"
-version = "0.7.0"
+version = "0.7.1"
 source = { editable = "core" }
 
 [package.dev-dependencies]

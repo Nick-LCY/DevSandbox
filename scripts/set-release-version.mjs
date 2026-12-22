@@ -3,10 +3,10 @@
 // 统一版本更新命令：一条命令把所有软件版本字段改成同一个版本。
 //
 // 用法：
-//   node scripts/set-release-version.mjs 0.7.0          # 更新
-//   node scripts/set-release-version.mjs v0.7.0         # 更新（带 v 前缀也行）
-//   node scripts/set-release-version.mjs 0.7.0 --check  # 只校验不改写
-//   node scripts/set-release-version.mjs 0.7.0 --dry-run # 打印将要改什么
+//   node scripts/set-release-version.mjs 0.7.1          # 更新
+//   node scripts/set-release-version.mjs v0.7.1         # 更新（带 v 前缀也行）
+//   node scripts/set-release-version.mjs 0.7.1 --check  # 只校验不改写
+//   node scripts/set-release-version.mjs 0.7.1 --dry-run # 打印将要改什么
 //
 // 覆盖字段见 scripts/release-version-fields.mjs：
 //   package.json × 3、tauri.conf.json、Cargo.toml、Cargo.lock、

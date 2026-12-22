@@ -38,8 +38,21 @@ sys.dont_write_bytecode = True
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUILD_SCRIPT = REPO_ROOT / "scripts" / "build-linux-release.py"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
-CURRENT_TAG = "v0.7.0"
-CURRENT_VERSION = "0.7.0"
+
+
+def _repo_release_tag() -> str:
+    """读仓库当前的发布 tag（安装脚本内置版本即发布版本出口）。
+
+    版本期望随正式版本走：这里动态读取，避免每发一版都要改测试里的字面量。
+    """
+    text = (REPO_ROOT / "scripts" / "linux" / "install.sh").read_text(encoding="utf-8")
+    match = re.search(r"^RELEASE_TAG=(['\"])(v[^'\"\n]+)\1[ \t]*\r?$", text, re.MULTILINE)
+    assert match is not None, "scripts/linux/install.sh 缺少 RELEASE_TAG"
+    return match.group(2)
+
+
+CURRENT_TAG = _repo_release_tag()
+CURRENT_VERSION = CURRENT_TAG[1:]
 VOICE_ENDPOINT = "https://dev.sankabox.com/edge/stt"
 
 
@@ -492,7 +505,7 @@ def test_frontend_dist_private_key_aborts(
 ) -> None:
     """产物里混进私钥必须中止（只认高信号 PEM 头，不扫描普通 token 文案）。"""
     (frontend_dist / "assets" / "app.js").write_text(
-        'const v="0.7.0";const k="-----BEGIN RSA PRIVATE KEY-----";\n',
+        f'const v="{CURRENT_VERSION}";const k="-----BEGIN RSA PRIVATE KEY-----";\n',
         encoding="utf-8",
     )
     output = tmp_path / "release"
@@ -664,8 +677,16 @@ def test_core_runtime_version_mismatch_aborts(
 ) -> None:
     core_init = source_root / "apps" / "core" / "src" / "sandbox_platform" / "__init__.py"
     original = core_init.read_text(encoding="utf-8")
+    patched, count = re.subn(
+        r'^__version__\s*=\s*"[^"]+"',
+        '__version__ = "0.1.0"',
+        original,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    assert count == 1, "核心包缺少 __version__ 常量"
     try:
-        core_init.write_text(original.replace('__version__ = "0.7.0"', '__version__ = "0.1.0"'), encoding="utf-8")
+        core_init.write_text(patched, encoding="utf-8")
         output = tmp_path / "release"
         result = run_build(source_root, output, frontend_dist=frontend_dist)
         assert result.returncode != 0
@@ -675,7 +696,7 @@ def test_core_runtime_version_mismatch_aborts(
 
 
 def test_invalid_tag_is_rejected(source_root: Path, frontend_dist: Path, tmp_path: Path) -> None:
-    result = run_build(source_root, tmp_path / "release", tag="0.7.0", frontend_dist=frontend_dist)
+    result = run_build(source_root, tmp_path / "release", tag=CURRENT_VERSION, frontend_dist=frontend_dist)
     assert result.returncode != 0
     assert "vX.Y.Z" in result.stderr
 
@@ -852,6 +873,16 @@ def test_set_release_version_check_mode_passes() -> None:
         cwd=str(REPO_ROOT),
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_release_tag_anchors_to_core_runtime_version() -> None:
+    """安装脚本内置版本必须与核心包运行时版本一致（版本期望随正式版本走）。"""
+    core_init = (REPO_ROOT / "apps" / "core" / "src" / "sandbox_platform" / "__init__.py").read_text(
+        encoding="utf-8"
+    )
+    match = re.search(r'^__version__\s*=\s*"([^"]+)"', core_init, re.MULTILINE)
+    assert match is not None, "核心包缺少 __version__ 常量"
+    assert match.group(1) == CURRENT_VERSION
 
 
 def test_strict_linux_gate_reports_missing_install_script() -> None:

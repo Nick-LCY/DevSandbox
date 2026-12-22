@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import http.server
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -28,6 +29,32 @@ INSTALL_SH = REPO_ROOT / "scripts" / "linux" / "install.sh"
 PACKAGE_ASSET = "devsandbox-linux-x86_64.tar.gz"
 CHECKSUM_ASSET = "SHA256SUMS"
 ALL_DEPS = "commands,os,arch,python,systemd,docker,rootless,uv,sudo"
+
+
+def _script_release_tag() -> str:
+    """读安装脚本内置的发布 tag（脚本唯一版本出口）。
+
+    用例默认走脚本内置版本，所以期望值必须跟着正式版本走，不能写死字面量。
+    """
+    text = INSTALL_SH.read_text(encoding="utf-8")
+    match = re.search(r"^RELEASE_TAG=(['\"])(v[^'\"\n]+)\1[ \t]*\r?$", text, re.MULTILINE)
+    assert match is not None, "scripts/linux/install.sh 缺少 RELEASE_TAG"
+    return match.group(2)
+
+
+RELEASE_TAG = _script_release_tag()
+RELEASE_VERSION = RELEASE_TAG[1:]
+
+
+def repo_release_version() -> str:
+    """仓库当前的正式版本号（唯一来源：核心包运行时 ``__version__``）。"""
+    text = (REPO_ROOT / "apps" / "core" / "src" / "sandbox_platform" / "__init__.py").read_text(
+        encoding="utf-8"
+    )
+    match = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    assert match is not None, "核心包缺少 __version__ 常量"
+    return match.group(1)
+
 
 pytestmark = pytest.mark.skipif(
     os.geteuid() == 0,
@@ -138,7 +165,7 @@ class ReleaseServer:
 
 def build_package(
     root: Path,
-    version: str = "0.7.0",
+    version: str = RELEASE_VERSION,
     *,
     version_content: str | None = None,
     extra_member=None,
@@ -234,26 +261,26 @@ def sandbox(tmp_path: Path):
 def test_install_defaults_to_script_version(sandbox) -> None:
     """默认模式是 install，默认版本取脚本内置版本，选项按固定顺序传给安装器。"""
     archive = build_package(sandbox.root)
-    publish_release(sandbox.releases, "v0.7.0", archive)
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
 
     result = sandbox.run([])
 
     assert result.returncode == 0, result.stderr
     payload = sandbox.record_payload()
-    assert payload["argv"] == ["install", "--version", "v0.7.0"]
+    assert payload["argv"] == ["install", "--version", RELEASE_TAG]
     # 固定解释器与隔离模式：/usr/bin/python3 -I
     assert payload["executable"] == "/usr/bin/python3"
     assert payload["isolated"] is True
     # 部署者身份只取 sudo 部署者，且原样传给安装器
     assert payload["sudo_uid"] == "1234"
-    assert f"/v0.7.0/{PACKAGE_ASSET}" in sandbox.server.requested
-    assert f"/v0.7.0/{CHECKSUM_ASSET}" in sandbox.server.requested
+    assert f"/{RELEASE_TAG}/{PACKAGE_ASSET}" in sandbox.server.requested
+    assert f"/{RELEASE_TAG}/{CHECKSUM_ASSET}" in sandbox.server.requested
 
 
 def test_install_forwards_overrides_before_version(sandbox) -> None:
     """参数覆盖按 --host/--port/--data-root 顺序传递，--version 固定在最后。"""
     archive = build_package(sandbox.root)
-    publish_release(sandbox.releases, "v0.7.0", archive)
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
 
     result = sandbox.run(
         ["install", "--host", "127.0.0.1", "--port", "39217", "--data-root", "/tmp/ds-root"]
@@ -269,14 +296,14 @@ def test_install_forwards_overrides_before_version(sandbox) -> None:
         "--data-root",
         "/tmp/ds-root",
         "--version",
-        "v0.7.0",
+        RELEASE_TAG,
     ]
 
 
 def test_explicit_version_downloads_from_matching_tag(sandbox) -> None:
     """指定版本时下载来源固定到该版本 tag，不经过 latest。"""
     archive = build_package(sandbox.root)
-    publish_release(sandbox.releases, "v0.7.0", archive)
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
     older = build_package(sandbox.root / "older", version="0.6.0")
     publish_release(sandbox.releases, "v0.6.0", older)
 
@@ -285,12 +312,12 @@ def test_explicit_version_downloads_from_matching_tag(sandbox) -> None:
     assert result.returncode == 0, result.stderr
     assert sandbox.record_payload()["argv"] == ["install", "--version", "v0.6.0"]
     assert f"/v0.6.0/{PACKAGE_ASSET}" in sandbox.server.requested
-    assert f"/v0.7.0/{PACKAGE_ASSET}" not in sandbox.server.requested
+    assert f"/{RELEASE_TAG}/{PACKAGE_ASSET}" not in sandbox.server.requested
 
 
 @pytest.mark.parametrize(
     "version",
-    ["0.7.0", "v0.7", "v0.7.0-rc1", "v0.7.0+build", "v0.07.0", "latest", "v0.7.0/../x", ""],
+    [RELEASE_VERSION, "v0.7", "v0.7.0-rc1", "v0.7.0+build", "v0.07.0", "latest", "v0.7.0/../x", ""],
 )
 def test_invalid_version_is_rejected(sandbox, version: str) -> None:
     """非法版本一律拒绝，且不触发任何下载。"""
@@ -305,7 +332,7 @@ def test_invalid_version_is_rejected(sandbox, version: str) -> None:
 def test_checksum_mismatch_aborts_before_install(sandbox) -> None:
     """校验不通过即中止：不调用安装器、不落地任何实例文件。"""
     archive = build_package(sandbox.root)
-    publish_release(sandbox.releases, "v0.7.0", archive, digest="0" * 64)
+    publish_release(sandbox.releases, RELEASE_TAG, archive, digest="0" * 64)
 
     result = sandbox.run(["install"])
 
@@ -313,7 +340,7 @@ def test_checksum_mismatch_aborts_before_install(sandbox) -> None:
     assert "校验失败" in result.stderr
     assert "期望 sha256" in result.stderr
     assert "实际 sha256" in result.stderr
-    assert f"/v0.7.0/{PACKAGE_ASSET}" in result.stderr
+    assert f"/{RELEASE_TAG}/{PACKAGE_ASSET}" in result.stderr
     assert not sandbox.record.exists()
     # 临时目录与解包产物已清理
     assert list(sandbox.tmpdir.iterdir()) == []
@@ -322,8 +349,8 @@ def test_checksum_mismatch_aborts_before_install(sandbox) -> None:
 def test_missing_checksum_entry_aborts(sandbox) -> None:
     """SHA256SUMS 里没有对应资产条目时中止。"""
     archive = build_package(sandbox.root)
-    publish_release(sandbox.releases, "v0.7.0", archive)
-    (sandbox.releases / "v0.7.0" / CHECKSUM_ASSET).write_text(
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
+    (sandbox.releases / RELEASE_TAG / CHECKSUM_ASSET).write_text(
         f"{'1' * 64}  other-asset.tar.gz\n",
         encoding="utf-8",
     )
@@ -345,7 +372,7 @@ def test_tarball_with_symlink_is_rejected(sandbox) -> None:
         tar.addfile(info)
 
     archive = build_package(sandbox.root, extra_member=add_symlink)
-    publish_release(sandbox.releases, "v0.7.0", archive)
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
 
     result = sandbox.run(["install"])
 
@@ -367,7 +394,7 @@ def test_tarball_with_path_traversal_is_rejected(sandbox) -> None:
         tar.addfile(info, io.BytesIO(payload))
 
     archive = build_package(sandbox.root, extra_member=add_traversal)
-    publish_release(sandbox.releases, "v0.7.0", archive)
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
 
     result = sandbox.run(["install"])
 
@@ -379,7 +406,7 @@ def test_tarball_with_path_traversal_is_rejected(sandbox) -> None:
 def test_version_file_mismatch_aborts(sandbox) -> None:
     """包内 VERSION 与目标版本不一致时中止。"""
     archive = build_package(sandbox.root, version_content="9.9.9\n")
-    publish_release(sandbox.releases, "v0.7.0", archive)
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
 
     result = sandbox.run(["install"])
 
@@ -392,11 +419,11 @@ def test_package_missing_required_entries_aborts(sandbox) -> None:
     """包内缺少 BUILD / apps / install.py 时中止。"""
     source = sandbox.root / "pkg-src" / "devsandbox-linux-x86_64"
     (source / "scripts" / "linux").mkdir(parents=True, exist_ok=True)
-    (source / "VERSION").write_text("0.7.0\n", encoding="utf-8")
+    (source / "VERSION").write_text(f"{RELEASE_VERSION}\n", encoding="utf-8")
     archive = sandbox.root / PACKAGE_ASSET
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(source, arcname="devsandbox-linux-x86_64")
-    publish_release(sandbox.releases, "v0.7.0", archive)
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
 
     result = sandbox.run(["install"])
 
@@ -408,7 +435,7 @@ def test_package_missing_required_entries_aborts(sandbox) -> None:
 def test_temporary_directory_is_cleaned_on_success(sandbox) -> None:
     """成功后临时目录与解包产物都被清理。"""
     archive = build_package(sandbox.root)
-    publish_release(sandbox.releases, "v0.7.0", archive)
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
 
     result = sandbox.run(["install"])
 
@@ -419,7 +446,7 @@ def test_temporary_directory_is_cleaned_on_success(sandbox) -> None:
 def test_hostile_path_is_ignored(sandbox, tmp_path: Path) -> None:
     """用户可写 PATH 里的同名二进制不会被执行：脚本固定使用可信系统 PATH。"""
     archive = build_package(sandbox.root)
-    publish_release(sandbox.releases, "v0.7.0", archive)
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
 
     hostile = tmp_path / "hostile-bin"
     hostile.mkdir()
@@ -496,23 +523,23 @@ def test_relative_data_root_is_rejected(sandbox) -> None:
 def test_web_ui_option_is_forwarded_to_the_installer(sandbox, value: str) -> None:
     """网页控制台开关原样传给安装器（不传时安装器自己按默认值处理）。"""
     archive = build_package(sandbox.root)
-    publish_release(sandbox.releases, "v0.7.0", archive)
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
 
     result = sandbox.run(["install", "--web-ui", value])
 
     assert result.returncode == 0, result.stderr
-    assert sandbox.record_payload()["argv"] == ["install", "--web-ui", value, "--version", "v0.7.0"]
+    assert sandbox.record_payload()["argv"] == ["install", "--web-ui", value, "--version", RELEASE_TAG]
 
 
 def test_web_ui_equals_form_is_forwarded(sandbox) -> None:
     """--web-ui=off 与空格写法等价。"""
     archive = build_package(sandbox.root)
-    publish_release(sandbox.releases, "v0.7.0", archive)
+    publish_release(sandbox.releases, RELEASE_TAG, archive)
 
     result = sandbox.run(["install", "--web-ui=off"])
 
     assert result.returncode == 0, result.stderr
-    assert sandbox.record_payload()["argv"] == ["install", "--web-ui", "off", "--version", "v0.7.0"]
+    assert sandbox.record_payload()["argv"] == ["install", "--web-ui", "off", "--version", RELEASE_TAG]
 
 
 @pytest.mark.parametrize("value", ["yes", "no", "1", "ON ", "on|off", ""])
@@ -578,6 +605,8 @@ def test_script_declares_single_release_tag() -> None:
     assert all(part.isdigit() for part in parts)
     # 版本号不得在脚本其它位置重复出现
     assert text.count(value) == 1
+    # 脚本内置版本必须与仓库正式版本一致（发布链门禁之外的兜底断言）
+    assert RELEASE_VERSION == repo_release_version()
 
 
 # ---------------------------------------------------------------------------

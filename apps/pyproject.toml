@@ -9,7 +9,7 @@
 # `uv run --project apps/core python apps/cli/sandboxctl.py` 跑。
 [project]
 name = "sandbox-apps"
-version = "0.7.0"
+version = "0.7.1"
 description = "沙箱平台应用工作区：核心包、控制台服务端、网页控制台与命令行"
 requires-python = ">=3.12"
 dependencies = []
