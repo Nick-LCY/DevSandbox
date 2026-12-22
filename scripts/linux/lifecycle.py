@@ -1094,6 +1094,8 @@ class Installer:
                 raise InstallError(f"版本 {version} 的既有构建标识与安装包不一致，拒绝同版本身份漂移")
             if self.host.is_dir(target / "apps" / ".venv"):
                 # 目标版本已在位：不改写已有可用版本，也不重写运行中的虚拟环境。
+                # 但权限要补：历史安装留下的 0744 解释器，服务账号执行不了。
+                self._relax_runtime_permissions(target)
                 return
             # 残留的半成品目录：登记快照后再重建，回滚时能恢复原状。
             self._snapshot_path(target)
@@ -1229,8 +1231,35 @@ class Installer:
         venv = apps / ".venv"
         if not self.host.is_dir(venv):
             raise InstallError(f"uv sync 未生成虚拟环境：{venv}")
-        self.host.make_world_readable(python_root)
-        self.host.make_world_readable(venv)
+        self._relax_runtime_permissions(target)
+
+    def _relax_runtime_permissions(self, target: Path) -> None:
+        """把受信运行时与虚拟环境放开到服务账号可读、可执行。
+
+        安装脚本以 ``umask 077`` 运行：uv 托管的解释器与虚拟环境里的入口
+        脚本落地就是 0700。只放开读权限的话它们停在 0744 —— 服务账号读得到、
+        执行不了，启动器 exec 解释器时报 EACCES。
+
+        口径（与 ``make_world_readable(executable=True)`` 一致）：
+
+        - 只放开**本来就是程序**的普通文件（属主带执行位）：数据与凭据文件
+          没有执行位，不会被设成可执行；
+        - 不给组/其他用户写位；
+        - setuid/setgid 等特权位一律收敛掉，不留给服务账号；
+        - 符号链接只校验可信度，不改链接本身，也不改树外目标（系统解释器）；
+        - 校验或遍历出错一律上抛：修复看起来成功、服务照样起不来是最坏的
+          结果。
+
+        范围严格限定在**受信运行时**：共享的 uv 托管解释器目录
+        （``<install_root>/python``，所有版本共用）与**指定版本**的虚拟环境
+        （``<target>/apps/.venv``）；不碰其它目录。
+        """
+        python_root = self.install_root / "python"
+        if self.host.is_dir(python_root):
+            self.host.make_world_readable(python_root, executable=True)
+        venv = target / "apps" / ".venv"
+        if self.host.is_dir(venv):
+            self.host.make_world_readable(venv, executable=True)
 
     def _uv_path(self) -> str:
         """定位 uv：优先用安装器继承的可信 PATH 里的绝对路径。"""
@@ -1502,11 +1531,19 @@ class Installer:
         if not result.ok:
             raise InstallError(f"服务重启失败：{result.describe()}")
 
-    def _health_check(self, config: InstanceConfig, *, version: str, build: str) -> HealthResult:
+    def _health_check(
+        self,
+        config: InstanceConfig,
+        *,
+        version: str,
+        build: str,
+        timeout: float | None = None,
+    ) -> HealthResult:
         if self.options.skip_health:
             return HealthResult(ok=True, status=200, payload={"version": version, "build": build})
         token = self._read_token(config)
-        deadline = time.monotonic() + max(self.options.health_timeout, 1.0)
+        budget = self.options.health_timeout if timeout is None else timeout
+        deadline = time.monotonic() + max(budget, 1.0)
         last: HealthResult | None = None
         while True:
             active = self.host.systemctl("is-active", self.unit_name)
@@ -1541,6 +1578,85 @@ class Installer:
         if actual_build != build:
             raise InstallError(f"健康检查构建标识不符：期望 {build}，实际 {actual_build!r}")
 
+    # ------------------------------------------------------- 同版本修复与回退核对
+    def _repair_same_version(
+        self,
+        config: InstanceConfig,
+        state: InstanceState,
+        *,
+        version: str,
+        build: str,
+    ) -> dict[str, object]:
+        """同版本升级：补执行权限、确保服务在跑、过健康检查。
+
+        同版本升级不是「没事可做」：历史安装留下的 ``0744`` 解释器让服务
+        账号 exec 失败（EACCES），此时直接返回成功就是**假成功**。
+
+        口径：
+
+        - 复用已装载荷：**不重跑 uv sync**，只补执行权限；
+        - 服务不在跑才启动；已经在跑的**不重启**（不打断正在跑的会话）；
+        - 健康检查失败就是失败：报出可定位结论，不报成功。
+        """
+        target = self.versions_dir / version
+        if not self.host.is_dir(target):
+            raise InstallError(
+                f"版本目录缺失：{target}（同版本升级无法补权限，请重新执行 install）"
+            )
+        # 1) 补执行权限：共享运行时（uv 托管的解释器）与本版本虚拟环境。
+        self._relax_runtime_permissions(target)
+        # 2) 服务必须在跑：停了才启动，已经在跑的不动它。
+        active = self.host.systemctl("is-active", self.unit_name).stdout.strip() == "active"
+        if not active:
+            self._systemctl_checked("daemon-reload")
+            self._systemctl_checked("enable", "--now", self.unit_name)
+        # 3) 健康检查：失败不许假成功。
+        self._health_check(config, version=version, build=build)
+        return self._summary(config, state)
+
+    def _restore_previous_service(self, active: bool) -> None:
+        """回退后把服务拉回旧版本。
+
+        升级失败时状态文件已回滚到旧版本，但**运行中的进程还是刚失败的新
+        版本**（它的版本目录已被回滚删除）：只 ``start`` 不会换版本，必须
+        重启，否则「自动回退」只是改了状态文件，服务照旧跑着坏掉的新版本。
+        """
+        if not self.host.exists(self.unit_path):
+            return
+        self._systemctl_checked("daemon-reload")
+        if active:
+            self._systemctl_checked("restart", self.unit_name)
+        else:
+            self._systemctl_checked("stop", self.unit_name)
+
+    def _verify_previous_service_health(
+        self,
+        version: str,
+        build: str,
+        *,
+        active: bool,
+    ) -> list[str]:
+        """核对回退后旧服务的健康状态。
+
+        「已自动回退」是有条件的：旧服务必须真的回到旧版本并通过健康检查。
+        核对不通过就如实报出来，不让回退失败被回退结论掩盖。
+
+        本方法**只收集结论**：任何异常都转成一条可定位的说明，不上抛——
+        它跑在失败处理路径上，抛异常会把真正的失败原因顶掉。
+        """
+        if not active or not version:
+            return []
+        try:
+            restored = self._load_config()
+            if restored is None:
+                return ["回退后读不到实例配置，无法确认旧服务健康状态"]
+            # 失败路径上的核对用较短预算：不让一次失败的升级再拖一分钟。
+            budget = min(float(self.options.health_timeout), 30.0)
+            self._health_check(restored, version=version, build=build, timeout=budget)
+        except Exception as exc:
+            return [f"回退后旧服务健康检查未通过：{exc}"]
+        return []
+
     # ------------------------------------------------------------------ 升级
     def upgrade(self) -> dict[str, object]:
         self._require_root()
@@ -1568,7 +1684,7 @@ class Installer:
         if version == previous:
             if build != state.build or build != config.build:
                 raise InstallError(f"版本 {version} 已安装但 BUILD 不同，拒绝同版本身份漂移")
-            return self._summary(config, state)
+            return self._repair_same_version(config, state, version=version, build=build)
         old_active = self.host.systemctl("is-active", self.unit_name)
         new_state = replace(
             state,
@@ -1582,6 +1698,12 @@ class Installer:
             new_state.installed_versions.append(version)
         self._snapshot_file(self.state_path)
         try:
+            if previous:
+                # 升级前先把**当前在用版本**的运行时补齐执行权限：历史安装
+                # 留下的 0744 解释器让服务账号 exec 失败（EACCES）。升级
+                # 失败回退用的还是这一份运行时，不先修好，回退后旧服务
+                # 同样起不来。
+                self._relax_runtime_permissions(self.versions_dir / previous)
             config = self._adopt(config, version, build)
             self._install_payload(package_root, version)
             self._install_frontend_dist(package_root, version)
@@ -1599,10 +1721,17 @@ class Installer:
             self._save_state(new_state)
         except Exception as exc:
             errors = self.journal.rollback()
+            was_active = old_active.stdout.strip() == "active"
             try:
-                self._restore_active_state(old_active.stdout.strip() == "active")
+                self._restore_previous_service(was_active)
             except Exception as restore_exc:
                 errors.append(f"恢复旧服务失败：{restore_exc}")
+            else:
+                # 回退后必须核对旧服务健康：旧服务没回到旧版本或起不来时，
+                # 不许用「已自动回退」盖过去。
+                errors.extend(
+                    self._verify_previous_service_health(previous, state.build, active=was_active)
+                )
             detail = f"升级到 {version} 失败：{exc}"
             suffix = f"；已自动回退到 {previous or '未安装状态'}" if not errors else ""
             raise self._failure("升级", InstallError(detail), errors, suffix) from exc
@@ -1647,6 +1776,9 @@ class Installer:
         self._snapshot_file(self.config_path)
         try:
             self._install_helper(target_dir)
+            # 回退复用旧版本的虚拟环境：那棵目录可能还停在旧安装器留下的
+            # 0744（服务账号执行不了解释器），回退前先补齐执行位。
+            self._relax_runtime_permissions(target_dir)
             self._install_rollback_frontend_dist(target)
             if self.options.web_ui is not None and bool(self.options.web_ui) != bool(config.web_ui):
                 # 开关变了：启动器按配置注入环境变量，必须在重启前落盘。

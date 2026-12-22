@@ -244,6 +244,24 @@ def opener_for(payload: dict[str, Any], status: int = 200):
     return _open
 
 
+def version_switching_opener(new_version: str, old_version: str, old_build: str):
+    """健康应答替身：先报新版本（构建不符 → 升级健康检查失败），之后报旧版本。
+
+    真实链路里升级失败后服务被回退到旧版本，``/api/health`` 随之报旧版本。
+    固定只报一个版本的替身，会让「回退后旧服务是否健康」这道核对永远
+    不成立（升级失败与回退失败被混成一件事）。
+    """
+    calls = {"count": 0}
+
+    def _open(request, timeout=None):  # noqa: ANN001 - 与 urllib 同形
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return FakeResponse({"status": "ok", "version": new_version, "build": "wrong"})
+        return FakeResponse({"status": "ok", "version": old_version, "build": old_build})
+
+    return _open
+
+
 class FakeIndexResponse:
     """网页控制台入口的替身响应。"""
 
@@ -515,8 +533,8 @@ def test_upgrade_failure_auto_rolls_back(tmp_path: Path) -> None:
         host=installer.host,
         core=installer.fake_core,  # type: ignore[attr-defined]
     )
-    # 新版本健康检查失败（版本对不上）。
-    upgraded.health_opener = opener_for({"status": "ok", "version": "0.8.0", "build": "wrong"})
+    # 新版本健康检查失败（构建对不上）；回退后服务报回旧版本。
+    upgraded.health_opener = version_switching_opener("0.8.0", "0.7.0", "abc1234")
 
     with pytest.raises(InstallError, match="自动回退"):
         upgraded.upgrade()
@@ -545,7 +563,7 @@ def test_upgrade_failure_restores_port_config_state_and_helper_files(tmp_path: P
     package = make_package(tmp_path, version="0.8.0", build="def5678")
     upgraded = make_installer(tmp_path, package=package, host=installer.host, core=core)
     upgraded.options.port = 28650
-    upgraded.health_opener = opener_for({"status": "ok", "version": "0.8.0", "build": "wrong"})
+    upgraded.health_opener = version_switching_opener("0.8.0", "0.7.0", "abc1234")
     with pytest.raises(InstallError, match="已自动回退"):
         upgraded.upgrade()
 
@@ -573,6 +591,79 @@ def test_same_version_upgrade_does_not_sync_running_venv_or_drift_build(tmp_path
     with pytest.raises(InstallError, match="身份漂移"):
         rejected.upgrade()
     assert len(installer.host.commands) == commands_before
+
+
+def test_same_version_upgrade_checks_health_instead_of_reporting_fake_success(tmp_path: Path) -> None:
+    """同版本升级遇已装载荷：健康检查失败就是失败，不许报成功。"""
+    installer = make_installer(tmp_path)
+    installer.install()
+    second = make_installer(tmp_path, host=installer.host, core=installer.fake_core)  # type: ignore[attr-defined]
+    second.health_opener = opener_for({"status": "ok", "version": "0.7.0", "build": "wrong"})
+
+    with pytest.raises(InstallError, match="健康检查"):
+        second.upgrade()
+
+
+def test_same_version_upgrade_starts_stopped_service_without_resync(tmp_path: Path) -> None:
+    """同版本升级：服务没在跑就拉起来；不重跑 uv sync。"""
+    installer = make_installer(tmp_path)
+    installer.install()
+    unit = f"sandbox-console@{DEPLOYER_UID}.service"
+    installer.host.services[unit]["active"] = False
+    commands_before = len(installer.host.commands)
+
+    second = make_installer(tmp_path, host=installer.host, core=installer.fake_core)  # type: ignore[attr-defined]
+    summary = second.upgrade()
+
+    assert summary["version"] == "0.7.0"
+    assert installer.host.services[unit]["active"] is True
+    assert ("enable", "--now", unit) in installer.host.systemctl_calls
+    assert not any(call[0][0] == "uv" for call in installer.host.commands[commands_before:])
+
+
+def test_same_version_upgrade_does_not_restart_healthy_service(tmp_path: Path) -> None:
+    """同版本升级：服务已经在跑且健康时不重启（不打断正在跑的会话）。"""
+    installer = make_installer(tmp_path)
+    installer.install()
+    calls_before = len(installer.host.systemctl_calls)
+
+    second = make_installer(tmp_path, host=installer.host, core=installer.fake_core)  # type: ignore[attr-defined]
+    second.upgrade()
+
+    new_calls = installer.host.systemctl_calls[calls_before:]
+    assert not any(call[0] in ("restart", "stop", "start") for call in new_calls)
+
+
+def test_upgrade_failure_restarts_previous_version_before_claiming_rollback(tmp_path: Path) -> None:
+    """升级失败：回退要把服务拉回旧版本（重启，不是只 start）。"""
+    installer = make_installer(tmp_path)
+    installer.install()
+    unit = f"sandbox-console@{DEPLOYER_UID}.service"
+    package = make_package(tmp_path, version="0.8.0", build="def5678")
+    upgraded = make_installer(tmp_path, package=package, host=installer.host, core=installer.fake_core)  # type: ignore[attr-defined]
+    upgraded.health_opener = version_switching_opener("0.8.0", "0.7.0", "abc1234")
+
+    with pytest.raises(InstallError, match="已自动回退"):
+        upgraded.upgrade()
+
+    assert ("restart", unit) in installer.host.systemctl_calls
+
+
+def test_upgrade_failure_reports_unhealthy_rollback_instead_of_claiming_success(tmp_path: Path) -> None:
+    """升级失败且回退后旧服务也不健康：如实报回退失败，不许说「已自动回退」。"""
+    installer = make_installer(tmp_path)
+    installer.install()
+    package = make_package(tmp_path, version="0.8.0", build="def5678")
+    upgraded = make_installer(tmp_path, package=package, host=installer.host, core=installer.fake_core)  # type: ignore[attr-defined]
+    # 服务始终报新版本：升级健康检查失败，回退后旧版本也核对不过。
+    upgraded.health_opener = opener_for({"status": "ok", "version": "0.8.0", "build": "wrong"})
+
+    with pytest.raises(InstallError) as excinfo:
+        upgraded.upgrade()
+
+    message = str(excinfo.value)
+    assert "回退后旧服务健康检查未通过" in message
+    assert "已自动回退" not in message
 
 
 def test_upgrade_to_previously_installed_version_keeps_its_venv(tmp_path: Path) -> None:

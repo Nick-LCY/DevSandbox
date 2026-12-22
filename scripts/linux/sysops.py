@@ -128,8 +128,17 @@ class Host:
     def chmod(self, path: Path, mode: int) -> None:
         raise NotImplementedError
 
-    def make_world_readable(self, path: Path) -> None:
-        """保证目录与文件对服务账号可读（保留已有的可执行位）。"""
+    def make_world_readable(self, path: Path, *, executable: bool = False) -> None:
+        """保证目录与文件对服务账号可读。
+
+        ``executable=True`` 用于**受信实例运行时与虚拟环境**：本来就能执行
+        （属主带执行位）的普通文件也放开给服务账号执行——安装脚本以
+        ``umask 077`` 运行，uv 托管的解释器与虚拟环境里的入口脚本落地就是
+        0700，只放开读权限的话服务账号拿到 0744，读得到、跑不起来。
+
+        失败一律上抛（遍历出错、受信目标校验不过）：不允许静默跳过一部分
+        树——那等于修复看起来成功、服务照样起不来。
+        """
         raise NotImplementedError
 
     def chown(self, path: Path, uid: int, gid: int) -> None:
@@ -399,8 +408,21 @@ class SystemHost:
             raise HostError(f"拒绝修改链接或特殊文件权限：{path}")
         os.chmod(path, mode, follow_symlinks=False)
 
-    def make_world_readable(self, path: Path) -> None:
+    def make_world_readable(self, path: Path, *, executable: bool = False) -> None:
         """开放服务读取权限，并清除组/其他写位。
+
+        ``executable=True`` 用于**受信实例运行时与虚拟环境**：本来就能执行
+        （属主带执行位）的普通文件也放开给服务账号执行。安装脚本以
+        ``umask 077`` 运行，uv 托管的解释器与虚拟环境里的入口脚本落地就是
+        0700，只放开读权限的话服务账号拿到 0744 —— 读得到、跑不起来。
+
+        口径不变的部分：
+
+        - 组/其他用户的**写位一律不给**；
+        - **不放开 setuid/setgid**：给服务账号执行位时连同特权位一起去掉，
+          免得世界可执行的 setuid 文件变成提权路径；
+        - **数据与凭据不会被设成可执行**：只有属主本来带执行位的普通文件
+          才补执行位（``chmod a+X`` 的大写 X 语义）。
 
         载荷里的符号链接按可信度分类处理：
 
@@ -415,20 +437,28 @@ class SystemHost:
         拒绝：服务账号能读到什么，决定了它能加载什么代码，而服务账号有权
         调用受限 root helper，载荷里出现指向用户可写位置的链接等于把提权
         路径交给部署者。
+
+        **失败一律上抛，不静默跳过**：目录遍历出错（权限不足、IO 错误）
+        时直接报错——漏掉一部分树意味着那部分文件仍停在 0700/0744，
+        修复看起来成功、服务照样起不来。
         """
         if path.is_symlink():
             raise HostError(f"受信目录不能包含符号链接根：{path}")
         if path.is_file():
             mode = stat.S_IMODE(path.lstat().st_mode)
-            os.chmod(path, (mode | 0o044) & ~0o022, follow_symlinks=False)
+            os.chmod(path, self._service_mode(mode, executable=executable), follow_symlinks=False)
             return
+
+        def _walk_error(exc: OSError) -> None:
+            raise HostError(f"受信目录遍历失败：{exc}") from exc
+
         root = Path(os.path.realpath(path))
-        for current, dirnames, filenames in os.walk(path, followlinks=False):
+        for current, dirnames, filenames in os.walk(path, followlinks=False, onerror=_walk_error):
             current_path = Path(current)
             info = current_path.lstat()
             if not stat.S_ISDIR(info.st_mode):
                 raise HostError(f"受信目录包含非目录路径：{current_path}")
-            os.chmod(current_path, (stat.S_IMODE(info.st_mode) | 0o055) & ~0o022, follow_symlinks=False)
+            os.chmod(current_path, self._service_dir_mode(stat.S_IMODE(info.st_mode)), follow_symlinks=False)
             for name in list(dirnames):
                 target = current_path / name
                 if target.is_symlink():
@@ -442,7 +472,33 @@ class SystemHost:
                 if not stat.S_ISREG(info.st_mode):
                     raise HostError(f"受信目录包含特殊文件：{target}")
                 mode = stat.S_IMODE(info.st_mode)
-                os.chmod(target, (mode | 0o044) & ~0o022, follow_symlinks=False)
+                os.chmod(target, self._service_mode(mode, executable=executable), follow_symlinks=False)
+
+    @staticmethod
+    def _service_mode(mode: int, *, executable: bool) -> int:
+        """计算服务账号可见的权限位（普通文件口径）。
+
+        - 组/其他用户的写位一律去掉；
+        - **setuid/setgid/sticky 一律收敛掉**：特权位留在服务账号能碰到的
+          文件上就是提权路径，粘滞位对普通文件也没有意义；
+        - ``executable=True`` 时，属主本来带执行位的普通文件才补执行位
+          （``chmod a+X`` 的大写 X 语义）：数据与凭据文件没有执行位，保持
+          不可执行。
+        """
+        relaxed = (mode | 0o044) & ~0o022 & ~0o7000
+        if executable and mode & 0o100:
+            relaxed |= 0o011
+        return relaxed
+
+    @staticmethod
+    def _service_dir_mode(mode: int) -> int:
+        """计算服务账号可见的权限位（目录口径）。
+
+        - 补上穿越权限（读 + 执行），去掉组/其他用户的写位；
+        - **setuid/setgid 收敛掉**：目录上的特权位同样不该留给服务账号；
+        - sticky 位保留：它只收紧删除权限，是加固而不是提权路径。
+        """
+        return (mode | 0o055) & ~0o022 & ~0o6000
 
     def _check_trusted_link(self, link: Path, root: Path) -> None:
         """校验目录树里的符号链接；树外目标必须落在 root 拥有的可信路径上。"""
