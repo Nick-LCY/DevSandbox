@@ -12,17 +12,17 @@
 
 ### Linux 安装（Ubuntu x86_64）
 
-> **v0.7.0 已于 2026-12-21 发布**，Linux 安装资产可从 GitHub Release 下载。自托管入口：在实例地址打开同端口网页，首屏填本实例令牌即可。
+> **v0.7.1 已于 2026-12-22 发布**，Linux 安装资产可从 GitHub Release 下载。自托管入口：在实例地址打开同端口网页，首屏填本实例令牌即可。
 
 ```bash
 # 1) 下载安装脚本（仅支持匿名下载）
-curl -fL -o install.sh https://github.com/Nick-LCY/DevSandbox/releases/download/v0.7.0/install.sh
+curl -fL -o install.sh https://github.com/Nick-LCY/DevSandbox/releases/download/v0.7.1/install.sh
 
 # 2) 安装（需要 sudo；实例身份取执行 sudo 的那个普通用户）
 sudo bash install.sh install
 ```
 
-> 安装脚本只支持从公开 Release 匿名下载，不支持私有仓库凭据或 `Authorization` 头。v0.7.0 已于 2026-12-21 发布，以上是固定版本下载地址。
+> 安装脚本只支持从公开 Release 匿名下载，不支持私有仓库凭据或 `Authorization` 头。v0.7.1 已于 2026-12-22 发布，以上是固定版本下载地址。
 
 安装器会先做一次依赖预检（Docker、Rootless Docker、uv 等，缺失项附官方链接，不代装），再下载、校验、部署并启动服务，最后打印控制台地址与查看令牌的命令。
 
@@ -45,7 +45,7 @@ sudo bash install.sh install
 
 ### Windows 桌面端
 
-从 [GitHub Releases](https://github.com/Nick-LCY/DevSandbox/releases) 下载 `DevSandbox-0.7.0-windows-x64-setup.exe` 这类文件安装。安装包未签名，首次运行可能出现 SmartScreen 告警，点「更多信息 → 仍要运行」即可。
+从 [GitHub Releases](https://github.com/Nick-LCY/DevSandbox/releases) 下载 `DevSandbox-0.7.1-windows-x64-setup.exe` 这类文件安装。安装包未签名，首次运行可能出现 SmartScreen 告警，点「更多信息 → 仍要运行」即可。
 
 ### 基础镜像
 
