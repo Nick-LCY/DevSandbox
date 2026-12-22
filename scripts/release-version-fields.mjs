@@ -45,7 +45,8 @@ export const PYTHON_VERSION_FILES = [
 
 /** Linux 安装脚本：唯一版本出口 RELEASE_TAG。 */
 export const INSTALL_SCRIPT_PATH = 'scripts/linux/install.sh';
-export const INSTALL_SCRIPT_TAG_PATTERN = /^RELEASE_TAG=(['"])(v[^'"\n]+)\1\s*$/m;
+// 行尾只允许空白：不能用 \s*，否则会跨行吞掉后面的空行（改写时破坏排版）。
+export const INSTALL_SCRIPT_TAG_PATTERN = /^RELEASE_TAG=(['"])(v[^'"\n]+)\1[ \t]*$/m;
 
 function firstVersionMatch(text) {
   return text.match(/^[ \t]*"version"[ \t]*:[ \t]*"([^"]*)"[ \t]*,?[ \t]*$/m);
@@ -112,17 +113,17 @@ export function replaceTomlSectionVersion(text, section, version) {
 
 function lockPackageBlock(text, packageName) {
   // Git on Windows may materialize lock files with CRLF regardless of the
-  // committed line endings. Parse one canonical line ending so headers and
-  // values are found consistently on every platform.
-  const normalizedText = text.replace(/\r\n/g, '\n');
-  const pattern = /^\[\[package\]\][ \t]*\n/gm;
+  // committed line endings. Scan the original text so that the offsets we
+  // return stay valid for rewriting the same file, and tolerate the CR of a
+  // CRLF pair at every line end.
+  const pattern = /^\[\[package\]\][ \t]*\r?\n/gm;
   let match;
-  while ((match = pattern.exec(normalizedText)) !== null) {
+  while ((match = pattern.exec(text)) !== null) {
     const start = match.index;
-    const rest = normalizedText.slice(start + match[0].length);
-    const nextHeader = rest.search(/^\[\[?[^\n]*\]\]?[ \t]*$/m);
-    const end = nextHeader === -1 ? normalizedText.length : start + match[0].length + nextHeader;
-    const block = normalizedText.slice(start, end);
+    const rest = text.slice(start + match[0].length);
+    const nextHeader = rest.search(/^\[\[?[^\r\n]*\]\]?[ \t]*$/m);
+    const end = nextHeader === -1 ? text.length : start + match[0].length + nextHeader;
+    const block = text.slice(start, end);
     const name = block.match(/^name[ \t]*=[ \t]*"([^"]*)"[ \t]*$/m)?.[1];
     if (name === packageName) {
       return { start, end, block };

@@ -240,7 +240,7 @@ def lock_package_version(text: str, package_name: str) -> str:
 def python_constant_version(text: str, constant: str, path_label: str) -> str:
     """读取 Python 模块里的版本常量。"""
     match = re.search(
-        rf'^{constant}[ \t]*=[ \t]*"([^"]+)"[ \t]*$',
+        rf'^{constant}[ \t]*=[ \t]*"([^"]+)"[ \t]*\r?$',
         text,
         re.MULTILINE,
     )
@@ -265,7 +265,7 @@ def json_version(text: str, path_label: str) -> str:
 
 def install_script_tag(text: str) -> str:
     """读取安装脚本里唯一的 RELEASE_TAG。"""
-    matches = re.findall(r"^RELEASE_TAG=(['\"])(v[^'\"\n]+)\1\s*$", text, re.MULTILINE)
+    matches = re.findall(r"^RELEASE_TAG=(['\"])(v[^'\"\n]+)\1[ \t]*\r?$", text, re.MULTILINE)
     if len(matches) == 0:
         raise BuildError(f"{INSTALL_SCRIPT_RELATIVE} 里没有 RELEASE_TAG 赋值")
     if len(matches) > 1:
